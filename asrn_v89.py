@@ -1,3 +1,16 @@
+# Copyright 2026 Los autores de ASRN
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 """ASRN 1.0 (v89) -- Adaptive Sparse Recurrence Network.
 
 Modelo de lenguaje con la capa ASRN y lo necesario para entrenarlo y hacerlo escribir:
@@ -52,8 +65,10 @@ Uso:
 """
 import dataclasses
 import math
+import numbers
 import os
 import time
+import warnings
 
 import torch
 import torch.nn as nn
@@ -218,8 +233,9 @@ class CapaASRN(nn.Module):
         return (bits.long() * self.pot).sum(-1)
 
     def _contexto(self, h):
-        """Desde el estado normalizado ĥ: la confirmacion (Qc, Kc), cada uno (B, L, confirmar), y el reloj por pieza
-        (32 bits aun con autocast), cada uno (B, L):
+        """Desde el estado normalizado ĥ: la confirmacion (Qc, Kc), cada uno (B, L, confirmar), y el reloj por pieza,
+        cada uno (B, L), que sale en 32 bits (con autocast la proyeccion w . ĥ se calcula en 16 bits y despues se pasa
+        a 32; la suma B_t = cumsum(beta) si es en 32 bits):
           beta = softplus(w_b . ĥ + b_b) >= 0   cuanto tiempo propio pasa en esta pieza (B_t = suma de beta hasta t)
           log alfa, alfa = 2 sigma(w_a . ĥ) en (0, 2)   cuan memorable es esta aparicion (1 al inicio)
         El nucleo de memoria es K(t, s) = alfa_s exp(-kappa (B_t - B_s)): W(n) = alfa e^(-beta n) con n medido en
@@ -476,6 +492,16 @@ def _modo_checkpoint(valor):
     return modo
 
 
+def _revisar_precision(modelo):
+    """Los pesos van en 32 bits. bf16/fp16 se usan con autocast (precision='bf16' en entrenar(), o
+    torch.autocast al usar el modelo), no convirtiendo el modelo con .to(torch.bfloat16) o .half(): la capa mezcla
+    cuentas en 32 y 64 bits (reloj, firmas, claves de 'vistos') que con pesos de 16 bits fallan o pierden exactitud."""
+    if modelo.emb.weight.dtype in (torch.float16, torch.bfloat16):
+        raise ValueError(f"el modelo tiene los pesos en {modelo.emb.weight.dtype}: ASRN necesita pesos en 32 bits. "
+                         "Para bf16/fp16 usa autocast (entrenar(..., precision='bf16') o "
+                         "with torch.autocast('cuda', dtype=torch.bfloat16): ...) y deja el modelo en float32")
+
+
 def _escalar_profundo(modulo, n_capas):
     """Arranque para modelos profundos (v80): las salidas que se suman al estado se achican por 1/sqrt(2 n_capas)."""
     f = 1.0 / (2 * n_capas) ** 0.5
@@ -526,6 +552,7 @@ class ModeloASRN(nn.Module):
         self._checkpoint = _modo_checkpoint(valor)
 
     def forward(self, x):
+        _revisar_precision(self)
         E = self.emb(x)
         h, j = E, 0
         recalcular = self.training and torch.is_grad_enabled()
@@ -667,7 +694,9 @@ class ConfigASRN:
         (d=512, n_capas=12, largo_cada=2, ...); la busqueda solo mueve lo demas.
 
         Busca el ancho d y el numero de capas: entre las formas que quedan a menos de 3% del objetivo elige la de
-        proporcion d / capas mas cercana a 64 (ni muy ancha ni muy profunda); si ninguna llega a 3%, la mas cercana.
+        proporcion d / capas mas cercana a 64 (ni muy ancha ni muy profunda); si ninguna llega a 3%, la mas cercana con
+        un aviso, y si ni esa queda a menos de 50% (V muy grande para el objetivo, o valores fijados que no dejan
+        llegar), ValueError explicando por que.
         Si la capa ASRN normal no cabe (objetivos de pocos miles), usa la capa reducida (2 tablas de 6 bits).
         Es una regla de forma razonable, no una forma optima medida: eso lo diran las curvas de escalado."""
         return _para_parametros(objetivo, V, fijos)
@@ -726,7 +755,7 @@ def leer_cantidad(texto):
             valor = float(t[:-1]) * _SUFIJOS[t[-1]] if t and t[-1] in _SUFIJOS else float(t)
         except ValueError:
             raise ValueError(f"cantidad de parametros no entendida: {texto!r} (ejemplos: 3k, 50m, 1.5b, 7e9)")
-    if not valor >= 1:
+    if not (math.isfinite(valor) and valor >= 1):
         raise ValueError(f"cantidad de parametros: hace falta un numero positivo (llego {texto!r})")
     return int(round(valor))
 
@@ -752,20 +781,22 @@ _REDUCIDA = dict(n_tablas=2, tablas_contexto=1, n_bits=6, afin_oculto=16, confir
 def _para_parametros(objetivo, V, fijos):
     objetivo = leer_cantidad(objetivo)
     fijos = dict(fijos)
+    validos = {c.name for c in dataclasses.fields(ConfigASRN)} - {'V'}
+    if set(fijos) - validos:
+        raise ValueError(f"para_parametros: campos desconocidos {sorted(set(fijos) - validos)} "
+                         f"(se pueden fijar: {', '.join(sorted(validos))})")
     d_fijo, n_fijo = fijos.pop('d', None), fijos.pop('n_capas', None)
-    anchos = [d_fijo] if d_fijo else list(range(4, 64, 2)) + list(range(64, 2048, 8)) + list(range(2048, 32769, 64))
+    anchos = ([d_fijo] if d_fijo is not None
+              else list(range(4, 64, 2)) + list(range(64, 2048, 8)) + list(range(2048, 32769, 64)))
     mejor = {}
     for reducida in (False, True):
         if reducida and any(n in fijos for n in _REDUCIDA):
             break                                   # el usuario fijo la capa: no se cambia por la reducida
         extra = {**(_REDUCIDA if reducida else {}), **fijos}
-        try:
-            plantilla = ConfigASRN(V=V, d=anchos[0], n_capas=2, **extra)
-        except ValueError:
-            raise
+        plantilla = ConfigASRN(V=V, d=anchos[0], n_capas=2 if n_fijo is None else n_fijo, **extra)   # revisa lo fijo
         cands = []
         for d in anchos:
-            for n in ([n_fijo] if n_fijo else range(2, 513)):
+            for n in ([n_fijo] if n_fijo is not None else range(2, 513)):
                 c = dataclasses.replace(plantilla, d=d, n_capas=n)
                 total = _contar_formula(c)
                 cands.append((abs(total - objetivo) / objetivo, abs(math.log(d / n / 64)), d, n, total))
@@ -778,7 +809,20 @@ def _para_parametros(objetivo, V, fijos):
         mejor[reducida] = (elegido, extra)
         if cerca:
             break                                   # la receta normal alcanza: no hace falta la reducida
-    (err, _, d, n, _), extra = min(mejor.values(), key=lambda par: par[0][0])
+    (err, _, d, n, total), extra = min(mejor.values(), key=lambda par: par[0][0])
+    if err > 0.03:                                  # lo pedido no se puede: decirlo en vez de devolver otra cosa
+        fijado = {k: v for k, v in dict(d=d_fijo, n_capas=n_fijo, **fijos).items() if v is not None}
+        msg = (f"para_parametros: lo mas cercano a {objetivo:,} parametros con V={V:,}"
+               + (f" y lo fijado ({', '.join(f'{k}={v}' for k, v in fijado.items())})" if fijado else "")
+               + f" es d={d}, n_capas={n}: {total:,} parametros ({100 * (total / objetivo - 1):+.0f}%).")
+        if total > objetivo and V * d > objetivo / 2:
+            msg += (f" Solo el vocabulario (V x d = {V * d:,}) ocupa {100 * V * d / objetivo:.0f}% de lo pedido: pide "
+                    "mas parametros o usa un V menor" + (" o un d menor." if d_fijo is not None else "."))
+        else:
+            msg += " Suelta alguno de los valores fijados o pide otro tamano."
+        if err > 0.5:
+            raise ValueError(msg)
+        warnings.warn(msg, stacklevel=3)
     return ConfigASRN(V=V, d=d, n_capas=n, **extra)
 
 
@@ -892,11 +936,14 @@ def repartir_fsdp(modelo, malla=None, precision_pesos=None, liberar_tras_ida=Tru
     una unidad a la vez.
 
     precision_pesos=None: los pesos se juntan en 32 bits y las cuentas van en bf16/fp16 por autocast, como sin
-    repartir (el reloj, Hawkes y las firmas siguen en 32 bits donde la capa lo pide). torch.bfloat16 juntaria en 16
-    bits: menos memoria y comunicacion, pero esos parametros chicos se redondearian; sin probar.
+    repartir (el reloj, Hawkes y las firmas siguen en 32 bits donde la capa lo pide). Juntar en 16 bits
+    (torch.bfloat16) todavia no funciona: la capa necesita pesos de 32 bits (ver _revisar_precision) y se rechaza.
     El modelo puede estar en 'meta' (creado con crear_desde_config(..., dispositivo='meta')): despues hace falta
     modelo.to_empty(device=...) e inicializar(modelo, semilla). Devuelve el mismo modelo, repartido."""
     from torch.distributed.fsdp import fully_shard, MixedPrecisionPolicy
+    if precision_pesos not in (None, torch.float32):
+        raise ValueError(f"precision_pesos={precision_pesos}: todavia no funciona (la capa ASRN necesita pesos de 32 "
+                         "bits). Deja precision_pesos=None: las cuentas van igual en bf16 con precision='bf16'")
     base = _base(modelo)
     kw = {'reshard_after_forward': liberar_tras_ida}
     if malla is not None:
@@ -1077,7 +1124,8 @@ def _muestrear(lg, temperatura, top_k, g, top_p=1.0, cita=None):
     if top_p < 1.0:
         orden, idx = lg.sort(dim=-1, descending=True)
         acumulada = torch.softmax(orden, -1).cumsum(-1)
-        fuera = acumulada - torch.softmax(orden, -1) >= top_p        # siempre queda al menos la mas probable
+        fuera = acumulada - torch.softmax(orden, -1) >= top_p
+        fuera[..., 0] = False                                        # siempre queda al menos la mas probable
         lg = lg.scatter(1, idx, orden.masked_fill(fuera, -float('inf')))
     prob = torch.softmax(lg, -1)
     if cita is not None:
@@ -1091,7 +1139,9 @@ def escribir(modelo, inicio, n_nuevos=200, temperatura=0.8, top_k=40, semilla=0,
              devolver_logits=True, conservar_cita=True):
     """Escribe n_nuevos piezas despues de `inicio` (lote, largo) o (largo,). Por defecto con "memoria de lo ajeno":
     ASRN copia solo del texto de entrada, no de lo que el mismo escribio. parar_en: pieza que termina cada texto (se
-    rellena con ella). top_p < 1: muestreo por nucleo. Devuelve (secuencias completas, logits de cada paso); con
+    rellena con ella). top_p < 1: muestreo por nucleo (siempre queda al menos la pieza mas probable).
+    no_repetir_ngramas=n: no escribe un grupo de n piezas que ya escribio (si en un paso eso prohibe todas las piezas
+    de un texto, en ese paso no se aplica). Devuelve (secuencias completas, logits de cada paso); con
     devolver_logits=False, (secuencias, None) sin guardar (lote, pasos, V) numeros.
     El modelo escribe tal como fue entrenado: no hay perillas que cambien la puerta al escribir (v85 tenia
     escala_vistos y ajuste_puerta). Cuanto copiar lo deciden la intensidad de Hawkes y la racha que la puerta aprendio.
@@ -1112,6 +1162,7 @@ def escribir(modelo, inicio, n_nuevos=200, temperatura=0.8, top_k=40, semilla=0,
 def _escribir(modelo, inicio, n_nuevos, temperatura, top_k, semilla, memoria_de_lo_ajeno, pena_repeticion,
               ventana_pena, no_repetir_ngramas, parar_en, top_p, devolver_logits, conservar_cita=True):
     modelo.eval()
+    _revisar_precision(modelo)
     disp = next(modelo.parameters()).device
     g = torch.Generator(device='cpu').manual_seed(semilla)
     esc = _Escritor(modelo, memoria_de_lo_ajeno)
@@ -1120,6 +1171,10 @@ def _escribir(modelo, inicio, n_nuevos, temperatura, top_k, semilla, memoria_de_
         x = x.unsqueeze(0)
     L0 = x.shape[1]
     assert L0 >= 1, "hace falta al menos una pieza de inicio"
+    V = modelo.config['V']
+    if int(x.min()) < 0 or int(x.max()) >= V:
+        raise ValueError(f"inicio: piezas fuera de [0, {V}) (minimo {int(x.min())}, maximo {int(x.max())}): "
+                         "revisa que el tokenizador sea el mismo del modelo")
     lg = esc.inicio(x, capacidad=L0 + n_nuevos)
     pasos = []
     terminado = torch.zeros(x.shape[0], dtype=torch.bool, device=disp)
@@ -1127,7 +1182,9 @@ def _escribir(modelo, inicio, n_nuevos, temperatura, top_k, semilla, memoria_de_
         lg = lg.float().clone()
         if devolver_logits:
             pasos.append(lg.cpu().clone())
-        lg = _frenos(lg, x, L0, pena_repeticion, ventana_pena, no_repetir_ngramas)
+        frenado = _frenos(lg, x, L0, pena_repeticion, ventana_pena, no_repetir_ngramas)
+        todo_prohibido = torch.isneginf(frenado).all(-1, keepdim=True)   # no_repetir_ngramas no dejo ninguna pieza
+        lg = torch.where(todo_prohibido, lg, frenado)
         cita = _continuaciones_de_cita(x, lg.shape[-1], modelo.largos[0].vistos) if conservar_cita else None
         sig = _muestrear(lg, temperatura, top_k, g, top_p, cita)
         if parar_en is not None:
@@ -1148,12 +1205,21 @@ def _escribir(modelo, inicio, n_nuevos, temperatura, top_k, semilla, memoria_de_
 # ----------------------------------------------------------------------------------------------------------------
 
 def _guardar_atomico(obj, archivo):
-    """Escribe a un archivo temporal y lo renombra: si se corta a la mitad, el archivo anterior queda sano."""
+    """Escribe a un archivo temporal, lo baja al disco (fsync) y lo renombra: si se corta a la mitad (o se va la luz),
+    el archivo anterior queda sano. Si algo falla, borra el temporal."""
     carpeta = os.path.dirname(os.path.abspath(archivo))
     os.makedirs(carpeta, exist_ok=True)
     tmp = archivo + '.tmp'
-    torch.save(obj, tmp)
-    os.replace(tmp, archivo)
+    try:
+        with open(tmp, 'wb') as f:
+            torch.save(obj, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, archivo)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
 
 
 def guardar(modelo, archivo):
@@ -1165,10 +1231,16 @@ def guardar(modelo, archivo):
         _guardar_atomico({'config': base.config, 'pesos': pesos}, archivo)
 
 
-def _leer(archivo, confiar=False):
+def _leer(archivo, confiar=False, mmap=False):
+    """Lee un archivo de torch.save en modo seguro (weights_only). mmap=True: los tensores se leen del disco a medida
+    que se usan, y los procesos de una misma maquina comparten una sola copia en memoria (para reanudar repartido)."""
+    if not os.path.isfile(archivo):
+        raise FileNotFoundError(f"no existe el archivo {archivo}")
     try:
-        return torch.load(archivo, map_location='cpu', weights_only=True)
+        return torch.load(archivo, map_location='cpu', weights_only=True, mmap=mmap)
     except Exception as e:
+        if mmap:
+            return _leer(archivo, confiar)              # los archivos de formato viejo (sin zip) no se pueden mapear
         if not confiar:
             raise ValueError(f"{archivo}: no se pudo leer en modo seguro ({type(e).__name__}). Si el archivo es tuyo, "
                              "usa confiar=True (ejecuta codigo guardado en el archivo).") from e
@@ -1205,8 +1277,8 @@ def _cargar_pesos(modelo, pesos):
 
 
 def cargar(archivo, dispositivo=None, confiar=False):
-    """Carga un modelo guardado con guardar() o entrenar() (v83, v84, v85, v86 o v87), o una corrida de la receta final guardada por
-    experimento_secuencia_v82 (comparar_recetas_v63 con 'asrn3_final' / 'asrn3_mixtas_ctx_vistos_suf_norma').
+    """Carga un modelo guardado con guardar() o entrenar() (de v83 a v89), o una corrida de la receta final guardada
+    por los scripts de experimentos internos de v82 (no incluidos en este repositorio).
     Lee en modo seguro; confiar=True solo para archivos propios que no se puedan leer asi."""
     r = _leer(archivo, confiar)
     if 'config' in r:
@@ -1225,7 +1297,7 @@ def cargar(archivo, dispositivo=None, confiar=False):
                         and not kw.get('coherencia_asrn3') and not kw.get('acuerdo_asrn3')
                         and not kw.get('dos_puertas_asrn3'))
         if not receta_final:
-            raise ValueError("Esta corrida no es de la receta final de ASRN: cargala con experimento_secuencia_v82.")
+            raise ValueError("Esta corrida de v82 no es de la receta final de ASRN: este codigo no la puede cargar.")
         m = ModeloASRN(kw['V'], kw['d'], kw['n_capas'], kw['largo_cada'], kw['ff'], kw.get('k', 4), init_profundo=False,
                        n_tablas=kw['n_tablas_asrn3'], n_bits=kw['n_bits_asrn3'], afin_oculto=kw['afin_oculto_asrn3'],
                        chunk=kw['chunk_asrn3'], tablas_contexto=kw['tablas_contexto_asrn3'],
@@ -1241,6 +1313,9 @@ def cargar(archivo, dispositivo=None, confiar=False):
 # ----------------------------------------------------------------------------------------------------------------
 # Entrenar
 # ----------------------------------------------------------------------------------------------------------------
+
+_TORCH_COMPILE_MINIMO = '2.14'      # antes, Inductor falla con este modelo en CPU (C++ invalido o caidas de Python)
+
 
 def _elegir_precision(precision, disp):
     if precision != 'auto':
@@ -1319,6 +1394,7 @@ def tasa_aprendizaje(paso, lr, pasos, calentamiento, lr_min):
 @torch.no_grad()
 def evaluar(modelo, datos, largo=512, lote=16, max_lotes=50, precision='auto'):
     """Perdida media y perplejidad sobre ventanas seguidas (sin solaparse) desde el inicio de `datos`."""
+    _revisar_enteros(largo=largo, lote=lote, max_lotes=max_lotes)
     base = _base(modelo)
     disp = next(base.parameters()).device
     datos = _preparar_datos(datos, base.config['V'], largo, disp)
@@ -1339,6 +1415,13 @@ def evaluar(modelo, datos, largo=512, lote=16, max_lotes=50, precision='auto'):
     total = _promedio_procesos(total, disp)              # repartido: todos ven las mismas ventanas; mismo numero
     perdida = total / max(n, 1)
     return {'perdida': perdida, 'perplejidad': math.exp(min(perdida, 50)), 'piezas': n}
+
+
+def _revisar_enteros(minimo=1, **valores):
+    """ValueError claro si alguno de los valores no es un entero >= minimo (en vez de un error raro mas adelante)."""
+    for nombre, valor in valores.items():
+        if isinstance(valor, bool) or not isinstance(valor, numbers.Integral) or valor < minimo:
+            raise ValueError(f"{nombre}={valor!r}: hace falta un numero entero >= {minimo}")
 
 
 def _promedio_procesos(valor, disp):
@@ -1365,11 +1448,12 @@ def _opt_a_numeros(estado, nombres):
             'param_groups': [{**pg, 'params': [numero[n] for n in pg['params']]} for pg in estado['param_groups']]}
 
 
-def _estado(base, opt, escalador, paso, mejor_val, g, historial):
+def _estado(base, opt, escalador, paso, mejor_val, g, historial, ajustes=None):
     """Todo lo necesario para reanudar. Repartido: colectiva (todos los procesos la llaman); el estado de AdamW va
-    por nombre de parametro y el azar de cada proceso por separado."""
+    por nombre de parametro y el azar de cada proceso por separado. ajustes: los de entrenar() (pasos, lr, ...), para
+    avisar al reanudar si cambiaron."""
     estado = {'config': base.config, 'escalador': escalador.state_dict(), 'paso': paso, 'mejor_val': mejor_val,
-              'azar': g.get_state(), 'historial': historial, 'version': 'asrn_v89'}
+              'azar': g.get_state(), 'historial': historial, 'version': 'asrn_v89', 'ajustes': ajustes or {}}
     if esta_repartido(base):
         import torch.distributed as dist
         from torch.distributed.checkpoint.state_dict import get_optimizer_state_dict, StateDictOptions
@@ -1432,6 +1516,9 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
                          "(sin eso cada proceso entrenaria su propia copia)")
     if rango != 0:
         registro = lambda *a, **k: None                 # noqa: E731  solo el proceso 0 escribe
+    _revisar_enteros(largo=largo, lote=lote, acumular=acumular, evaluar_cada=evaluar_cada, lotes_eval=lotes_eval,
+                     guardar_cada=guardar_cada, registrar_cada=registrar_cada)
+    _revisar_enteros(minimo=0, pasos=pasos, max_saltos=max_saltos)
     V = base.config['V']
     datos = _preparar_datos(datos, V, largo, disp)
     if validacion is not None:
@@ -1448,12 +1535,29 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
     escalador = torch.amp.GradScaler(disp.type, enabled=(precision == 'fp16'))
     g = torch.Generator(device='cpu').manual_seed(semilla + 1_000_003 * rango)
     paso0, mejor_val, historial = 0, float('inf'), []
+    ajustes = dict(pasos=pasos, lr=lr, lr_min=lr_min, calentamiento=calentamiento, largo=largo, lote=lote,
+                   acumular=acumular, decaimiento=decaimiento)
     if reanudar:
-        r = _leer(reanudar)
+        r = _leer(reanudar, mmap=n_proc > 1)            # repartido: una sola copia del archivo en la memoria
+        if 'optimizador' not in r and 'optimizador_nombres' not in r:
+            raise ValueError(f"{reanudar} tiene solo los pesos (lo guardo guardar(), como el '.mejor.pt'): para "
+                             "reanudar hace falta el archivo de guardar_en, que trae tambien AdamW y el paso. Para "
+                             "empezar un entrenamiento nuevo desde esos pesos: entrenar(cargar(archivo), ...) sin "
+                             "reanudar")
         r['pesos'], migrados = _migrar_racha(r['pesos'])
         _reanudar_estado(base, opt, r, migrados)
-        escalador.load_state_dict(r['escalador'])
+        if r.get('escalador'):                  # vacio si se guardo sin fp16: el escalado de fp16 arranca de cero
+            escalador.load_state_dict(r['escalador'])
         paso0, mejor_val, historial = r['paso'], r['mejor_val'], list(r.get('historial', []))
+        cambios = {k: (r['ajustes'][k], v) for k, v in ajustes.items()
+                   if k in r.get('ajustes', {}) and r['ajustes'][k] != v}
+        if cambios:
+            registro("aviso: estos ajustes no son los del archivo (antes -> ahora): "
+                     + ", ".join(f"{k} {a} -> {b}" for k, (a, b) in cambios.items())
+                     + ". La tasa de aprendizaje sigue la curva con los de ahora")
+        if paso0 >= pasos:
+            registro(f"aviso: el archivo ya va en el paso {paso0} y pasos={pasos}: no queda nada que entrenar "
+                     "(sube pasos, o --pasos en la linea de comandos)")
         azares = r.get('azar_procesos')
         if azares is not None and len(azares) == n_proc:
             g.set_state(azares[rango])
@@ -1463,6 +1567,10 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
             registro(f"aviso: el archivo es de {len(azares) if azares else 1} proceso(s) y ahora hay {n_proc}: los "
                      "lotes de los procesos nuevos arrancan de su semilla (el proceso 0 sigue igual)")
         registro(f"reanudando desde el paso {paso0} ({reanudar})")
+        del r                                           # suelta el archivo (y su mapeo en memoria)
+    if compilar and torch.__version__ < _TORCH_COMPILE_MINIMO:
+        registro(f"aviso: con PyTorch {torch.__version__}, torch.compile falla con este modelo en CPU (comprobado de "
+                 f"2.6 a 2.13; funciona desde {_TORCH_COMPILE_MINIMO}). En GPU no se ha probado")
     adelante = torch.compile(base) if compilar else base
     registro(f"ASRN 1.0 (v89): {base.num_parametros():,} parametros | {datos.numel():,} piezas | precision "
              f"{precision} | {lote * acumular * largo * n_proc:,} piezas por paso | {disp}"
@@ -1470,7 +1578,7 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
 
     def guardar_estado(archivo, paso_):
         if archivo:
-            estado = _estado(base, opt, escalador, paso_, mejor_val, g, historial)   # colectiva si esta repartido
+            estado = _estado(base, opt, escalador, paso_, mejor_val, g, historial, ajustes)   # colectiva si repartido
             if rango == 0:
                 _guardar_atomico(estado, archivo)
 
@@ -1551,14 +1659,22 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
 # Linea de comandos
 # ----------------------------------------------------------------------------------------------------------------
 
+_FORMATOS_PIEZAS = {'.bin': (torch.uint16, 2), '.u16': (torch.uint16, 2), '.u32': (torch.int32, 4),
+                    '.i32': (torch.int32, 4)}
+
+
 def leer_piezas(archivo):
     """Numeros de pieza desde .pt (tensor 1D), .bin/.u16 (uint16 crudo) o .u32/.i32 (int32 crudo)."""
     ext = os.path.splitext(archivo)[1].lower()
+    if ext != '.pt' and ext not in _FORMATOS_PIEZAS:
+        raise ValueError(f"{archivo}: formato '{ext}' no reconocido. Se aceptan .pt (tensor 1D), .bin o .u16 "
+                         "(uint16 crudo) y .i32 o .u32 (int32 crudo)")
+    if not os.path.isfile(archivo):
+        raise FileNotFoundError(f"no existe el archivo {archivo}")
     if ext == '.pt':
         t = torch.load(archivo, map_location='cpu', weights_only=True)
         return torch.as_tensor(t).reshape(-1)
-    tipo, tam = {'.bin': (torch.uint16, 2), '.u16': (torch.uint16, 2),
-                 '.u32': (torch.int32, 4), '.i32': (torch.int32, 4)}[ext]
+    tipo, tam = _FORMATOS_PIEZAS[ext]
     n = os.path.getsize(archivo) // tam
     return torch.from_file(archivo, shared=False, size=n, dtype=tipo).to(torch.int32)
 
@@ -1595,8 +1711,24 @@ def _principal(args=None):
     a.add_argument('--reanudar', help='archivo guardado por entrenar() para seguir donde quedo')
     a.add_argument('--semilla', type=int, default=0)
     o = a.parse_args(args)
+    for nombre in ('largo', 'lote', 'acumular', 'evaluar_cada', 'guardar_cada'):
+        if getattr(o, nombre) < 1:
+            a.error(f"--{nombre} debe ser 1 o mas (llego {getattr(o, nombre)})")
+    if o.pasos < 0 or not 0 <= o.fraccion_val < 1:
+        a.error("--pasos debe ser 0 o mas y --fraccion_val estar entre 0 y 1 (sin llegar a 1)")
 
     import torch.distributed as dist
+    n_env, rango_env = int(os.environ.get('WORLD_SIZE', 1)), int(os.environ.get('RANK', 0))
+    if n_env > 1 and not o.fsdp:
+        a.error(f"hay {n_env} procesos (torchrun) pero falta --fsdp: sin eso cada proceso entrenaria su propia copia "
+                "del modelo y todos escribirian el mismo archivo")
+    if o.fsdp and 'RANK' not in os.environ and not dist.is_initialized():
+        a.error("--fsdp se usa lanzando con torchrun: torchrun --nproc_per_node=N asrn_v89.py --fsdp ...")
+
+    def aviso(texto):                                   # con torchrun, solo el proceso 0 escribe
+        if rango_env == 0:
+            print(texto)
+
     disp = torch.device(dev)
     if o.fsdp:
         rango_local = int(os.environ.get('LOCAL_RANK', 0))
@@ -1606,35 +1738,45 @@ def _principal(args=None):
         if not dist.is_initialized():
             dist.init_process_group('nccl' if disp.type == 'cuda' else 'gloo')
 
-    if o.reanudar:
-        cfg = ConfigASRN.desde_config_guardada(_leer(o.reanudar)['config'], checkpoint=o.checkpoint)
-    else:
-        if o.parametros and o.talla:
-            a.error('usa --parametros o --talla, no los dos')
-        if o.parametros and o.V is None:
-            a.error('--parametros necesita --V (el vocabulario de tu tokenizador)')
-        if o.parametros:
-            fijos = {k: v for k, v in dict(d=o.d, n_capas=o.capas, largo_cada=o.largo_cada).items() if v is not None}
-            cfg = ConfigASRN.para_parametros(o.parametros, o.V, **fijos)
-            o.d = o.capas = o.largo_cada = None
+    try:
+        if o.reanudar:
+            ignoradas = [n for n, v in (('--V', o.V), ('--parametros', o.parametros), ('--talla', o.talla),
+                                        ('--ancho', o.d), ('--capas', o.capas), ('--largo_cada', o.largo_cada),
+                                        ('--dropout', o.dropout)) if v is not None]
+            if ignoradas:
+                aviso(f"aviso: al reanudar, el modelo sale del archivo; se ignoran {', '.join(ignoradas)}")
+            cfg = ConfigASRN.desde_config_guardada(_leer(o.reanudar, mmap=True)['config'], checkpoint=o.checkpoint)
         else:
-            cfg = TALLAS[o.talla] if o.talla else ConfigASRN(V=o.V or 2, d=256, n_capas=8)
-        cambios = {k: v for k, v in dict(V=o.V, d=o.d, n_capas=o.capas, largo_cada=o.largo_cada,
-                                         dropout=o.dropout, checkpoint=o.checkpoint).items() if v is not None}
-        if o.V is None and not o.talla:
-            a.error('--V es obligatorio (o --talla, o --reanudar)')
-        if o.parametros:
-            print(f"configuracion para {o.parametros}: d={cfg.d}, capas={cfg.n_capas}, "
-                  f"{cfg.contar_parametros():,} parametros")
-        cfg = cfg.con(**cambios)
+            if o.parametros and o.talla:
+                a.error('usa --parametros o --talla, no los dos')
+            if o.parametros and o.V is None:
+                a.error('--parametros necesita --V (el vocabulario de tu tokenizador)')
+            if o.V is None and not o.talla:
+                a.error('--V es obligatorio (o --talla, o --reanudar)')
+            if o.parametros:
+                fijos = {k: v for k, v in dict(d=o.d, n_capas=o.capas, largo_cada=o.largo_cada).items()
+                         if v is not None}
+                cfg = ConfigASRN.para_parametros(o.parametros, o.V, **fijos)
+                o.d = o.capas = o.largo_cada = None
+                aviso(f"configuracion para {o.parametros}: d={cfg.d}, capas={cfg.n_capas}, "
+                      f"{cfg.contar_parametros():,} parametros")
+            else:
+                cfg = TALLAS[o.talla] if o.talla else ConfigASRN(V=o.V, d=256, n_capas=8)
+            cambios = {k: v for k, v in dict(V=o.V, d=o.d, n_capas=o.capas, largo_cada=o.largo_cada,
+                                             dropout=o.dropout, checkpoint=o.checkpoint).items() if v is not None}
+            cfg = cfg.con(**cambios)
 
-    datos = leer_piezas(o.datos)
-    if o.validacion:
-        val = leer_piezas(o.validacion)
-    else:
+        datos = leer_piezas(o.datos)
+        val = leer_piezas(o.validacion) if o.validacion else None
+    except (ValueError, OSError) as e:                  # configuracion o archivos: mensaje corto, sin traza
+        a.error(str(e))
+    if val is None:
         corte = int(datos.numel() * (1 - o.fraccion_val))
         datos, val = datos[:corte], datos[corte:]
         if val.numel() <= o.largo + 1:
+            if o.fraccion_val > 0:
+                aviso(f"aviso: la validacion ({val.numel()} piezas, --fraccion_val {o.fraccion_val}) no alcanza para "
+                      f"una ventana de --largo {o.largo}: se entrena sin validacion")
             val = None
     if o.fsdp:
         modelo = repartir_fsdp(crear_desde_config(cfg, dispositivo='meta'))

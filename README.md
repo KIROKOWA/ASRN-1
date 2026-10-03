@@ -26,12 +26,13 @@ The full model stacks causal local blocks (short convolution + MLP) with ASRN la
 
 This is research code. We separate what has been measured from what has not.
 
-**Confirmed by automated tests (46 tests, CPU):**
-- Same function as previous versions: models saved by v85–v87 load and produce identical outputs.
+**Confirmed by automated tests (56 tests, CPU; one is skipped because it needs `asrn_v86.py`, which is not in this repository):**
+- Same function as previous versions: models saved by v85 and v87 load and produce identical outputs (v86 files load through the same code, but their test needs `asrn_v86.py`).
 - Gradient checkpointing (`'asrn'` / `'todo'` levels): identical loss and gradients; saved activation memory 631 MB → 175 MB → 94 MB on a d=256, 8-layer test model at L=1024.
 - Meta-device construction + `materializar()`: bit-identical to normal construction with the same seed, without ever holding the full model in one process.
 - FSDP2 with 2 processes (CPU, gloo): forward, gradient norm and AdamW step match a single process; training, saving and resuming work in both directions (1 process ↔ several).
-- `torch.compile` produces a single graph with the same results (CPU).
+- `torch.compile` produces a single graph with the same results (CPU, PyTorch 2.14).
+- Causality: changing future tokens never changes earlier outputs; edge cases (length 1, batch 1, vocabulary of 2) run; bad options and files fail with clear messages.
 
 **Confirmed in experiments (see the technical report):**
 - Synthetic quotation task: the copy gate learns by itself to stop at the maximum quotation length in the data; the longest copied run drops from 63 to 10–11 tokens with default sampling and no inference-time knobs.
@@ -47,7 +48,7 @@ Ask for the number of parameters you want; the code builds the configuration:
 import asrn_v89 as asrn
 
 cfg = asrn.ConfigASRN.para_parametros('50m', V=32000)       # also '3k', '1.5b', 7e9 ...
-print(cfg.d, cfg.n_capas, cfg.contar_parametros())          # 576 9 ~49.2 million (exact count, no memory used)
+print(cfg.d, cfg.n_capas, cfg.contar_parametros())          # 576 9 48785808 (exact count, no memory used)
 
 cfg = asrn.ConfigASRN.para_parametros('50m', V=32000, n_capas=12)   # fix anything you want; the rest adapts
 ```
@@ -55,7 +56,9 @@ cfg = asrn.ConfigASRN.para_parametros('50m', V=32000, n_capas=12)   # fix anythi
 From the command line: `--parametros 50m --V 32000`. The search uses an exact closed-form parameter count, so it checks
 thousands of shapes in under 4 seconds and lands within 3% of the target, from a few thousand parameters (with a reduced
 ASRN layer) to tens of billions. Among shapes within 3%, it picks a width/depth ratio close to 64. That is a reasonable
-shape rule, not a measured optimum.
+shape rule, not a measured optimum. If the target cannot be reached (for example, a vocabulary so large that the
+embedding table alone exceeds it, or fixed values that leave nothing to adjust), it warns, or raises an error that says
+why when the closest shape is more than 50% off.
 
 You can also set every field by hand with `asrn.ConfigASRN(V=..., d=..., n_capas=..., ...)`, and `asrn.TALLAS` holds a
 few example configurations.
@@ -66,10 +69,13 @@ parameters have never been trained.
 ## Install
 
 ```bash
-pip install "torch>=2.6"
+pip install -r requirements.txt      # torch>=2.9 and numpy
 ```
 
-Tested with PyTorch 2.14. FSDP needs PyTorch ≥ 2.6.
+Needs PyTorch 2.9 or newer and NumPy (saving a sharded FSDP run uses it). All tests pass with PyTorch 2.14 and with
+2.9 (where the `torch.compile` test is skipped); with 2.6–2.8 the FSDP tests fail. `torch.compile` (`compilar=True`,
+`--compilar`) is optional: on CPU it only works from PyTorch 2.14 (2.6–2.13 fail or crash while compiling this model);
+on GPU it is untested.
 
 ## Quick start
 
@@ -96,16 +102,19 @@ python asrn_v89.py --datos tokens.bin --parametros 125m --V 32000 --checkpoint t
 # several GPUs (FSDP); use --ancho instead of --d with torchrun
 torchrun --nproc_per_node=8 asrn_v89.py --fsdp --parametros 1b --V 32000 --datos tokens.bin --guardar modelo.pt
 
-# resume (also from 1 GPU to several, or back)
+# resume (also from 1 GPU to several, or back); pass the same --pasos as the original run
 python asrn_v89.py --datos tokens.bin --reanudar modelo.pt --guardar modelo.pt
 ```
 
-Data formats: `.pt` (1-D tensor), `.bin` (raw uint16), `.i32` (raw int32).
+Data formats: `.pt` (1-D tensor), `.bin` or `.u16` (raw uint16), `.i32` or `.u32` (raw int32).
+
+Resume from the file given to `--guardar` (it holds the optimizer state and the step). The `.mejor.pt` file (best
+validation loss) holds only the weights: load it with `cargar()`.
 
 ## Tests
 
 ```bash
-python test_asrn_v89.py            # all 46 (about 4 minutes on CPU)
+python test_asrn_v89.py            # all 56 (2 to 4 minutes on CPU; one is skipped: it needs asrn_v86.py)
 python test_asrn_v89.py fsdp       # only tests whose name contains "fsdp"
 python verificar_gpu_v89.py        # GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile
 ```
@@ -127,6 +136,11 @@ python verificar_gpu_v89.py        # GPU checks: bf16, checkpoint memory, FSDP w
 
 - ASRN's advantage comes from finding and reusing repetitions. On tokens that never repeat, earlier experiments found it slightly worse than a local-only baseline.
 - fp16 with FSDP is rejected on purpose; use bf16.
+- Keep the weights in float32 and get bf16/fp16 speed through autocast (`entrenar(..., precision='bf16')`, or
+  `torch.autocast` when you run the model). Converting the model with `.to(torch.bfloat16)` or `.half()` is rejected
+  with a clear error: the layer mixes 32- and 64-bit arithmetic (clock, signatures, n-gram keys).
+- Saving while sharded (FSDP) gathers the full weights and the AdamW state in the RAM of process 0 (about 12 bytes per
+  parameter: ~84 GB for 7B). When resuming, the processes of one machine share a single memory-mapped copy of the file.
 
 ## Citation
 

@@ -24,12 +24,13 @@ El modelo completo apila bloques locales causales (convolución corta + capa den
 
 Es código de investigación. Separamos lo medido de lo que no se ha medido.
 
-**Confirmado con pruebas automáticas (46 pruebas, CPU):**
-- Misma función que las versiones anteriores: los modelos guardados con v85 a v87 cargan y dan exactamente la misma salida.
+**Confirmado con pruebas automáticas (56 pruebas, CPU; una se salta porque necesita `asrn_v86.py`, que no está en el repositorio):**
+- Misma función que las versiones anteriores: los modelos guardados con v85 y v87 cargan y dan exactamente la misma salida (los archivos de v86 cargan con el mismo código, pero su prueba necesita `asrn_v86.py`).
 - Checkpointing por niveles (`'asrn'` / `'todo'`): misma pérdida y mismos gradientes. La memoria guardada pasa de 631 MB a 175 MB y a 94 MB en un modelo de prueba (d=256, 8 capas, L=1024).
 - Creación en `meta` + `materializar()`: idéntico bit a bit a la creación normal con la misma semilla, sin tener nunca el modelo entero en un solo proceso.
 - FSDP2 con 2 procesos (CPU, gloo): la ida, la norma del gradiente y el paso de AdamW coinciden con un solo proceso. Entrenar, guardar y reanudar funcionan en ambos sentidos (1 proceso ↔ varios).
-- `torch.compile` hace un solo grafo con los mismos resultados (CPU).
+- `torch.compile` hace un solo grafo con los mismos resultados (CPU, PyTorch 2.14).
+- Causalidad: cambiar las piezas futuras nunca cambia las salidas anteriores; los casos límite (largo 1, lote 1, vocabulario de 2) funcionan; opciones y archivos equivocados fallan con mensajes claros.
 
 **Confirmado en experimentos (ver el reporte técnico):**
 - Tarea sintética de citas: la puerta aprende sola a cortar en el largo máximo de cita de los datos. La racha copiada más larga baja de 63 a 10–11 piezas con el muestreo por defecto, sin perillas al escribir.
@@ -45,7 +46,7 @@ Pide el número de parámetros que quieras y el código arma la configuración:
 import asrn_v89 as asrn
 
 cfg = asrn.ConfigASRN.para_parametros('50m', V=32000)       # también '3k', '1.5b', 7e9 ...
-print(cfg.d, cfg.n_capas, cfg.contar_parametros())          # 576 9 ~49.2 millones (conteo exacto, sin gastar memoria)
+print(cfg.d, cfg.n_capas, cfg.contar_parametros())          # 576 9 48785808 (conteo exacto, sin gastar memoria)
 
 cfg = asrn.ConfigASRN.para_parametros('50m', V=32000, n_capas=12)   # fija lo que quieras; lo demás se adapta
 ```
@@ -53,7 +54,9 @@ cfg = asrn.ConfigASRN.para_parametros('50m', V=32000, n_capas=12)   # fija lo qu
 En la línea de comandos: `--parametros 50m --V 32000`. La búsqueda usa una fórmula exacta del número de parámetros, así
 que revisa miles de formas en menos de 4 segundos y queda a menos de 3% de lo pedido, desde unos miles de parámetros
 (con una capa ASRN reducida) hasta decenas de miles de millones. Entre las formas a menos de 3%, elige una proporción
-ancho/capas cercana a 64. Es una regla de forma razonable, no un óptimo medido.
+ancho/capas cercana a 64. Es una regla de forma razonable, no un óptimo medido. Si lo pedido no se puede (por ejemplo,
+un vocabulario tan grande que solo su tabla ya pasa el objetivo, o valores fijados que no dejan nada que mover), avisa,
+o da un error que explica por qué cuando lo más cercano queda a más de 50%.
 
 También puedes fijar todo a mano con `asrn.ConfigASRN(V=..., d=..., n_capas=..., ...)`, y `asrn.TALLAS` trae algunas
 configuraciones de ejemplo.
@@ -64,10 +67,13 @@ de más de ~300 millones de parámetros nunca se han entrenado.
 ## Instalar
 
 ```bash
-pip install "torch>=2.6"
+pip install -r requirements.txt      # torch>=2.9 y numpy
 ```
 
-Probado con PyTorch 2.14. FSDP necesita PyTorch 2.6 o más nuevo.
+Necesita PyTorch 2.9 o más nuevo y NumPy (lo usa el guardado con el modelo repartido). Todas las pruebas pasan con
+PyTorch 2.14 y con 2.9 (donde la prueba de `torch.compile` se salta); con 2.6 a 2.8 fallan las de FSDP.
+`torch.compile` (`compilar=True`, `--compilar`) es opcional: en CPU solo funciona desde PyTorch 2.14 (de 2.6 a 2.13
+falla o se cae al compilar este modelo); en GPU no se ha probado.
 
 ## Uso rápido
 
@@ -94,16 +100,19 @@ python asrn_v89.py --datos piezas.bin --parametros 125m --V 32000 --checkpoint t
 # varias GPUs (FSDP); con torchrun usa --ancho en lugar de --d
 torchrun --nproc_per_node=8 asrn_v89.py --fsdp --parametros 1b --V 32000 --datos piezas.bin --guardar modelo.pt
 
-# reanudar (también de 1 GPU a varias, o al revés)
+# reanudar (también de 1 GPU a varias, o al revés); usa el mismo --pasos que la corrida original
 python asrn_v89.py --datos piezas.bin --reanudar modelo.pt --guardar modelo.pt
 ```
 
-Formatos de datos: `.pt` (tensor 1D), `.bin` (uint16 crudo), `.i32` (int32 crudo).
+Formatos de datos: `.pt` (tensor 1D), `.bin` o `.u16` (uint16 crudo), `.i32` o `.u32` (int32 crudo).
+
+Se reanuda desde el archivo de `--guardar` (trae el estado del optimizador y el paso). El archivo `.mejor.pt` (la mejor
+pérdida de validación) trae solo los pesos: se abre con `cargar()`.
 
 ## Pruebas
 
 ```bash
-python test_asrn_v89.py            # las 46 (unos 4 minutos en CPU)
+python test_asrn_v89.py            # las 56 (de 2 a 4 minutos en CPU; una se salta: necesita asrn_v86.py)
 python test_asrn_v89.py fsdp       # solo las que tienen "fsdp" en el nombre
 python verificar_gpu_v89.py        # GPU: bf16, memoria del checkpoint, FSDP con NCCL, torch.compile
 ```
@@ -125,6 +134,12 @@ python verificar_gpu_v89.py        # GPU: bf16, memoria del checkpoint, FSDP con
 
 - La ventaja de ASRN viene de encontrar y reutilizar repeticiones. En piezas que nunca se repiten, experimentos anteriores lo midieron un poco peor que una línea base solo local.
 - fp16 con FSDP se rechaza a propósito; usa bf16.
+- Los pesos van en float32 y la velocidad de bf16/fp16 se obtiene con autocast (`entrenar(..., precision='bf16')`, o
+  `torch.autocast` al usar el modelo). Convertir el modelo con `.to(torch.bfloat16)` o `.half()` se rechaza con un
+  mensaje claro: la capa mezcla cuentas de 32 y 64 bits (reloj, firmas, claves de los grupos de piezas).
+- Al guardar con el modelo repartido (FSDP), los pesos completos y el estado de AdamW se juntan en la memoria del
+  proceso 0 (unos 12 bytes por parámetro: ~84 GB para 7B). Al reanudar, los procesos de una misma máquina comparten
+  una sola copia del archivo en memoria.
 
 ## Cómo citar
 

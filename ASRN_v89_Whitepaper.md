@@ -1,7 +1,9 @@
 # ASRN 1.0 (v89): tiempo propio, intensidad de Hawkes y respuesta no monótona para una recurrencia dispersa de memoria O(N)
 
-*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (46: las 31 de v87, 10 de v88 y 5 de v89);
-verificación en GPU: `verificar_gpu_v89.py`; experimento: `experimento_cita_v87.py`.*
+*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (56: las 31 de v87, 10 de v88, 5 de v89 y 10
+de la revisión antes de publicar, sección 9; una se salta porque necesita `asrn_v86.py`, que no está en el
+repositorio); verificación en GPU: `verificar_gpu_v89.py`; experimento: `experimento_cita_v87.py`. Necesita PyTorch 2.9
+o más nuevo y NumPy.*
 
 *Qué cambió en v89 y por qué: cualquier persona puede pedir el tamaño de modelo que quiera
 (`ConfigASRN.para_parametros('50m', V=...)` o `--parametros 50m`) en vez de elegir de una lista; la lista de tallas
@@ -233,15 +235,16 @@ configuraciones de ejemplo (con V = 32 768 salvo las chicas; desde v89 cualquier
 | 7b | 6 849 740 846 | 4096 | 40 | sin entrenar |
 | 27b | 27 053 854 766 | 8192 | 40 | sin entrenar |
 
-A partir de 125m, ~80% de los parámetros están en los bloques locales (convolución 4d² + capa densa 4d² por capa) y
-~20% en las capas ASRN. Que el código *cree y reparta* una talla no dice nada de cómo *aprende*: eso solo lo dirán las
+Los bloques locales (convolución 4d² + capa densa 4d² por capa) son la mayor parte y crecen con el tamaño: 62% en
+125m (con 21% de vocabulario y 17% de capas ASRN), 75% en 1b y ~79% en 7b y 27b, donde las capas ASRN son ~20% y el
+vocabulario 1–2%. Que el código *cree y reparta* una talla no dice nada de cómo *aprende*: eso solo lo dirán las
 curvas de escalado.
 
 **7.2 Checkpointing por niveles.** `checkpoint='asrn'` (el de v87) recalcula en la vuelta solo las capas ASRN; `'todo'`
 también los bloques locales. Memoria guardada para la vuelta (d = 256, 8 capas, V = 8000, L = 1024, lote 1, CPU,
 medida con ganchos de autograd): **631 MB → 175 MB → 94 MB** (−72% y −85%), con la misma pérdida y los mismos
 gradientes (confirmado, tolerancia 1e-6). Con `'todo'` lo que queda es sobre todo la salida sobre el vocabulario.
-Memoria pico en GPU: sin probar (`verificar_gpu_v88.py`, prueba 2).
+Memoria pico en GPU: sin probar (`verificar_gpu_v89.py`, prueba 2).
 
 **7.3 Arranque sin el modelo entero.** `materializar(modelo, dispositivo, semilla)` llena un modelo creado en `meta`
 (ya repartido o no) pieza por pieza en CPU, consumiendo el azar en el mismo orden que el constructor: el resultado es
@@ -252,7 +255,8 @@ más grande (en 27b, el vocabulario: 32 768 × 8192 floats ≈ 1 GB).
 **7.4 FSDP.** `repartir_fsdp()` usa FSDP2 (`fully_shard`): cada bloque local y cada capa ASRN es una unidad; el
 vocabulario y la salida (la misma matriz) quedan en la raíz. Por defecto los pesos se juntan en 32 bits y las cuentas
 van en bf16 por autocast, igual que sin repartir, para que el reloj, Hawkes y las firmas sigan en 32 bits donde la capa
-lo pide; juntar en bf16 (`precision_pesos=torch.bfloat16`) está disponible pero sin probar. `entrenar()` detecta el
+lo pide; juntar en bf16 (`precision_pesos=torch.bfloat16`) todavía no funciona (la capa necesita pesos de 32 bits) y
+se rechaza con un mensaje claro. `entrenar()` detecta el
 reparto: cada proceso toma lotes distintos, la pérdida y la decisión de saltar un paso con NaN se promedian entre
 procesos (todos saltan o ninguno), solo el proceso 0 escribe. Los archivos guardan el estado de AdamW por nombre de
 parámetro cuando hay reparto, y se convierten en ambos sentidos: un entrenamiento puede seguir de 1 GPU a varias y al
@@ -261,7 +265,7 @@ revés.
 Confirmado con 2 procesos en CPU (gloo): ida igual a sin repartir; la norma del gradiente y el paso de AdamW con
 recorte iguales a un solo proceso con el lote completo (tolerancia 2e-5); `entrenar()` repartido aprende, guarda,
 `cargar()` lo abre en un proceso con la misma salida, y reanuda desde archivos repartidos y de un proceso; la línea de
-comandos con `torchrun` entrena y reanuda. Sin probar: NCCL en GPU (prueba 3 de `verificar_gpu_v88.py`, 1 GPU), y
+comandos con `torchrun` entrena y reanuda. Sin probar: NCCL en GPU (prueba 3 de `verificar_gpu_v89.py`, 1 GPU), y
 varias GPUs de verdad (Colab tiene una). fp16 repartido se rechaza a propósito (el escalado de gradientes por proceso
 podría desincronizarlos): con FSDP se usa bf16.
 
@@ -298,3 +302,45 @@ de 6 bits). Tarda de 0 a 4 segundos.
 
 **Lo que esto no dice.** La proporción d / capas ≈ 64 es una regla de forma razonable, no una forma óptima medida para
 ASRN; cuál forma aprende mejor a un tamaño dado solo lo dirán las curvas de escalado.
+
+## 9. Revisión antes de publicar
+
+Una revisión de todo el código antes de publicarlo. Las cuentas del modelo no cambian: las pruebas de igualdad con v85
+y v87 (ida, vuelta, escritura y carga de archivos) siguen pasando sin tocarlas. Se encontró y corrigió:
+
+- **Dependencias.** Guardar con el modelo repartido usa `all_gather_object` de PyTorch, que necesita NumPy:
+  `requirements.txt` ahora lo pide (sin NumPy, el entrenamiento repartido se caía al primer guardado). La versión
+  mínima de PyTorch sube de 2.6 a 2.9, comprobado versión por versión en CPU: con 2.6 FSDP falla
+  (`distribute_tensor(src_data_rank=...)` todavía no existe); con 2.7 y 2.8 la norma del gradiente repartido (gloo)
+  sale el doble que en un solo proceso; desde 2.9, FSDP coincide. `torch.compile` en CPU solo funciona desde 2.14: de
+  2.6 a 2.13 Inductor genera C++ inválido o Python se cae (corrupción de memoria o segmentation fault) al compilar
+  este modelo. Es opcional; con esas versiones `entrenar(compilar=True)` avisa y su prueba se salta.
+- **Fallos.** Reanudar en fp16 un entrenamiento hecho en bf16 o fp32 (por ejemplo, de una A100 a una T4) fallaba al
+  cargar el escalador de gradientes. `escribir()` fallaba con `top_p=0`, con `no_repetir_ngramas` cuando prohíbe todas
+  las piezas (con vocabularios chicos) y, con un error poco claro, con piezas fuera del vocabulario.
+- **Silencios.** `torchrun` sin `--fsdp` hacía que cada proceso entrenara su propia copia y todos escribieran el mismo
+  archivo; reanudar con `pasos` ya alcanzado no hacía nada sin decirlo; reanudar con otros `pasos`, `lr` o `lote` cambiaba
+  la curva de la tasa de aprendizaje sin aviso; `--V`, `--capas`, etc. se ignoraban al reanudar; una validación demasiado
+  corta se descartaba sin aviso; `para_parametros` devolvía, sin avisar, un modelo hasta 40 veces más grande o cientos de
+  veces más chico que lo pedido cuando el objetivo era imposible (vocabulario grande, o `d` y `n_capas` fijos). Ahora
+  todos avisan, y los imposibles dan un error que explica por qué.
+- **Mensajes claros** en lugar de errores confusos: `--fsdp` sin `torchrun`, `--guardar_cada 0` (y otros ceros),
+  formatos de datos desconocidos, archivos que no existen (antes: "no se pudo leer en modo seguro"), reanudar desde el
+  `.mejor.pt` (solo trae pesos), nombres de campo mal escritos en `para_parametros`.
+- **Precisión.** Los pesos deben estar en 32 bits; bf16 y fp16 se usan con autocast. Convertir el modelo con
+  `.to(torch.bfloat16)` o `.half()`, o pedir `precision_pesos=torch.bfloat16` a `repartir_fsdp`, fallaba con un error de
+  tipos (y las claves de `vistos` se redondeaban: falsos positivos en ~0.01% de las posiciones); ahora se rechaza
+  explicando qué hacer.
+- **Guardado y memoria.** El archivo se baja al disco (`fsync`) antes de renombrarlo y el temporal se borra si algo
+  falla. Al reanudar repartido, los procesos de una máquina leen el archivo con `mmap` y comparten una sola copia en
+  memoria, en vez de cargarlo entero cada uno.
+- **Pruebas nuevas (10).** Causalidad (cambiar las piezas futuras no cambia ninguna salida anterior), casos límite
+  (largo 1, lote 1, vocabulario 2, `chunk` 1, `largo_cada` mayor que `n_capas`) y una por cada arreglo de arriba. La
+  prueba de archivos de v86 se informa como "salta" (antes contaba como "ok" sin probar nada).
+
+**Sigue abierto** (no se cambió porque cambiaría los números del modelo o necesita GPU): con autocast, la proyección
+del reloj (β, α) se calcula en 16 bits antes de pasar a 32 (error relativo de β de hasta ~3%; calcularla en 32 bits
+cambiaría los resultados en bf16); guardar repartido junta pesos y AdamW completos en la memoria del proceso 0 (~12
+bytes por parámetro), y para modelos de miles de millones convendrá guardar por pedazos con
+`torch.distributed.checkpoint`; `evaluar()` repartido hace la misma cuenta en todos los procesos en vez de repartir las
+ventanas.
