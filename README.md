@@ -147,7 +147,7 @@ python verificar_gpu_v89.py        # GPU checks: bf16, checkpoint memory, FSDP w
 ```bibtex
 @misc{asrn2026,
   title  = {ASRN: Adaptive Sparse Recurrence Network},
-  author = {Alberto},
+  author = {Alexis Calvario},
   year   = {2026},
   note   = {https://github.com/KIROKOWA/ASRN-1}
 }
