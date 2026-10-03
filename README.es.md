@@ -18,6 +18,10 @@ Un Transformer compara cada pieza de texto con todas las anteriores, y eso cuest
 
 El modelo completo apila bloques locales causales (convolución corta + capa densa) con capas ASRN entre ellos. No usa tabla de posiciones.
 
+![Dentro de una capa ASRN: dónde copiar (verde) y si conviene copiar (naranja)](docs/arquitectura_capa.svg)
+
+**[Cómo funciona, con todas las fórmulas →](ARQUITECTURA.md)**
+
 **Complejidad, dicha con precisión:** la memoria es **O(N)**; el tiempo es **O(N log N)** por los ordenamientos de casilleros. Ambos están muy por debajo del O(N²) de la atención completa.
 
 ## Estado (octubre 2026)
@@ -124,6 +128,7 @@ python verificar_gpu_v89.py        # GPU: bf16, memoria del checkpoint, FSDP con
 | `asrn_v89.py` | La capa, el modelo, la configuración, entrenar, escribir, FSDP y la línea de comandos |
 | `test_asrn_v89.py` | Pruebas |
 | `verificar_gpu_v89.py` | Verificación en GPU |
+| `ARQUITECTURA.md`, `docs/` | Cómo funciona: diagramas y todas las fórmulas de la capa |
 | `ASRN_v89_Whitepaper.md` | Reporte técnico: matemática, análisis de memoria, experimentos, limitaciones |
 | `experimento_cita_v87.py` | Experimento sintético de citas |
 | `versiones_anteriores/` | v85 y v87, solo para que las pruebas y el experimento de citas puedan comparar (no son para usar) |

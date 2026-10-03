@@ -20,6 +20,10 @@ Transformers compare every token with every previous token: O(N²) time and memo
 
 The full model stacks causal local blocks (short convolution + MLP) with ASRN layers between them. There is no positional table.
 
+![Inside an ASRN layer: where to copy (green) and whether to copy (orange)](docs/arquitectura_capa.svg)
+
+**[How it works, with every formula →](ARQUITECTURA.md)** (in Spanish; the diagrams and math read in any language).
+
 **Complexity, stated precisely:** activation memory is **O(N)**; time is **O(N log N)** because of the bucket sorts. Both are far below the O(N²) of full attention.
 
 ## Status (October 2026)
@@ -126,6 +130,7 @@ python verificar_gpu_v89.py        # GPU checks: bf16, checkpoint memory, FSDP w
 | `asrn_v89.py` | The layer, the model, configuration, training, generation, FSDP, CLI |
 | `test_asrn_v89.py` | Test suite |
 | `verificar_gpu_v89.py` | GPU verification script |
+| `ARQUITECTURA.md`, `docs/` | How it works: diagrams and every formula of the layer |
 | `ASRN_v89_Whitepaper.md` | Technical report: math, memory analysis, experiments, limitations |
 | `experimento_cita_v87.py` | Synthetic quotation experiment |
 | `versiones_anteriores/` | v85 and v87, kept only so the tests and the quotation experiment can compare against them (not for use) |
