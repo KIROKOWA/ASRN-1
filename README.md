@@ -128,8 +128,7 @@ python verificar_gpu_v89.py        # GPU checks: bf16, checkpoint memory, FSDP w
 | `verificar_gpu_v89.py` | GPU verification script |
 | `ASRN_v89_Whitepaper.md` | Technical report: math, memory analysis, experiments, limitations |
 | `experimento_cita_v87.py` | Synthetic quotation experiment |
-| `asrn_v85.py` | Baseline version used by the tests |
-| `asrn_v87.py` | Previous version, used by the quotation experiment and a compatibility test |
+| `versiones_anteriores/` | v85 and v87, kept only so the tests and the quotation experiment can compare against them (not for use) |
 | `acantilado_racha.png` | Figure 1 of the technical report |
 
 ## Known limitations

@@ -33,7 +33,7 @@ import os
 import sys
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _AQUI)                                       # v87 y v85 (linea base), en esta carpeta
+sys.path.insert(0, os.path.join(_AQUI, 'versiones_anteriores'))  # v87 y v85 (linea base)
 import asrn_v85 as v85
 import asrn_v87 as v87
 

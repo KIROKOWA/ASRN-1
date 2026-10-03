@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Pruebas de ASRN 1.0 (v89). Correr con: python test_asrn_v89.py [parte_del_nombre ...]  (usa asrn_v85.py y
-asrn_v87.py, que estan en esta misma carpeta)
+asrn_v87.py, que estan en versiones_anteriores/)
 
 Incluye todas las pruebas de v87 (corridas contra v89), las nuevas de ASRN 1.0 (configuracion, tallas, inicializar
 en meta, checkpoint por niveles y FSDP con 2 procesos en CPU) y las de la revision antes de publicar (casos limite,
@@ -32,8 +32,9 @@ import tempfile
 import torch
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
-if _AQUI not in sys.path:
-    sys.path.insert(0, _AQUI)
+for _ruta in (_AQUI, os.path.join(_AQUI, 'versiones_anteriores')):      # v89 y las versiones con que se compara
+    if _ruta not in sys.path:
+        sys.path.insert(0, _ruta)
 
 import asrn_v85 as v85
 import asrn_v89 as v89
