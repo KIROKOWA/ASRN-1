@@ -1,10 +1,23 @@
-"""Verificacion de ASRN 1.0 (v89) en GPU (Colab). Correr con: python verificar_gpu_v89.py [--rapido]
+# Copyright 2026 Alexis Calvario
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Verificacion de ASRN 1.0 (v89) en GPU (por ejemplo, Google Colab). Correr con: python verificar_gpu_v89.py [--rapido]
 
-Lo que el sandbox (solo CPU) no puede comprobar:
+Lo que las pruebas en CPU (test_asrn_v89.py) no pueden comprobar:
   1. bf16 en GPU: entrena una talla real ('30m') unos pasos sin NaN y la perdida baja
   2. checkpoint 'no' / 'asrn' / 'todo': misma perdida y memoria pico de GPU medida de verdad (largo 2048)
   3. FSDP con NCCL (el backend de GPU) en 1 proceso: repartido = sin repartir, entrena, guarda y carga
-     (Colab tiene 1 GPU: repartir entre VARIAS GPUs queda sin probar hasta tener una maquina con varias)
+     (con 1 GPU; repartir entre VARIAS GPUs necesita una maquina con varias y todavia no se ha probado)
   4. torch.compile en GPU: mismas cuentas que sin compilar (pendiente desde v87)
 Al final imprime un resumen PASA / FALLA. Sin GPU corre en CPU con tamanos chicos (solo para revisar el script)."""
 import os
@@ -110,8 +123,8 @@ def _fsdp_un_proceso():
         assert dif < 1e-4, dif
         with tempfile.TemporaryDirectory() as tmp:
             f = os.path.join(tmp, 'm.pt')
-            h = asrn.entrenar(m, texto(200_000, cfg.V), largo=256, lote=8, pasos=30, lr=2e-3, guardar_en=f,
-                              precision='bf16' if GPU else 'fp32', registrar_cada=10, registro=lambda *a: None)
+            asrn.entrenar(m, texto(200_000, cfg.V), largo=256, lote=8, pasos=30, lr=2e-3, guardar_en=f,
+                          precision='bf16' if GPU else 'fp32', registrar_cada=10, registro=lambda *a: None)
             uno = asrn.cargar(f, dispositivo=disp)
             with torch.no_grad():
                 dif2 = (uno(x) - m.eval()(x)).abs().max().item()

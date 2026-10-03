@@ -1,4 +1,17 @@
-"""Experimento sintetico de "riesgo de cita": v85 contra v87. Correr con: python v87/experimento_cita_v87.py [--pasos N]
+# Copyright 2026 Alexis Calvario
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Experimento sintetico de "riesgo de cita": v85 contra v87. Correr con: python experimento_cita_v87.py [--pasos N]
 
 Texto: piezas al azar (imposibles de predecir) con citas: de vez en cuando se copia un trozo anterior de largo uniforme
 entre 6 y 12. Asi las citas terminan siempre: en el texto real una racha de grupos de 4 piezas ya vistos dura a lo sumo
@@ -20,7 +33,7 @@ import os
 import sys
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [_AQUI, os.path.join(os.path.dirname(_AQUI), 'linea_base')]     # v87 y v85 (linea base)
+sys.path.insert(0, os.path.join(_AQUI, 'versiones_anteriores'))  # v87 y v85 (linea base)
 import asrn_v85 as v85
 import asrn_v87 as v87
 

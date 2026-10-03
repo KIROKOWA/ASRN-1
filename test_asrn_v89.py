@@ -1,13 +1,29 @@
-"""Pruebas de ASRN 1.0 (v89). Correr con: python test_asrn_v89.py [parte_del_nombre ...]  (necesita asrn_v85.py y,
-para la prueba de compatibilidad, asrn_v87.py; las busca aqui y en linea_base/ y v87/)
+# Copyright 2026 Alexis Calvario
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Pruebas de ASRN 1.0 (v89). Correr con: python test_asrn_v89.py [parte_del_nombre ...]  (usa asrn_v85.py y
+asrn_v87.py, que estan en versiones_anteriores/)
 
-Incluye todas las pruebas de v87 (corridas contra v89) y las nuevas de ASRN 1.0: configuracion, tallas, inicializar
-en meta, checkpoint por niveles y FSDP con 2 procesos en CPU.
+Incluye todas las pruebas de v87 (corridas contra v89), las nuevas de ASRN 1.0 (configuracion, tallas, inicializar
+en meta, checkpoint por niveles y FSDP con 2 procesos en CPU) y las de la revision antes de publicar (casos limite,
+causalidad, mensajes de error claros al guardar, reanudar y en la linea de comandos).
 
 v85 es la linea base estricta: con los parametros nuevos en su valor inicial, v89 calcula lo mismo que v85 (ida, vuelta
 y escritura), y un modelo de v85 carga en v89 y da los mismos numeros. Ademas: escribir paso a paso da lo mismo que el
 modelo entero, la memoria guardada para la vuelta es menor que la de v85 y proporcional al largo (O(N)), y entrenar
-aprende a copiar."""
+aprende a copiar.
+
+Con PyTorch anterior a 2.14, la prueba de torch.compile se informa como 'salta' (ver su explicacion), no como 'ok'."""
 import math
 import os
 import sys
@@ -16,12 +32,16 @@ import tempfile
 import torch
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
-for _ruta in (_AQUI, os.path.join(os.path.dirname(_AQUI), 'linea_base'), os.path.join(os.path.dirname(_AQUI), 'v87')):   # v89 y v85 (la linea base)
+for _ruta in (_AQUI, os.path.join(_AQUI, 'versiones_anteriores')):      # v89 y las versiones con que se compara
     if _ruta not in sys.path:
         sys.path.insert(0, _ruta)
 
 import asrn_v85 as v85
 import asrn_v89 as v89
+
+
+class Saltada(Exception):
+    """La prueba no se puede correr aqui (falta un archivo opcional): el corredor la cuenta aparte, no como 'ok'."""
 
 TOL = 1e-4
 
@@ -258,36 +278,6 @@ def test_migrar_racha_de_archivos_viejos_es_exacta():
     nueva = v89.CapaASRN(16, nodos_racha=6, racha_max=50)
     nueva.load_state_dict(pesos)
     assert migrados == ['d_racha'] and torch.allclose(nueva._respuesta_racha(racha), antes, atol=1e-5)
-
-
-def test_modelo_de_v86_carga_y_da_lo_mismo():
-    """Un modelo de v86 entrenado (todo lo nuevo fuera del neutro) carga en v89 y da los mismos logits y escritura."""
-    import importlib.util
-    ruta = os.path.join(os.path.dirname(_AQUI), 'v86', 'asrn_v86.py')
-    if not os.path.exists(ruta):
-        print('   (sin v86/asrn_v86.py: se salta)')
-        return
-    spec = importlib.util.spec_from_file_location('asrn_v86', ruta)
-    v86 = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(v86)
-    viejo = v86.crear_modelo(60, d=32, n_capas=3, semilla=1, chunk=8, n_bits=3)
-    _abrir(viejo.largos)
-    g = torch.Generator().manual_seed(0)
-    with torch.no_grad():
-        for c in viejo.largos:
-            for n, p in c.named_parameters():
-                if n in v86._NUEVOS_V86:
-                    p.add_(torch.randn(p.shape, generator=g) * 0.5)
-    with tempfile.TemporaryDirectory() as d:
-        v86.guardar(viejo, os.path.join(d, 'v86.pt'))
-        nuevo = v89.cargar(os.path.join(d, 'v86.pt'), 'cpu')
-    x = _texto_con_repeticiones(2, 64, 60)
-    with torch.no_grad():
-        assert (nuevo(x) - viejo.eval()(x)).abs().max() < TOL
-    x0 = x[:, :30]
-    sv, _ = v86.escribir(viejo, x0, n_nuevos=20, semilla=3)
-    sn, _ = v89.escribir(nuevo, x0, n_nuevos=20, semilla=3, conservar_cita=False)
-    assert torch.equal(sv, sn)
 
 
 def test_racha_no_agranda_la_memoria():
@@ -558,10 +548,18 @@ def test_leer_piezas():
         assert v89.leer_piezas(arch).tolist() == t.tolist()
         torch.save(t, os.path.join(d, 'p.pt'))
         assert v89.leer_piezas(os.path.join(d, 'p.pt')).tolist() == t.tolist()
+        with open(os.path.join(d, 'p.i32'), 'wb') as f:
+            f.write(b''.join(int(v).to_bytes(4, 'little') for v in t.tolist()))
+        assert v89.leer_piezas(os.path.join(d, 'p.i32')).tolist() == t.tolist()
 
 
 def test_torch_compile_un_solo_grafo_y_mismas_cuentas():
-    """torch.compile ve el modelo entero como un solo grafo (sin cortes) y da los mismos logits y gradientes."""
+    """torch.compile ve el modelo entero como un solo grafo (sin cortes) y da los mismos logits y gradientes.
+    Con PyTorch 2.6 a 2.13, Inductor falla al compilar este modelo en CPU (C++ invalido, o Python se cae por una
+    corrupcion de memoria que no se puede atrapar): con esas versiones la prueba se salta en vez de tumbar las demas."""
+    if torch.__version__ < v89._TORCH_COMPILE_MINIMO:
+        raise Saltada(f'torch.compile en CPU falla con PyTorch {torch.__version__}; comprobado desde '
+                      f'{v89._TORCH_COMPILE_MINIMO}')
     _, m = _par(chunk=8, n_bits=3)
     _mover_lo_nuevo(m.largos)
     x = _texto_con_repeticiones(2, 64, 60)
@@ -683,8 +681,7 @@ def test_carga_archivos_de_v87_con_los_mismos_numeros():
     try:
         import asrn_v87
     except ImportError:
-        print("   (sin asrn_v87.py: prueba omitida)")
-        return
+        raise Saltada('necesita asrn_v87.py')
     viejo = asrn_v87.crear_modelo(60, 32, 3, semilla=2)
     _abrir(viejo.largos)
     with torch.no_grad():
@@ -775,7 +772,8 @@ def _fsdp_ida_vuelta_y_paso(rango, n, carpeta):
     else:
         assert pesos == {}
     if rango == 0:
-        open(os.path.join(carpeta, 'ok_paso'), 'w').write('ok')
+        with open(os.path.join(carpeta, 'ok_paso'), 'w') as f:
+            f.write('ok')
     dist.barrier()
 
 
@@ -812,7 +810,8 @@ def _fsdp_entrenar_guardar_reanudar(rango, n, carpeta):
                       registro=lambda *a: None, registrar_cada=5)
     assert h3[-1]['paso'] == 25
     if rango == 0:
-        open(os.path.join(carpeta, 'ok_entrenar'), 'w').write('ok')
+        with open(os.path.join(carpeta, 'ok_entrenar'), 'w') as f:
+            f.write('ok')
     dist.barrier()
 
 
@@ -925,18 +924,212 @@ def test_linea_de_comandos_parametros():
         m = v89.cargar(os.path.join(tmp, 'm.pt'), dispositivo='cpu')
         assert abs(m.num_parametros() / 40e3 - 1) <= 0.03
 
+
+# ================================================================================================================
+# Revision antes de publicar: casos limite, causalidad y mensajes de error claros
+# ================================================================================================================
+
+def _falla_con(error, fn, *textos):
+    """fn() debe lanzar `error` y su mensaje debe contener cada uno de `textos`."""
+    try:
+        fn()
+    except error as e:
+        for t in textos:
+            assert t in str(e), (t, str(e))
+        return str(e)
+    raise AssertionError(f"debio fallar con {error.__name__}")
+
+
+def test_causal_el_futuro_no_cambia_el_pasado():
+    """Ninguna posicion ve el futuro: cambiar las piezas despues de t no cambia la salida hasta t (con todo lo nuevo
+    de v89 fuera de su valor neutro, casilleros llenos y largos que no son multiplo de chunk)."""
+    for V, L, kw in [(7, 61, dict(chunk=8, n_bits=3)), (3, 50, dict(chunk=4, n_bits=2)), (60, 100, {})]:
+        m = v89.crear_modelo(V, d=16, n_capas=4, semilla=0, **kw)
+        _abrir(m.largos)
+        _mover_lo_nuevo(m.largos)
+        m.eval()
+        g = torch.Generator().manual_seed(0)
+        x = torch.randint(0, V, (2, L), generator=g)
+        x[:, L // 2:] = x[:, :L - L // 2]
+        with torch.no_grad():
+            base = m(x)
+            for t in (0, 1, L // 3, L // 2, L - 2):
+                y = x.clone()
+                y[:, t + 1:] = torch.randint(0, V, (2, L - t - 1), generator=g)
+                assert (m(y)[:, :t + 1] - base[:, :t + 1]).abs().max() < 1e-5, (V, L, t)
+
+
+def test_casos_limite_largo_1_lote_1_vocabulario_2():
+    for V, B, L, kw in [(2, 1, 1, {}), (2, 3, 1, {}), (2, 1, 33, {}), (5, 2, 7, dict(n_capas=2, largo_cada=5)),
+                        (10, 2, 40, dict(chunk=1, k=1, sufijo=1, vistos=1))]:
+        m = v89.crear_modelo(V, d=16, semilla=0, **kw)
+        _abrir(m.largos)
+        _mover_lo_nuevo(m.largos)
+        lg = m(torch.randint(0, V, (B, L)))
+        lg.square().mean().backward()
+        assert lg.shape == (B, L, V) and torch.isfinite(lg).all()
+        assert all(torch.isfinite(p.grad).all() for p in m.parameters() if p.grad is not None)
+    m = v89.crear_modelo(2, d=8, n_capas=2, semilla=0)
+    datos = torch.randint(0, 2, (300,))
+    h = v89.entrenar(m, datos, validacion=datos[:50], largo=1, lote=1, pasos=2, evaluar_cada=1, registrar_cada=1,
+                     registro=lambda *_: None)
+    assert h[-1]['paso'] == 2
+
+
+def test_escribir_casos_limite():
+    m = v89.crear_modelo(2, d=16, n_capas=2, semilla=0)
+    # no_repetir_ngramas que termina prohibiendo todas las piezas: ese paso no se aplica (antes: error de multinomial)
+    s, _ = v89.escribir(m, torch.tensor([[1]]), n_nuevos=12, no_repetir_ngramas=1)
+    assert s.shape == (1, 13)
+    # top_p=0: solo la mas probable (antes: todo prohibido y error)
+    lg = torch.tensor([[5.0, 4.0, 0.0]])
+    assert {int(v89._muestrear(lg, 1.0, 0, torch.Generator().manual_seed(0), top_p=0.0)) for _ in range(20)} == {0}
+    s, _ = v89.escribir(m, torch.tensor([[1, 0]]), n_nuevos=4, top_p=0.0)
+    assert s.shape == (1, 6)
+    # piezas fuera del vocabulario: mensaje claro (antes: IndexError 'index out of range in self')
+    _falla_con(ValueError, lambda: v89.escribir(m, torch.tensor([[5]]), n_nuevos=2), 'fuera de [0, 2)')
+
+
+def test_modelo_en_16_bits_avisa():
+    """Convertir el modelo a bf16/fp16 (en vez de usar autocast) fallaba con un error de tipos poco claro."""
+    m = v89.crear_modelo(30, d=16, n_capas=2, semilla=0)
+    for tipo in (torch.bfloat16, torch.float16):
+        m16 = v89.crear_modelo(30, d=16, n_capas=2, semilla=0).to(tipo)
+        _falla_con(ValueError, lambda: m16(torch.randint(0, 30, (1, 20))), 'autocast')
+        _falla_con(ValueError, lambda: v89.escribir(m16, torch.tensor([[1, 2]]), n_nuevos=2), 'autocast')
+    _falla_con(ValueError, lambda: v89.repartir_fsdp(m, precision_pesos=torch.bfloat16), 'precision_pesos')
+
+
+def test_entrenar_valores_malos_avisan():
+    m = v89.crear_modelo(20, d=16, n_capas=2, semilla=0)
+    datos = torch.randint(0, 20, (2000,))
+    for malo in (dict(guardar_cada=0), dict(evaluar_cada=0), dict(registrar_cada=0), dict(lote=0), dict(largo=0),
+                 dict(acumular=0), dict(pasos=-1), dict(lote=2.5)):
+        kw = {**dict(largo=16, lote=2, pasos=1, registro=lambda *_: None), **malo}
+        _falla_con(ValueError, lambda: v89.entrenar(m, datos, validacion=datos[:200], **kw), list(malo)[0])
+    _falla_con(ValueError, lambda: v89.evaluar(m, datos, largo=16, lote=0), 'lote')
+
+
+def test_guardar_atomico_no_deja_temporales():
+    with tempfile.TemporaryDirectory() as d:
+        arch = os.path.join(d, 'm.pt')
+        v89._guardar_atomico({'x': torch.ones(3)}, arch)
+        try:
+            v89._guardar_atomico({'x': lambda: 0}, arch)        # no se puede guardar: falla a la mitad
+        except Exception:
+            pass
+        assert not os.path.exists(arch + '.tmp')
+        assert torch.equal(v89._leer(arch)['x'], torch.ones(3))    # el anterior sigue sano
+        _falla_con(ValueError, lambda: v89.cargar(arch, 'cpu'), 'no es un modelo')
+        _falla_con(FileNotFoundError, lambda: v89.cargar(os.path.join(d, 'no_existe.pt'), 'cpu'), 'no existe')
+        _falla_con(FileNotFoundError, lambda: v89.leer_piezas(os.path.join(d, 'no_existe.bin')), 'no existe')
+        _falla_con(ValueError, lambda: v89.leer_piezas(os.path.join(d, 'p.npy')), "'.npy'", '.bin')
+
+
+def test_reanudar_errores_claros_y_avisos():
+    datos = torch.randint(0, 20, (3000,))
+    kw = dict(largo=16, lote=2, registro=lambda *_: None)
+    with tempfile.TemporaryDirectory() as d:
+        arch = os.path.join(d, 'm.pt')
+        m = v89.crear_modelo(20, d=16, n_capas=2, semilla=0)
+        v89.entrenar(m, datos, validacion=datos[:500], pasos=4, evaluar_cada=2, guardar_en=arch, precision='bf16',
+                     **kw)
+        # el '.mejor.pt' (solo pesos) no sirve para reanudar: decirlo (antes: KeyError 'optimizador')
+        _falla_con(ValueError, lambda: v89.entrenar(v89.cargar(arch, 'cpu'), datos, pasos=6,
+                                                    reanudar=os.path.join(d, 'm.mejor.pt'), **kw), 'solo los pesos')
+        # pasos ya alcanzados y ajustes distintos: avisar en vez de no hacer nada en silencio
+        msgs = []
+        v89.entrenar(v89.cargar(arch, 'cpu'), datos, pasos=3, reanudar=arch, **{**kw, 'registro': msgs.append})
+        assert any('no queda nada que entrenar' in t for t in msgs), msgs
+        assert any('pasos 4 -> 3' in t for t in msgs), msgs
+        # un archivo de una corrida en bf16 se puede seguir en fp16 (antes: el escalador de fp16 fallaba)
+        h = v89.entrenar(v89.cargar(arch, 'cpu'), datos, pasos=6, reanudar=arch, precision='fp16',
+                         registrar_cada=1, **kw)
+        assert h[-1]['paso'] == 6
+
+
+def test_para_parametros_imposible_explica():
+    import warnings
+    _falla_con(ValueError, lambda: v89.ConfigASRN.para_parametros('3k', 32000), 'vocabulario', 'V menor')
+    _falla_con(ValueError, lambda: v89.ConfigASRN.para_parametros('1b', 32000, d=64, n_capas=2), 'Suelta')
+    _falla_con(ValueError, lambda: v89.ConfigASRN.para_parametros('50m', 32000, capas=12), "['capas']", 'n_capas')
+    _falla_con(ValueError, lambda: v89.ConfigASRN.para_parametros('50m', 32000, d=0), 'd y k')
+    _falla_con(ValueError, lambda: v89.ConfigASRN.para_parametros('inf', 32000), 'positivo')
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter('always')
+        c = v89.ConfigASRN.para_parametros('50m', 32768, d=1100)            # +16%: se puede, pero se avisa
+    assert c.d == 1100 and any('+16%' in str(x.message) for x in w), [str(x.message) for x in w]
+
+
+def _linea_de_comandos(args, entorno=None):
+    """(codigo de salida, texto en pantalla) de correr la linea de comandos con `args` y variables de entorno."""
+    import contextlib
+    import io
+    salida, viejo = io.StringIO(), dict(os.environ)
+    os.environ.update(entorno or {})
+    try:
+        with contextlib.redirect_stdout(salida), contextlib.redirect_stderr(salida):
+            v89._principal(args)
+        codigo = 0
+    except SystemExit as e:
+        codigo = e.code
+    finally:
+        os.environ.clear()
+        os.environ.update(viejo)
+    return codigo, salida.getvalue()
+
+
+def test_linea_de_comandos_errores_claros():
+    with tempfile.TemporaryDirectory() as tmp:
+        datos = os.path.join(tmp, 'p.pt')
+        torch.save(torch.randint(0, 60, (6000,), dtype=torch.int32), datos)
+        base = ['--datos', datos, '--V', '60', '--ancho', '16', '--capas', '2', '--largo', '32', '--lote', '2',
+                '--pasos', '2', '--guardar', os.path.join(tmp, 'm.pt')]
+        for extra, entorno, texto in [
+                (['--guardar_cada', '0'], None, '--guardar_cada debe ser 1 o mas'),
+                (['--lote', '0'], None, '--lote debe ser 1 o mas'),
+                ([], {'WORLD_SIZE': '2', 'RANK': '0'}, 'falta --fsdp'),          # torchrun sin --fsdp
+                (['--fsdp'], None, 'torchrun'),                                  # --fsdp sin torchrun
+                (['--reanudar', os.path.join(tmp, 'no_existe.pt')], None, 'no existe'),
+                (['--parametros', '3k', '--V', '32000'], None, 'vocabulario')]:
+            codigo, texto_salida = _linea_de_comandos(base + extra, entorno)
+            assert codigo == 2 and texto in texto_salida, (extra, codigo, texto_salida[-400:])
+        npy = os.path.join(tmp, 'p.npy')
+        torch.save(torch.zeros(3), npy)
+        codigo, texto_salida = _linea_de_comandos(['--datos', npy, '--V', '60'])
+        assert codigo == 2 and "'.npy'" in texto_salida, texto_salida[-400:]
+
+
+def test_linea_de_comandos_reanudar_avisa_lo_ignorado():
+    with tempfile.TemporaryDirectory() as tmp:
+        datos = os.path.join(tmp, 'p.pt')
+        torch.save(torch.randint(0, 60, (6000,), dtype=torch.int32), datos)
+        arch = os.path.join(tmp, 'm.pt')
+        comun = ['--datos', datos, '--largo', '32', '--lote', '2', '--guardar', arch]
+        codigo, _ = _linea_de_comandos(comun + ['--V', '60', '--ancho', '16', '--capas', '2', '--pasos', '3'])
+        assert codigo == 0
+        codigo, texto = _linea_de_comandos(comun + ['--reanudar', arch, '--pasos', '5', '--V', '99', '--capas', '9'])
+        assert codigo == 0 and 'se ignoran --V, --capas' in texto and 'reanudando desde el paso 3' in texto, texto
+        assert v89._leer(arch)['paso'] == 5 and v89._leer(arch)['config']['V'] == 60
+
+
 if __name__ == '__main__':
     import sys
     import time
-    fallas = 0
+    fallas, saltadas, buenas = 0, 0, 0
     solo = sys.argv[1:]
     for nombre, f in list(globals().items()):
         if nombre.startswith('test_') and callable(f) and (not solo or any(s in nombre for s in solo)):
             t = time.time()
             try:
                 f()
+                buenas += 1
                 print(f"ok     {nombre} ({time.time() - t:.1f}s)")
+            except Saltada as e:
+                saltadas += 1
+                print(f"salta  {nombre}: {e}")
             except Exception as e:
                 fallas += 1
                 print(f"FALLA  {nombre}: {type(e).__name__}: {e}")
+    print(f"\n{buenas} ok, {saltadas} saltadas, {fallas} fallas")
     sys.exit(1 if fallas else 0)

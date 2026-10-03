@@ -20,18 +20,23 @@ Transformers compare every token with every previous token: O(N²) time and memo
 
 The full model stacks causal local blocks (short convolution + MLP) with ASRN layers between them. There is no positional table.
 
+![Inside an ASRN layer: where to copy (green) and whether to copy (orange)](docs/arquitectura_capa.svg)
+
+**[How it works, with every formula →](ARQUITECTURA.md)** (in Spanish; the diagrams and math read in any language).
+
 **Complexity, stated precisely:** activation memory is **O(N)**; time is **O(N log N)** because of the bucket sorts. Both are far below the O(N²) of full attention.
 
 ## Status (October 2026)
 
 This is research code. We separate what has been measured from what has not.
 
-**Confirmed by automated tests (46 tests, CPU):**
-- Same function as previous versions: models saved by v85–v87 load and produce identical outputs.
+**Confirmed by automated tests (55 tests, CPU):**
+- Same function as previous versions: models saved by v85 and v87 load and produce identical outputs.
 - Gradient checkpointing (`'asrn'` / `'todo'` levels): identical loss and gradients; saved activation memory 631 MB → 175 MB → 94 MB on a d=256, 8-layer test model at L=1024.
 - Meta-device construction + `materializar()`: bit-identical to normal construction with the same seed, without ever holding the full model in one process.
 - FSDP2 with 2 processes (CPU, gloo): forward, gradient norm and AdamW step match a single process; training, saving and resuming work in both directions (1 process ↔ several).
-- `torch.compile` produces a single graph with the same results (CPU).
+- `torch.compile` produces a single graph with the same results (CPU, PyTorch 2.14).
+- Causality: changing future tokens never changes earlier outputs; edge cases (length 1, batch 1, vocabulary of 2) run; bad options and files fail with clear messages.
 
 **Confirmed in experiments (see the technical report):**
 - Synthetic quotation task: the copy gate learns by itself to stop at the maximum quotation length in the data; the longest copied run drops from 63 to 10–11 tokens with default sampling and no inference-time knobs.
@@ -47,7 +52,7 @@ Ask for the number of parameters you want; the code builds the configuration:
 import asrn_v89 as asrn
 
 cfg = asrn.ConfigASRN.para_parametros('50m', V=32000)       # also '3k', '1.5b', 7e9 ...
-print(cfg.d, cfg.n_capas, cfg.contar_parametros())          # 576 9 ~49.2 million (exact count, no memory used)
+print(cfg.d, cfg.n_capas, cfg.contar_parametros())          # 576 9 48785808 (exact count, no memory used)
 
 cfg = asrn.ConfigASRN.para_parametros('50m', V=32000, n_capas=12)   # fix anything you want; the rest adapts
 ```
@@ -55,7 +60,9 @@ cfg = asrn.ConfigASRN.para_parametros('50m', V=32000, n_capas=12)   # fix anythi
 From the command line: `--parametros 50m --V 32000`. The search uses an exact closed-form parameter count, so it checks
 thousands of shapes in under 4 seconds and lands within 3% of the target, from a few thousand parameters (with a reduced
 ASRN layer) to tens of billions. Among shapes within 3%, it picks a width/depth ratio close to 64. That is a reasonable
-shape rule, not a measured optimum.
+shape rule, not a measured optimum. If the target cannot be reached (for example, a vocabulary so large that the
+embedding table alone exceeds it, or fixed values that leave nothing to adjust), it warns, or raises an error that says
+why when the closest shape is more than 50% off.
 
 You can also set every field by hand with `asrn.ConfigASRN(V=..., d=..., n_capas=..., ...)`, and `asrn.TALLAS` holds a
 few example configurations.
@@ -66,10 +73,13 @@ parameters have never been trained.
 ## Install
 
 ```bash
-pip install "torch>=2.6"
+pip install -r requirements.txt      # torch>=2.9 and numpy
 ```
 
-Tested with PyTorch 2.14. FSDP needs PyTorch ≥ 2.6.
+Needs PyTorch 2.9 or newer and NumPy (saving a sharded FSDP run uses it). All tests pass with PyTorch 2.14 and with
+2.9 (where the `torch.compile` test is skipped); with 2.6–2.8 the FSDP tests fail. `torch.compile` (`compilar=True`,
+`--compilar`) is optional: on CPU it only works from PyTorch 2.14 (2.6–2.13 fail or crash while compiling this model);
+on GPU it is untested.
 
 ## Quick start
 
@@ -96,16 +106,19 @@ python asrn_v89.py --datos tokens.bin --parametros 125m --V 32000 --checkpoint t
 # several GPUs (FSDP); use --ancho instead of --d with torchrun
 torchrun --nproc_per_node=8 asrn_v89.py --fsdp --parametros 1b --V 32000 --datos tokens.bin --guardar modelo.pt
 
-# resume (also from 1 GPU to several, or back)
+# resume (also from 1 GPU to several, or back); pass the same --pasos as the original run
 python asrn_v89.py --datos tokens.bin --reanudar modelo.pt --guardar modelo.pt
 ```
 
-Data formats: `.pt` (1-D tensor), `.bin` (raw uint16), `.i32` (raw int32).
+Data formats: `.pt` (1-D tensor), `.bin` or `.u16` (raw uint16), `.i32` or `.u32` (raw int32).
+
+Resume from the file given to `--guardar` (it holds the optimizer state and the step). The `.mejor.pt` file (best
+validation loss) holds only the weights: load it with `cargar()`.
 
 ## Tests
 
 ```bash
-python test_asrn_v89.py            # all 46 (about 4 minutes on CPU)
+python test_asrn_v89.py            # all 55 (2 to 4 minutes on CPU)
 python test_asrn_v89.py fsdp       # only tests whose name contains "fsdp"
 python verificar_gpu_v89.py        # GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile
 ```
@@ -117,23 +130,43 @@ python verificar_gpu_v89.py        # GPU checks: bf16, checkpoint memory, FSDP w
 | `asrn_v89.py` | The layer, the model, configuration, training, generation, FSDP, CLI |
 | `test_asrn_v89.py` | Test suite |
 | `verificar_gpu_v89.py` | GPU verification script |
+| `ARQUITECTURA.md`, `docs/` | How it works: diagrams and every formula of the layer |
 | `ASRN_v89_Whitepaper.md` | Technical report: math, memory analysis, experiments, limitations |
 | `experimento_cita_v87.py` | Synthetic quotation experiment |
-| `asrn_v85.py` | Baseline version used by the tests |
-| `asrn_v87.py` | Previous version, used by the quotation experiment and a compatibility test |
+| `versiones_anteriores/` | v85 and v87, kept only so the tests and the quotation experiment can compare against them (not for use) |
 | `acantilado_racha.png` | Figure 1 of the technical report |
 
 ## Known limitations
 
 - ASRN's advantage comes from finding and reusing repetitions. On tokens that never repeat, earlier experiments found it slightly worse than a local-only baseline.
 - fp16 with FSDP is rejected on purpose; use bf16.
+- Keep the weights in float32 and get bf16/fp16 speed through autocast (`entrenar(..., precision='bf16')`, or
+  `torch.autocast` when you run the model). Converting the model with `.to(torch.bfloat16)` or `.half()` is rejected
+  with a clear error: the layer mixes 32- and 64-bit arithmetic (clock, signatures, n-gram keys).
+- Saving while sharded (FSDP) gathers the full weights and the AdamW state in the RAM of process 0 (about 12 bytes per
+  parameter: ~84 GB for 7B). When resuming, the processes of one machine share a single memory-mapped copy of the file.
+
+## How ASRN was made
+
+ASRN was conceived and directed by **Alexis Calvario**. The idea of a copy layer that finds earlier occurrences of the
+current context, and the direction of each version (what to try next, which results to keep and which to discard)
+came from Alexis.
+
+The code, the tests, the bug fixes and the optimizations were written with AI assistance (Claude, by Anthropic),
+working under Alexis's direction across every version of ASRN. Alexis does not write code; the role was the research
+one: proposing the ideas, deciding the experiments, and judging the results.
+
+Because of that, every claim in this repository is backed by something you can run: the automated tests
+(`python test_asrn_v89.py`), the quotation experiment (`experimento_cita_v87.py`) and the GPU check
+(`verificar_gpu_v89.py`). What has not been measured is marked as untested. If you find something that does not hold,
+please open an issue.
 
 ## Citation
 
 ```bibtex
 @misc{asrn2026,
   title  = {ASRN: Adaptive Sparse Recurrence Network},
-  author = {Alberto},
+  author = {Alexis Calvario},
   year   = {2026},
   note   = {https://github.com/KIROKOWA/ASRN-1}
 }

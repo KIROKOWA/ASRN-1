@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="250" viewBox="0 0 1040 250" role="img" aria-label="Flujo del modelo: las piezas se convierten en vectores, pasan por bloques locales con capas ASRN intercaladas, y la misma tabla del vocabulario produce la salida."><style>
+  .fondo { fill: #f3f5f4; }
+  .caja { fill: #f3f5f4; stroke: #b9c4bf; stroke-width: 1.5; }
+  .caja-a { fill: #cfe8e2; stroke: #0d7465; stroke-width: 1.5; }
+  .caja-s { fill: #f3dccf; stroke: #b0502a; stroke-width: 1.5; }
+  .t { fill: #17201d; font: 700 15px "Segoe UI", Helvetica, Arial, sans-serif; }
+  .ts { fill: #56635d; font: 12.5px "Segoe UI", Helvetica, Arial, sans-serif; }
+  .tm, .ta, .tsig { font: 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .tm { fill: #56635d; } .ta { fill: #0d7465; } .tsig { fill: #b0502a; }
+  .lin { stroke: #56635d; stroke-width: 1.5; fill: none; }
+  .lin-a { stroke: #0d7465; stroke-width: 2; fill: none; }
+  .lin-s { stroke: #b0502a; stroke-width: 2; fill: none; }
+  .disc { stroke: #56635d; stroke-width: 1.3; fill: none; stroke-dasharray: 5 4; }
+  .pm { fill: #56635d; } .pa { fill: #0d7465; } .ps { fill: #b0502a; }
+  .celda { fill: #f3f5f4; stroke: #b9c4bf; stroke-width: 1.2; }
+  .celda-q { fill: #0d7465; stroke: #0d7465; }
+  .celda-v { fill: #cfe8e2; stroke: #0d7465; stroke-width: 1.5; }
+  .tq { fill: #f3f5f4; font: 500 14px ui-monospace, Menlo, Consolas, monospace; }
+  .tc { fill: #17201d; font: 14px ui-monospace, Menlo, Consolas, monospace; }
+  @media (prefers-color-scheme: dark) {
+    .fondo, .caja, .celda { fill: #101614; } .caja, .celda { stroke: #3b4843; }
+    .caja-a, .celda-v { fill: #173a33; stroke: #4cc4ae; } .caja-s { fill: #3f2619; stroke: #e78f62; }
+    .t, .tc { fill: #e2eae6; } .ts, .tm { fill: #98a8a1; } .ta { fill: #4cc4ae; } .tsig { fill: #e78f62; }
+    .lin, .disc { stroke: #98a8a1; } .lin-a { stroke: #4cc4ae; } .lin-s { stroke: #e78f62; }
+    .pm { fill: #98a8a1; } .pa { fill: #4cc4ae; } .ps { fill: #e78f62; }
+    .celda-q { fill: #4cc4ae; stroke: #4cc4ae; } .tq { fill: #101614; }
+  }
+</style><rect class="fondo" x="0" y="0" width="1040" height="250" rx="10"/>
+        <defs>
+          <marker id="f1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="pm"/></marker>
+          <marker id="f1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="pa"/></marker>
+        </defs>
+        <!-- atadura: vocabulario de entrada y de salida son la misma matriz -->
+        <path class="disc" d="M200,78 L200,30 L935,30 L935,78"/>
+        <text class="tm" x="568" y="24" text-anchor="middle">la misma matriz (vocabulario de entrada = de salida)</text>
+
+        <rect class="caja" x="20" y="80" width="110" height="64" rx="8"/>
+        <text class="t" x="75" y="108" text-anchor="middle">piezas</text>
+        <text class="ts" x="75" y="127" text-anchor="middle">números</text>
+
+        <rect class="caja" x="150" y="80" width="100" height="64" rx="8"/>
+        <text class="t" x="200" y="108" text-anchor="middle">E</text>
+        <text class="ts" x="200" y="127" text-anchor="middle">vector</text>
+
+        <rect class="caja" x="280" y="80" width="130" height="64" rx="8"/>
+        <text class="t" x="345" y="108" text-anchor="middle">bloque local 1</text>
+        <text class="ts" x="345" y="127" text-anchor="middle">4 piezas + densa</text>
+
+        <rect class="caja-a" x="440" y="80" width="130" height="64" rx="8"/>
+        <text class="t" x="505" y="108" text-anchor="middle">capa ASRN</text>
+        <text class="ts" x="505" y="127" text-anchor="middle">todo lo anterior</text>
+
+        <rect class="caja" x="600" y="80" width="130" height="64" rx="8"/>
+        <text class="t" x="665" y="108" text-anchor="middle">bloque local 2</text>
+        <text class="ts" x="665" y="127" text-anchor="middle">4 piezas + densa</text>
+
+        <text class="t" x="757" y="117" text-anchor="middle">· · ·</text>
+
+        <rect class="caja" x="785" y="80" width="110" height="64" rx="8"/>
+        <text class="t" x="840" y="108" text-anchor="middle">bloque n</text>
+        <text class="ts" x="840" y="127" text-anchor="middle">el último</text>
+
+        <rect class="caja" x="915" y="80" width="110" height="64" rx="8"/>
+        <text class="t" x="970" y="108" text-anchor="middle">salida</text>
+        <text class="ts" x="970" y="127" text-anchor="middle">pieza siguiente</text>
+
+        <line class="lin" x1="130" y1="112" x2="148" y2="112" marker-end="url(#f1)"/>
+        <line class="lin" x1="250" y1="112" x2="278" y2="112" marker-end="url(#f1)"/>
+        <line class="lin" x1="410" y1="112" x2="438" y2="112" marker-end="url(#f1)"/>
+        <line class="lin" x1="570" y1="112" x2="598" y2="112" marker-end="url(#f1)"/>
+        <line class="lin" x1="895" y1="112" x2="913" y2="112" marker-end="url(#f1)"/>
+        <text class="tm" x="424" y="104" text-anchor="middle">h</text>
+
+        <!-- entradas extra de la capa ASRN -->
+        <path class="lin-a" d="M200,144 L200,190 L480,190 L480,146" marker-end="url(#f1a)"/>
+        <text class="ta" x="340" y="184" text-anchor="middle">E (qué pieza es)</text>
+        <path class="lin-a" d="M75,144 L75,222 L530,222 L530,146" marker-end="url(#f1a)"/>
+        <text class="ta" x="300" y="216" text-anchor="middle">números de pieza (comparación exacta)</text>
+      </svg>
