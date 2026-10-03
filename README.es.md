@@ -24,8 +24,8 @@ El modelo completo apila bloques locales causales (convolución corta + capa den
 
 Es código de investigación. Separamos lo medido de lo que no se ha medido.
 
-**Confirmado con pruebas automáticas (56 pruebas, CPU; una se salta porque necesita `asrn_v86.py`, que no está en el repositorio):**
-- Misma función que las versiones anteriores: los modelos guardados con v85 y v87 cargan y dan exactamente la misma salida (los archivos de v86 cargan con el mismo código, pero su prueba necesita `asrn_v86.py`).
+**Confirmado con pruebas automáticas (55 pruebas, CPU):**
+- Misma función que las versiones anteriores: los modelos guardados con v85 y v87 cargan y dan exactamente la misma salida.
 - Checkpointing por niveles (`'asrn'` / `'todo'`): misma pérdida y mismos gradientes. La memoria guardada pasa de 631 MB a 175 MB y a 94 MB en un modelo de prueba (d=256, 8 capas, L=1024).
 - Creación en `meta` + `materializar()`: idéntico bit a bit a la creación normal con la misma semilla, sin tener nunca el modelo entero en un solo proceso.
 - FSDP2 con 2 procesos (CPU, gloo): la ida, la norma del gradiente y el paso de AdamW coinciden con un solo proceso. Entrenar, guardar y reanudar funcionan en ambos sentidos (1 proceso ↔ varios).
@@ -112,7 +112,7 @@ pérdida de validación) trae solo los pesos: se abre con `cargar()`.
 ## Pruebas
 
 ```bash
-python test_asrn_v89.py            # las 56 (de 2 a 4 minutos en CPU; una se salta: necesita asrn_v86.py)
+python test_asrn_v89.py            # las 55 (de 2 a 4 minutos en CPU)
 python test_asrn_v89.py fsdp       # solo las que tienen "fsdp" en el nombre
 python verificar_gpu_v89.py        # GPU: bf16, memoria del checkpoint, FSDP con NCCL, torch.compile
 ```

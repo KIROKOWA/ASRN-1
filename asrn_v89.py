@@ -1,4 +1,4 @@
-# Copyright 2026 Los autores de ASRN
+# Copyright 2026 Alexis Calvario
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -21,7 +21,6 @@ Modelo de lenguaje con la capa ASRN y lo necesario para entrenarlo y hacerlo esc
     guardado del mejor, reanudar exacto, Ctrl+C guarda; en una GPU o repartido entre varias (FSDP). evaluar()
   - escribir(): escritura rapida con "memoria de lo ajeno"; top_k, top_p, frenos opcionales
   - guardar() / cargar(): guardado atomico, carga segura; carga modelos de v83/v84/v85/v86/v87 (dan los mismos numeros)
-    y corridas de la receta final de v82
   - linea de comandos: python asrn_v89.py --datos piezas.pt --V 8000 --guardar modelo.pt
                        torchrun --nproc_per_node=8 asrn_v89.py --fsdp --talla 1b ...   (varias GPUs)
 
@@ -727,7 +726,7 @@ def _cfg_chica(V, d, n_capas, ff, k):
 # Ejemplos de configuraciones (para cualquier otro tamano: ConfigASRN.para_parametros('50m', V=...)).
 # Los numeros de parametros son exactos con el V que trae cada una (cambiar V los cambia):
 #   print({n: c.contar_parametros() for n, c in TALLAS.items()})
-# Entrenadas de verdad hasta hoy: solo hasta ~300 millones (Celeste, v8x). 'nano-3k' y '12m' nunca se
+# Hasta hoy solo se entrenaron modelos de hasta ~300 millones, con versiones anteriores. 'nano-3k' y '12m' nunca se
 # entrenaron con esta receta; de '1b' para arriba son configuraciones sin entrenar: el codigo las crea y las reparte,
 # pero nadie ha medido como aprenden.
 TALLAS = {
@@ -1277,36 +1276,15 @@ def _cargar_pesos(modelo, pesos):
 
 
 def cargar(archivo, dispositivo=None, confiar=False):
-    """Carga un modelo guardado con guardar() o entrenar() (de v83 a v89), o una corrida de la receta final guardada
-    por los scripts de experimentos internos de v82 (no incluidos en este repositorio).
+    """Carga un modelo guardado con guardar() o entrenar() (de v83 a v89).
     Lee en modo seguro; confiar=True solo para archivos propios que no se puedan leer asi."""
     r = _leer(archivo, confiar)
-    if 'config' in r:
-        c = dict(r['config'])
-        m = ModeloASRN(c['V'], c['d'], c['n_capas'], c['largo_cada'], c['ff'], c['k'], init_profundo=False,
-                       dropout=c.get('dropout', 0.0), **c['opciones_capa'])
-        pesos = r['pesos']
-    elif '_pesos' in r:
-        kw = r['_config']['kw_lm29']
-        receta_final = (r['_config'].get('tipo') == 'asrn3' and kw.get('norma_contexto_asrn3')
-                        and kw.get('puerta_vistos_asrn3') and kw.get('sufijo_exacto_asrn3')
-                        and kw.get('confirmar_contexto_asrn3') and kw.get('tablas_contexto_asrn3')
-                        and kw.get('puerta_confianza_asrn3') and kw.get('llave_contexto_asrn3') == 1
-                        and not kw.get('ff_extra_asrn3') and kw.get('ventana_causal_asrn3', True)
-                        and kw.get('mirar_atras_asrn3', 1) == 1 and not kw.get('sesgo_reciente_asrn3')
-                        and not kw.get('coherencia_asrn3') and not kw.get('acuerdo_asrn3')
-                        and not kw.get('dos_puertas_asrn3'))
-        if not receta_final:
-            raise ValueError("Esta corrida de v82 no es de la receta final de ASRN: este codigo no la puede cargar.")
-        m = ModeloASRN(kw['V'], kw['d'], kw['n_capas'], kw['largo_cada'], kw['ff'], kw.get('k', 4), init_profundo=False,
-                       n_tablas=kw['n_tablas_asrn3'], n_bits=kw['n_bits_asrn3'], afin_oculto=kw['afin_oculto_asrn3'],
-                       chunk=kw['chunk_asrn3'], tablas_contexto=kw['tablas_contexto_asrn3'],
-                       confirmar=kw['confirmar_contexto_asrn3'], sufijo=kw['sufijo_exacto_asrn3'],
-                       vistos=kw['puerta_vistos_asrn3'])
-        pesos = r['_pesos']
-    else:
-        raise ValueError("Archivo sin pesos.")
-    _cargar_pesos(m, pesos)
+    if not isinstance(r, dict) or 'config' not in r or 'pesos' not in r:
+        raise ValueError(f"{archivo}: no es un modelo guardado con guardar() o entrenar() de ASRN")
+    c = dict(r['config'])
+    m = ModeloASRN(c['V'], c['d'], c['n_capas'], c['largo_cada'], c['ff'], c['k'], init_profundo=False,
+                   dropout=c.get('dropout', 0.0), **c['opciones_capa'])
+    _cargar_pesos(m, r['pesos'])
     return m.to(dispositivo or dev).eval()
 
 

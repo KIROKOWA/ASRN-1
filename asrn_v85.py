@@ -1,4 +1,4 @@
-# Copyright 2026 Los autores de ASRN
+# Copyright 2026 Alexis Calvario
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -21,13 +21,13 @@ Modelo de lenguaje con la capa ASRN (receta final) y lo necesario para entrenarl
   - escribir(): escritura rapida con "memoria de lo ajeno" y la senal "ya salio" a la mitad (escala_vistos=0.5), para
     que copie del texto de entrada lo mismo que el texto real; top_k, top_p, frenos opcionales
   - guardar() / cargar(): guardado atomico, carga segura; carga modelos de v83/v84 y corridas de la receta final de v82
-  - linea de comandos: python asrn_v85.py --datos piezas.pt --V 8000 --guardar celeste.pt
+  - linea de comandos: python asrn_v85.py --datos piezas.pt --V 8000 --guardar modelo.pt
 
 Uso:
     import asrn_v85 as asrn
     modelo = asrn.crear_modelo(V=8000, d=64, n_capas=2)          # modelo de lenguaje con ASRN
     logits = modelo(x)                                            # x: (lote, largo) numeros de pieza
-    asrn.entrenar(modelo, piezas, validacion=piezas_val, guardar_en='celeste.pt')
+    asrn.entrenar(modelo, piezas, validacion=piezas_val, guardar_en='modelo.pt')
     texto, _ = asrn.escribir(modelo, inicio, n_nuevos=200)        # escribe con "memoria de lo ajeno"
     capa = asrn.CapaASRN(d)                                       # la capa sola: h = capa(E, h[, piezas])
     asrn.guardar(modelo, 'modelo.pt'); modelo = asrn.cargar('modelo.pt')
@@ -654,7 +654,7 @@ def _leer(archivo, confiar=False):
 
 def cargar(archivo, dispositivo=None, confiar=False):
     """Carga un modelo guardado con guardar() o entrenar() (v83, v84 o v85), o una corrida de la receta final guardada por
-    experimento_secuencia_v82 (comparar_recetas_v63 con 'asrn3_final' / 'asrn3_mixtas_ctx_vistos_suf_norma').
+    los scripts internos de experimentos de v82 (no incluidos en este repositorio).
     Lee en modo seguro; confiar=True solo para archivos propios que no se puedan leer asi."""
     r = _leer(archivo, confiar)
     if 'config' in r:
@@ -673,7 +673,7 @@ def cargar(archivo, dispositivo=None, confiar=False):
                         and not kw.get('coherencia_asrn3') and not kw.get('acuerdo_asrn3')
                         and not kw.get('dos_puertas_asrn3'))
         if not receta_final:
-            raise ValueError("Esta corrida no es de la receta final de ASRN: cargala con experimento_secuencia_v82.")
+            raise ValueError("Esta corrida de v82 no es de la receta final de ASRN: este codigo no la puede cargar.")
         m = ModeloASRN(kw['V'], kw['d'], kw['n_capas'], kw['largo_cada'], kw['ff'], kw.get('k', 4), init_profundo=False,
                        n_tablas=kw['n_tablas_asrn3'], n_bits=kw['n_bits_asrn3'], afin_oculto=kw['afin_oculto_asrn3'],
                        chunk=kw['chunk_asrn3'], tablas_contexto=kw['tablas_contexto_asrn3'],
@@ -795,8 +795,8 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
     pasos, maximo 2000) y coseno hasta lr_min (por defecto lr/10). precision: 'auto' (bf16 en GPU que lo soporta, fp16
     con escalado si no, fp32 en CPU), 'fp32', 'bf16' o 'fp16'. Un paso con perdida NaN/inf se salta (mas de
     `max_saltos` seguidos detiene todo). validacion: tensor 1D aparte, evaluado cada `evaluar_cada` pasos.
-    guardar_en='celeste.pt': guarda cada `guardar_cada` pasos y al final (archivo que carga cargar() y que sirve para
-    reanudar=), y el mejor en validacion en 'celeste.mejor.pt'. Ctrl+C guarda y termina. Devuelve el historial."""
+    guardar_en='modelo.pt': guarda cada `guardar_cada` pasos y al final (archivo que carga cargar() y que sirve para
+    reanudar=), y el mejor en validacion en 'modelo.mejor.pt'. Ctrl+C guarda y termina. Devuelve el historial."""
     base = _base(modelo)
     disp = next(base.parameters()).device
     V = base.config['V']
@@ -937,7 +937,7 @@ def _principal(args=None):
     a.add_argument('--precision', default='auto', choices=['auto', 'fp32', 'bf16', 'fp16'])
     a.add_argument('--compilar', action='store_true')
     a.add_argument('--evaluar_cada', type=int, default=500)
-    a.add_argument('--guardar', default='celeste.pt')
+    a.add_argument('--guardar', default='modelo.pt')
     a.add_argument('--guardar_cada', type=int, default=1000)
     a.add_argument('--reanudar', help='archivo guardado por entrenar() para seguir donde quedo')
     a.add_argument('--semilla', type=int, default=0)

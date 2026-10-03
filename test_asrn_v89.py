@@ -1,4 +1,4 @@
-# Copyright 2026 Los autores de ASRN
+# Copyright 2026 Alexis Calvario
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -23,7 +23,7 @@ y escritura), y un modelo de v85 carga en v89 y da los mismos numeros. Ademas: e
 modelo entero, la memoria guardada para la vuelta es menor que la de v85 y proporcional al largo (O(N)), y entrenar
 aprende a copiar.
 
-Una prueba que necesita un archivo que no esta en el repositorio (asrn_v86.py) se informa como 'salta', no como 'ok'."""
+Con PyTorch anterior a 2.14, la prueba de torch.compile se informa como 'salta' (ver su explicacion), no como 'ok'."""
 import math
 import os
 import sys
@@ -277,35 +277,6 @@ def test_migrar_racha_de_archivos_viejos_es_exacta():
     nueva = v89.CapaASRN(16, nodos_racha=6, racha_max=50)
     nueva.load_state_dict(pesos)
     assert migrados == ['d_racha'] and torch.allclose(nueva._respuesta_racha(racha), antes, atol=1e-5)
-
-
-def test_modelo_de_v86_carga_y_da_lo_mismo():
-    """Un modelo de v86 entrenado (todo lo nuevo fuera del neutro) carga en v89 y da los mismos logits y escritura."""
-    import importlib.util
-    ruta = os.path.join(_AQUI, 'asrn_v86.py')
-    if not os.path.exists(ruta):
-        raise Saltada('necesita asrn_v86.py, que no esta en el repositorio')
-    spec = importlib.util.spec_from_file_location('asrn_v86', ruta)
-    v86 = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(v86)
-    viejo = v86.crear_modelo(60, d=32, n_capas=3, semilla=1, chunk=8, n_bits=3)
-    _abrir(viejo.largos)
-    g = torch.Generator().manual_seed(0)
-    with torch.no_grad():
-        for c in viejo.largos:
-            for n, p in c.named_parameters():
-                if n in v86._NUEVOS_V86:
-                    p.add_(torch.randn(p.shape, generator=g) * 0.5)
-    with tempfile.TemporaryDirectory() as d:
-        v86.guardar(viejo, os.path.join(d, 'v86.pt'))
-        nuevo = v89.cargar(os.path.join(d, 'v86.pt'), 'cpu')
-    x = _texto_con_repeticiones(2, 64, 60)
-    with torch.no_grad():
-        assert (nuevo(x) - viejo.eval()(x)).abs().max() < TOL
-    x0 = x[:, :30]
-    sv, _ = v86.escribir(viejo, x0, n_nuevos=20, semilla=3)
-    sn, _ = v89.escribir(nuevo, x0, n_nuevos=20, semilla=3, conservar_cita=False)
-    assert torch.equal(sv, sn)
 
 
 def test_racha_no_agranda_la_memoria():
@@ -1048,6 +1019,7 @@ def test_guardar_atomico_no_deja_temporales():
             pass
         assert not os.path.exists(arch + '.tmp')
         assert torch.equal(v89._leer(arch)['x'], torch.ones(3))    # el anterior sigue sano
+        _falla_con(ValueError, lambda: v89.cargar(arch, 'cpu'), 'no es un modelo')
         _falla_con(FileNotFoundError, lambda: v89.cargar(os.path.join(d, 'no_existe.pt'), 'cpu'), 'no existe')
         _falla_con(FileNotFoundError, lambda: v89.leer_piezas(os.path.join(d, 'no_existe.bin')), 'no existe')
         _falla_con(ValueError, lambda: v89.leer_piezas(os.path.join(d, 'p.npy')), "'.npy'", '.bin')

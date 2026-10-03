@@ -1,4 +1,4 @@
-# Copyright 2026 Los autores de ASRN
+# Copyright 2026 Alexis Calvario
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -801,7 +801,7 @@ def _cargar_pesos(modelo, pesos):
 
 def cargar(archivo, dispositivo=None, confiar=False):
     """Carga un modelo guardado con guardar() o entrenar() (v83, v84, v85, v86 o v87), o una corrida de la receta final guardada por
-    experimento_secuencia_v82 (comparar_recetas_v63 con 'asrn3_final' / 'asrn3_mixtas_ctx_vistos_suf_norma').
+    los scripts internos de experimentos de v82 (no incluidos en este repositorio).
     Lee en modo seguro; confiar=True solo para archivos propios que no se puedan leer asi."""
     r = _leer(archivo, confiar)
     if 'config' in r:
@@ -820,7 +820,7 @@ def cargar(archivo, dispositivo=None, confiar=False):
                         and not kw.get('coherencia_asrn3') and not kw.get('acuerdo_asrn3')
                         and not kw.get('dos_puertas_asrn3'))
         if not receta_final:
-            raise ValueError("Esta corrida no es de la receta final de ASRN: cargala con experimento_secuencia_v82.")
+            raise ValueError("Esta corrida de v82 no es de la receta final de ASRN: este codigo no la puede cargar.")
         m = ModeloASRN(kw['V'], kw['d'], kw['n_capas'], kw['largo_cada'], kw['ff'], kw.get('k', 4), init_profundo=False,
                        n_tablas=kw['n_tablas_asrn3'], n_bits=kw['n_bits_asrn3'], afin_oculto=kw['afin_oculto_asrn3'],
                        chunk=kw['chunk_asrn3'], tablas_contexto=kw['tablas_contexto_asrn3'],

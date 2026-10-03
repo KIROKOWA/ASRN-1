@@ -1,9 +1,8 @@
 # ASRN 1.0 (v89): tiempo propio, intensidad de Hawkes y respuesta no monótona para una recurrencia dispersa de memoria O(N)
 
-*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (56: las 31 de v87, 10 de v88, 5 de v89 y 10
-de la revisión antes de publicar, sección 9; una se salta porque necesita `asrn_v86.py`, que no está en el
-repositorio); verificación en GPU: `verificar_gpu_v89.py`; experimento: `experimento_cita_v87.py`. Necesita PyTorch 2.9
-o más nuevo y NumPy.*
+*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (55: 30 de v87, 10 de v88, 5 de v89 y 10 de la
+revisión antes de publicar, sección 9); verificación en GPU: `verificar_gpu_v89.py`; experimento:
+`experimento_cita_v87.py`. Necesita PyTorch 2.9 o más nuevo y NumPy.*
 
 *Qué cambió en v89 y por qué: cualquier persona puede pedir el tamaño de modelo que quiera
 (`ConfigASRN.para_parametros('50m', V=...)` o `--parametros 50m`) en vez de elegir de una lista; la lista de tallas
@@ -230,7 +229,7 @@ configuraciones de ejemplo (con V = 32 768 salvo las chicas; desde v89 cualquier
 | 12m | 11 980 218 | 256 | 14 (V = 8000) | sin entrenar con esta receta |
 | 30m | 31 069 686 | 384 | 12 | sin entrenar con esta receta |
 | 125m | 121 207 806 | 768 | 16 | sin entrenar con esta receta |
-| 350m | 331 822 742 | 1024 | 28 | ~300M entrenado antes (Celeste, v8x) con otra forma |
+| 350m | 331 822 742 | 1024 | 28 | sin entrenar con esta receta (versiones anteriores entrenaron uno de ~300M con otra forma) |
 | 1b | 1 076 708 878 | 2048 | 24 | sin entrenar |
 | 7b | 6 849 740 846 | 4096 | 40 | sin entrenar |
 | 27b | 27 053 854 766 | 8192 | 40 | sin entrenar |
@@ -266,7 +265,7 @@ Confirmado con 2 procesos en CPU (gloo): ida igual a sin repartir; la norma del 
 recorte iguales a un solo proceso con el lote completo (tolerancia 2e-5); `entrenar()` repartido aprende, guarda,
 `cargar()` lo abre en un proceso con la misma salida, y reanuda desde archivos repartidos y de un proceso; la línea de
 comandos con `torchrun` entrena y reanuda. Sin probar: NCCL en GPU (prueba 3 de `verificar_gpu_v89.py`, 1 GPU), y
-varias GPUs de verdad (Colab tiene una). fp16 repartido se rechaza a propósito (el escalado de gradientes por proceso
+varias GPUs de verdad. fp16 repartido se rechaza a propósito (el escalado de gradientes por proceso
 podría desincronizarlos): con FSDP se usa bf16.
 
 **7.5 Complejidad, dicho con precisión.** La memoria guardada para la vuelta es O(N) en el largo; el **tiempo es
@@ -335,8 +334,9 @@ y v87 (ida, vuelta, escritura y carga de archivos) siguen pasando sin tocarlas. 
   falla. Al reanudar repartido, los procesos de una máquina leen el archivo con `mmap` y comparten una sola copia en
   memoria, en vez de cargarlo entero cada uno.
 - **Pruebas nuevas (10).** Causalidad (cambiar las piezas futuras no cambia ninguna salida anterior), casos límite
-  (largo 1, lote 1, vocabulario 2, `chunk` 1, `largo_cada` mayor que `n_capas`) y una por cada arreglo de arriba. La
-  prueba de archivos de v86 se informa como "salta" (antes contaba como "ok" sin probar nada).
+  (largo 1, lote 1, vocabulario 2, `chunk` 1, `largo_cada` mayor que `n_capas`) y una por cada arreglo de arriba. Se quitó
+  la prueba que necesitaba `asrn_v86.py` (no está en el repositorio: contaba como "ok" sin probar nada); la
+  conversión de los archivos de v86 sigue probada por `test_migrar_racha_de_archivos_viejos_es_exacta`.
 
 **Sigue abierto** (no se cambió porque cambiaría los números del modelo o necesita GPU): con autocast, la proyección
 del reloj (β, α) se calcula en 16 bits antes de pasar a 32 (error relativo de β de hasta ~3%; calcularla en 32 bits
