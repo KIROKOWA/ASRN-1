@@ -146,6 +146,21 @@ python verificar_gpu_v89.py        # GPU checks: bf16, checkpoint memory, FSDP w
 - Saving while sharded (FSDP) gathers the full weights and the AdamW state in the RAM of process 0 (about 12 bytes per
   parameter: ~84 GB for 7B). When resuming, the processes of one machine share a single memory-mapped copy of the file.
 
+## How ASRN was made
+
+ASRN was conceived and directed by **Alexis Calvario**. The idea of a copy layer that finds earlier occurrences of the
+current context, and the direction of each version (what to try next, which results to keep and which to discard)
+came from Alexis.
+
+The code, the tests, the bug fixes and the optimizations were written with AI assistance (Claude, by Anthropic),
+working under Alexis's direction across every version of ASRN. Alexis does not write code; the role was the research
+one: proposing the ideas, deciding the experiments, and judging the results.
+
+Because of that, every claim in this repository is backed by something you can run: the automated tests
+(`python test_asrn_v89.py`), the quotation experiment (`experimento_cita_v87.py`) and the GPU check
+(`verificar_gpu_v89.py`). What has not been measured is marked as untested. If you find something that does not hold,
+please open an issue.
+
 ## Citation
 
 ```bibtex

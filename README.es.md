@@ -145,6 +145,21 @@ python verificar_gpu_v89.py        # GPU: bf16, memoria del checkpoint, FSDP con
   proceso 0 (unos 12 bytes por parámetro: ~84 GB para 7B). Al reanudar, los procesos de una misma máquina comparten
   una sola copia del archivo en memoria.
 
+## Cómo se hizo ASRN
+
+ASRN fue concebido y dirigido por **Alexis Calvario**. Suyas son la idea de una capa de copia que encuentra dónde
+apareció antes el contexto actual, y la dirección de cada versión: qué probar después, qué resultados conservar y
+cuáles descartar.
+
+El código, las pruebas, la corrección de errores y las optimizaciones se escribieron con asistencia de IA (Claude, de
+Anthropic), trabajando bajo su dirección a lo largo de todas las versiones de ASRN. Alexis no programa; su papel fue el de la
+investigación: proponer las ideas, decidir los experimentos y juzgar los resultados.
+
+Por eso, todo lo que afirma este repositorio está respaldado por algo que se puede correr: las pruebas automáticas
+(`python test_asrn_v89.py`), el experimento de citas (`experimento_cita_v87.py`) y la verificación en GPU
+(`verificar_gpu_v89.py`). Lo que no se ha medido está marcado como sin probar. Si encuentras algo que no se cumple,
+abre un *issue* en GitHub.
+
 ## Cómo citar
 
 ```bibtex
