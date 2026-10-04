@@ -1,7 +1,7 @@
 # ASRN 1.0 (v89): tiempo propio, intensidad de Hawkes y respuesta no monótona para una recurrencia dispersa de memoria O(N)
 
-*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (57: 30 de v87, 10 de v88, 5 de v89, 10 de la
-revisión antes de publicar, sección 9, y 2 de la sección 11); verificación en GPU: `verificar_gpu_v89.py` y el
+*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (58: 30 de v87, 10 de v88, 5 de v89, 10 de la
+revisión antes de publicar, sección 9, y 3 de la sección 11); verificación en GPU: `verificar_gpu_v89.py` y el
 cuaderno `pruebas_gpu_a100.ipynb`; velocidad: `medir_velocidad_v89.py` y `docs/RENDIMIENTO.md`; experimento:
 `experimento_cita_v87.py`. Necesita PyTorch 2.9 o más nuevo y NumPy.*
 
@@ -410,3 +410,9 @@ Corrida completa del cuaderno con todo esto (A100 de 80 GB, `resultados_gpu/corr
 de 1.8 a 2.3 veces más rápido que en la primera corrida, y con 32 768 piezas por texto iguala al Transformer
 (100 658 contra 96 542 piezas/s). WikiText-103 repite la perplejidad (57.19 ± 0.13 contra 63.41 ± 0.78 del
 Transformer), ahora en 7.4 minutos por corrida en vez de 12.7.
+
+La atención por casilleros pasa también a Triton (`_casilleros_ida` y `_casilleros_vuelta`): un programa por fila y
+bloque lee sus 32 preguntas y 64 llaves directamente del orden del texto, arma los puntajes en la SRAM y escribe cada
+salida en su posición. La vuelta recalcula los puntajes, como FlashAttention, y no guarda nada de la ida. En fp32 da lo
+mismo que `_acumular` salvo el redondeo; la velocidad en GPU está por medir. Detalle en `docs/RENDIMIENTO.md`
+(sección 5c).

@@ -157,17 +157,26 @@ def _escaneo_antes():
 
 
 @contextlib.contextmanager
-def sin_triton():
-    """La version de ahora sin los kernels Triton (PyTorch puro), para ver cuanto aporta cada cosa."""
-    previo = os.environ.get('ASRN_TRITON')
-    os.environ['ASRN_TRITON'] = '0'
+def _variable(nombre, valor):
+    previo = os.environ.get(nombre)
+    os.environ[nombre] = valor
     try:
         yield
     finally:
         if previo is None:
-            del os.environ['ASRN_TRITON']
+            del os.environ[nombre]
         else:
-            os.environ['ASRN_TRITON'] = previo
+            os.environ[nombre] = previo
+
+
+def sin_triton():
+    """La version de ahora sin los kernels Triton (PyTorch puro), para ver cuanto aporta cada cosa."""
+    return _variable('ASRN_TRITON', '0')
+
+
+def solo_escaneo():
+    """Con el kernel Triton del escaneo pero la atencion por casilleros en PyTorch."""
+    return _variable('ASRN_TRITON_CASILLEROS', '0')
 
 
 def a_antes(modelo_o_capa):
@@ -294,12 +303,14 @@ def una_capa():
     d = 512 if GPU else 64
     largos = ([1024, 4096, 16384] if RAPIDO else [1024, 4096, 16384, 65536, 262144]) if GPU else [256, 1024]
     filas = []
-    print(f"  {'largo':>8} {'antes':>10} {'sin Triton':>11} {'ahora':>10} {'mas rapido':>11}   memoria antes / ahora")
+    print(f"  {'largo':>8} {'antes':>10} {'sin Triton':>11} {'solo escaneo':>13} {'ahora':>10} {'mas rapido':>11}   "
+          f"memoria antes / ahora")
     for L in largos:
         x, E, h = entradas_capa(d, L)
         fila = {'largo': L}
         for nombre, capa, modo in (('antes', a_antes(capa_movida(d)), sin_triton()),
                                    ('sin_triton', capa_movida(d), sin_triton()),
+                                   ('solo_escaneo', capa_movida(d), solo_escaneo()),
                                    ('ahora', capa_movida(d), contextlib.nullcontext())):
             if GPU:
                 torch.cuda.reset_peak_memory_stats()
@@ -309,7 +320,8 @@ def una_capa():
             del capa
         fila['veces'] = fila['antes_ms'] / fila['ahora_ms']
         filas.append(fila)
-        print(f"  {L:>8} {fila['antes_ms']:8.1f}ms {fila['sin_triton_ms']:9.1f}ms {fila['ahora_ms']:8.1f}ms "
+        print(f"  {L:>8} {fila['antes_ms']:8.1f}ms {fila['sin_triton_ms']:9.1f}ms {fila['solo_escaneo_ms']:11.1f}ms "
+              f"{fila['ahora_ms']:8.1f}ms "
               f"{fila['veces']:10.2f}x   {fila['antes_gb']:.2f} / {fila['ahora_gb']:.2f} GB")
     resultado['capa'] = {'d': d, 'lote': 1, 'filas': filas}
 
@@ -324,12 +336,13 @@ def modelo_50m():
     piezas = 32768 if GPU else 512
     largos = ([1024, 4096] if RAPIDO else [1024, 4096, 16384, 32768]) if GPU else [128]
     filas = []
-    print(f"  {'largo x lote':>14} {'antes':>14} {'ahora':>14} {'mas rapido':>11}")
+    print(f"  {'largo x lote':>14} {'antes':>14} {'solo escaneo':>14} {'ahora':>14} {'mas rapido':>11}")
     for L in largos:
         lote = piezas // L
         x = texto_con_repeticiones(lote, L + 1, V).to(disp)
         fila = {'largo': L, 'lote': lote}
-        for nombre in ('antes', 'ahora'):
+        for nombre, modo in (('antes', contextlib.nullcontext()), ('solo_escaneo', solo_escaneo()),
+                             ('ahora', contextlib.nullcontext())):
             m = asrn.crear_desde_config(cfg, semilla=0).to(disp).train()
             if nombre == 'antes':
                 a_antes(m)
@@ -342,13 +355,15 @@ def modelo_50m():
                 torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
                 opt.step()
                 opt.zero_grad(set_to_none=True)
-            fila[nombre + '_piezas_s'] = piezas / medir(paso, repeticiones=3, calentamiento=2)
+            with modo:
+                fila[nombre + '_piezas_s'] = piezas / medir(paso, repeticiones=3, calentamiento=2)
             del m, opt, paso
             if GPU:
                 torch.cuda.empty_cache()
         fila['veces'] = fila['ahora_piezas_s'] / fila['antes_piezas_s']
         filas.append(fila)
-        print(f"  {f'{L} x {lote}':>14} {fila['antes_piezas_s']:10,.0f} p/s {fila['ahora_piezas_s']:10,.0f} p/s "
+        print(f"  {f'{L} x {lote}':>14} {fila['antes_piezas_s']:10,.0f} p/s {fila['solo_escaneo_piezas_s']:10,.0f} p/s "
+              f"{fila['ahora_piezas_s']:10,.0f} p/s "
               f"{fila['veces']:10.2f}x")
     resultado['modelo'] = {'parametros': asrn.crear_desde_config(cfg).num_parametros(), 'piezas_por_paso': piezas,
                            'filas': filas}

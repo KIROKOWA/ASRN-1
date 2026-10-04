@@ -243,6 +243,210 @@ def _escaneo_triton(a, b, vuelta=False, S_ida=None):
     return S.view(forma).to(tipo)
 
 
+# ----------------------------------------------------------------------------------------------------------------
+# Atencion por casilleros fusionada (Triton): lo mismo que CapaASRN._acumular, sin escribir en la memoria de la GPU
+# las copias ordenadas ni los puntajes. La version de PyTorch (_acumular) es la referencia y el respaldo.
+# ----------------------------------------------------------------------------------------------------------------
+
+if triton is not None:
+    @triton.jit
+    def _punto(a, b, IEEE: tl.constexpr, A32: tl.constexpr):
+        """tl.dot con acumulacion en 32 bits. IEEE: entradas de 32 bits sin TF32 (las mismas cuentas que PyTorch
+        en fp32). A32: pasa las entradas a 32 bits antes (solo para el interprete de Triton, que multiplica mal
+        en bf16)."""
+        if A32:
+            c = tl.dot(a.to(tl.float32), b.to(tl.float32), input_precision="ieee")
+        elif IEEE:
+            c = tl.dot(a, b, input_precision="ieee")
+        else:
+            c = tl.dot(a, b)
+        return c
+
+    @triton.jit
+    def _cas_puntajes(PHI, QC, KC, PF, BT_, LA, ORDEN, IDS, W, GAMMA, r, j, L, T,
+                      P, CF, escala_phi, escala_c,
+                      C: tl.constexpr, PP: tl.constexpr, CFP: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr,
+                      A32: tl.constexpr):
+        """Puntajes del bloque j (C preguntas) de la fila r = b*T + tabla contra sus 2C llaves (el bloque anterior
+        y el actual en el orden por casillero), con todo lo que hace _acumular: phi, confirmacion, sufijo, nucleo
+        de tiempo y mascara (mismo casillero, entre las C anteriores, llave real)."""
+        b = r // T
+        tau = r % T
+        iq = tl.arange(0, C)
+        ik = tl.arange(0, 2 * C)
+        s = j * C + iq                                       # posicion ordenada de cada pregunta
+        t = j * C - C + ik                                   # y de cada llave
+        qm = s < L
+        km = (t >= 0) & (t < L)
+        qpos = tl.load(ORDEN + r.to(tl.int64) * L + s, mask=qm, other=0)
+        kpos = tl.load(ORDEN + r.to(tl.int64) * L + t, mask=km, other=0)
+        qid = tl.load(IDS + r.to(tl.int64) * L + s, mask=qm, other=-1)
+        kid = tl.load(IDS + r.to(tl.int64) * L + t, mask=km, other=-2)
+        filq = b.to(tl.int64) * L + qpos                     # fila de cada una en (B*L, ...)
+        filk = b.to(tl.int64) * L + kpos
+        pc = tl.arange(0, PP)
+        phi_q = tl.load(PHI + filq[:, None] * P + pc[None, :], mask=qm[:, None] & (pc < P)[None, :], other=0.0)
+        phi_k = tl.load(PHI + filk[:, None] * P + pc[None, :], mask=km[:, None] & (pc < P)[None, :], other=0.0)
+        cc = tl.arange(0, CFP)
+        qc = tl.load(QC + filq[:, None] * CF + cc[None, :], mask=qm[:, None] & (cc < CF)[None, :], other=0.0)
+        kc = tl.load(KC + filk[:, None] * CF + cc[None, :], mask=km[:, None] & (cc < CF)[None, :], other=0.0)
+        s1 = _punto(phi_q, tl.trans(phi_k), IEEE, A32)
+        s2 = _punto(qc, tl.trans(kc), IEEE, A32)
+        sc = s1 * escala_phi + s2 * escala_c                 # (C, 2C)
+        # largo del sufijo comun (piezas anteriores iguales seguidas) y su peso w_sufijo[largo]
+        sigue = qm[:, None] & km[None, :]
+        largo = tl.zeros([C, 2 * C], tl.int32)
+        for c in tl.static_range(K):
+            pq = tl.load(PF + filq * K + c, mask=qm, other=0.0)
+            pk = tl.load(PF + filk * K + c, mask=km, other=0.0)
+            sigue = sigue & (pq[:, None] == pk[None, :])
+            largo += sigue.to(tl.int32)
+        peso = tl.zeros([C, 2 * C], tl.float32) + tl.load(W)
+        for c in tl.static_range(K):
+            peso = tl.where(largo == c + 1, tl.load(W + c + 1), peso)
+        tasa = tl.load(GAMMA + tau) / C
+        bq = tl.load(BT_ + filq, mask=qm, other=0.0)
+        bk = tl.load(BT_ + filk, mask=km, other=0.0)
+        lak = tl.load(LA + filk, mask=km, other=0.0)
+        sc = sc + peso + (lak + tasa * bk)[None, :] - (tasa * bq)[:, None]
+        valido = ((ik[None, :] >= iq[:, None]) & (ik[None, :] < C + iq[:, None]) & (qid[:, None] == kid[None, :])
+                  & km[None, :] & qm[:, None])
+        sc = tl.where(valido, sc, -1e9)
+        return (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos, tau)
+
+    @triton.jit
+    def _cas_softmax(sc, valido):
+        """softmax(sc) * hay, como _acumular (sin llaves validas: todo 0). Devuelve tambien hay y el maximo."""
+        m = tl.max(sc, 1)
+        e = tl.exp(sc - m[:, None])
+        hay = tl.max(valido.to(tl.int32), 1) > 0
+        att = e / tl.sum(e, 1)[:, None] * hay.to(tl.float32)[:, None]
+        return att, hay, m
+
+    @triton.jit
+    def _casilleros_ida(PHI, QC, KC, V, PF, BT_, LA, ORDEN, IDS, W, GAMMA, OUT, SEN, L, T, P, CF, D,
+                        escala_phi, escala_c, C: tl.constexpr, PP: tl.constexpr, CFP: tl.constexpr,
+                        BD: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr,
+                        A32: tl.constexpr):
+        """Un programa por (fila r, bloque j): salida de cada pregunta, escrita en su posicion del texto en
+        OUT (B*T, L, D), y las senales (hay, maximo, pico) en SEN (B*T, L, 3)."""
+        r = tl.program_id(0)
+        j = tl.program_id(1)
+        (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos,
+         tau) = _cas_puntajes(PHI, QC, KC, PF, BT_, LA, ORDEN, IDS, W, GAMMA, r, j, L, T, P, CF, escala_phi,
+                              escala_c, C, PP, CFP, K, IEEE, A32)
+        att, hay, m = _cas_softmax(sc, valido)
+        salida = r.to(tl.int64) * L + qpos                   # (C,) fila de cada pregunta en OUT
+        dc = tl.arange(0, BD)
+        for d0 in range(0, D, BD):
+            dm = d0 + dc < D
+            v = tl.load(V + filk[:, None] * D + d0 + dc[None, :], mask=km[:, None] & dm[None, :], other=0.0)
+            o = _punto(att.to(v.dtype), v, IEEE, A32)
+            tl.store(OUT + salida[:, None] * D + d0 + dc[None, :], o.to(OUT.dtype.element_ty),
+                     mask=qm[:, None] & dm[None, :])
+        tl.store(SEN + salida * 3, hay.to(tl.float32), mask=qm)
+        tl.store(SEN + salida * 3 + 1, m, mask=qm)
+        tl.store(SEN + salida * 3 + 2, tl.max(att, 1), mask=qm)
+
+    @triton.jit
+    def _casilleros_vuelta(PHI, QC, KC, V, PF, BT_, LA, ORDEN, IDS, W, GAMMA, DO,
+                           DPHI, DQC, DKC, DV, DB, DLA, PARTES, L, T, P, CF, D, NB,
+                           escala_phi, escala_c, C: tl.constexpr, PP: tl.constexpr, CFP: tl.constexpr,
+                           BD: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr,
+                           A32: tl.constexpr):
+        """La vuelta del mismo bloque, recalculando los puntajes (como FlashAttention: nada guardado de la ida).
+        DO (B, L, D): gradiente de la salida sumada sobre las tablas, el mismo para todas. Los gradientes de las
+        filas (DPHI, DQC, DKC, DV, DB, DLA, en 32 bits y orden del texto) se suman con atomicas: cada fila recibe
+        pocas (~3 por tabla). Lo de gamma y w_sufijo, que son pocos numeros, va a PARTES (un renglon por
+        programa) y se suma despues, sin atomicas."""
+        r = tl.program_id(0)
+        j = tl.program_id(1)
+        (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos,
+         tau) = _cas_puntajes(PHI, QC, KC, PF, BT_, LA, ORDEN, IDS, W, GAMMA, r, j, L, T, P, CF, escala_phi,
+                              escala_c, C, PP, CFP, K, IEEE, A32)
+        att, hay, m = _cas_softmax(sc, valido)
+        dc = tl.arange(0, BD)
+        dp = tl.zeros([C, 2 * C], tl.float32)
+        for d0 in range(0, D, BD):
+            dm = d0 + dc < D
+            v = tl.load(V + filk[:, None] * D + d0 + dc[None, :], mask=km[:, None] & dm[None, :], other=0.0)
+            do = tl.load(DO + filq[:, None] * D + d0 + dc[None, :], mask=qm[:, None] & dm[None, :], other=0.0)
+            do = do.to(v.dtype)
+            dp += _punto(do, tl.trans(v), IEEE, A32)
+            dv = _punto(tl.trans(att.to(v.dtype)), do, IEEE, A32)
+            tl.atomic_add(DV + filk[:, None] * D + d0 + dc[None, :], dv, mask=km[:, None] & dm[None, :])
+        ds = att * (dp - tl.sum(att * dp, 1)[:, None])        # gradiente del puntaje (0 donde no es valido)
+        dsp = ds.to(phi_q.dtype)
+        dsc = ds.to(qc.dtype)
+        dphi_q = _punto(dsp, phi_k, IEEE, A32)
+        dphi_k = _punto(tl.trans(dsp), phi_q, IEEE, A32)
+        dqc = _punto(dsc, kc, IEEE, A32)
+        dkc = _punto(tl.trans(dsc), qc, IEEE, A32)
+        pc = tl.arange(0, PP)
+        tl.atomic_add(DPHI + filq[:, None] * P + pc[None, :], dphi_q * escala_phi, mask=qm[:, None] & (pc < P)[None, :])
+        tl.atomic_add(DPHI + filk[:, None] * P + pc[None, :], dphi_k * escala_phi, mask=km[:, None] & (pc < P)[None, :])
+        cc = tl.arange(0, CFP)
+        tl.atomic_add(DQC + filq[:, None] * CF + cc[None, :], dqc * escala_c, mask=qm[:, None] & (cc < CF)[None, :])
+        tl.atomic_add(DKC + filk[:, None] * CF + cc[None, :], dkc * escala_c, mask=km[:, None] & (cc < CF)[None, :])
+        col = tl.sum(ds, 0)                                  # (2C,) por llave
+        fila = tl.sum(ds, 1)                                 # (C,) por pregunta
+        tl.atomic_add(DLA + filk, col, mask=km)
+        tl.atomic_add(DB + filk, tasa * col, mask=km)
+        tl.atomic_add(DB + filq, -tasa * fila, mask=qm)
+        renglon = PARTES + (r.to(tl.int64) * NB + j) * (K + 2)
+        tl.store(renglon, tl.sum(tl.sum(ds * (bk[None, :] - bq[:, None]), 1), 0))     # d tasa
+        for c in tl.static_range(K + 1):
+            tl.store(renglon + 1 + c, tl.sum(tl.sum(tl.where(largo == c, ds, 0.0), 1), 0))   # d w_sufijo[c]
+
+
+def _usar_triton_casilleros(E, C, P, CF):
+    """La atencion por casilleros en Triton: como _usar_triton, con bloques que tl.dot acepta (C, P y la
+    confirmacion de al menos 16). ASRN_TRITON_CASILLEROS=0 apaga solo esta parte."""
+    return (_usar_triton(E) and os.environ.get('ASRN_TRITON_CASILLEROS', '1') != '0'
+            and C >= 16 and C & (C - 1) == 0 and P >= 16 and CF >= 16)
+
+
+class _CasillerosTriton(torch.autograd.Function):
+    """Ida y vuelta de la atencion por casilleros con los kernels de arriba. Devuelve la salida sumada sobre las
+    tablas (B, L, d) y las senales (B*T, L, 3), sin gradiente. Para la vuelta guarda solo sus entradas."""
+
+    @staticmethod
+    def forward(ctx, phi, V, Qc, Kc, Bt, log_alfa, w, gamma, Pf, orden, ids_o, T, C, escala_phi, escala_c):
+        B, L, P = phi.shape
+        D, CF, K = V.shape[-1], Qc.shape[-1], Pf.shape[-1]
+        ent = [x.contiguous() for x in (phi, Qc, Kc, V, Pf, Bt.float(), log_alfa.float())]
+        orden, ids_o = orden.contiguous(), ids_o.contiguous()
+        w, gamma = w.detach().float().contiguous(), gamma.detach().float().contiguous()
+        OUT = torch.empty((B * T, L, D), dtype=V.dtype, device=V.device)
+        SEN = torch.empty((B * T, L, 3), dtype=torch.float32, device=V.device)
+        NB = triton.cdiv(L, C)
+        cfg = dict(C=C, PP=max(16, triton.next_power_of_2(P)), CFP=max(16, triton.next_power_of_2(CF)), BD=64, K=K,
+                   IEEE=V.dtype == torch.float32, A32=os.environ.get('TRITON_INTERPRET') == '1')
+        _casilleros_ida[(B * T, NB)](ent[0], ent[1], ent[2], ent[3], ent[4], ent[5], ent[6], orden, ids_o, w,
+                                     gamma, OUT, SEN, L, T, P, CF, D, escala_phi, escala_c, **cfg)
+        ctx.save_for_backward(*ent, orden, ids_o, w, gamma)
+        ctx.datos = (B, L, P, D, CF, K, T, C, NB, escala_phi, escala_c, cfg,
+                     [x.dtype for x in (phi, Qc, Kc, V, Bt, log_alfa)])
+        ctx.mark_non_differentiable(SEN)
+        return OUT.view(B, T, L, D).sum(1), SEN
+
+    @staticmethod
+    def backward(ctx, dsalida, _dsen):
+        phi, Qc, Kc, V, Pf, Bt, la, orden, ids_o, w, gamma = ctx.saved_tensors
+        B, L, P, D, CF, K, T, C, NB, escala_phi, escala_c, cfg, tipos = ctx.datos
+        f32 = dict(dtype=torch.float32, device=V.device)
+        DPHI, DQC, DKC = torch.zeros((B, L, P), **f32), torch.zeros((B, L, CF), **f32), torch.zeros((B, L, CF), **f32)
+        DV, DB, DLA = torch.zeros((B, L, D), **f32), torch.zeros((B, L), **f32), torch.zeros((B, L), **f32)
+        PARTES = torch.empty((B * T, NB, K + 2), **f32)
+        _casilleros_vuelta[(B * T, NB)](phi, Qc, Kc, V, Pf, Bt, la, orden, ids_o, w, gamma,
+                                        dsalida.contiguous(), DPHI, DQC, DKC, DV, DB, DLA, PARTES, L, T, P, CF, D,
+                                        NB, escala_phi, escala_c, **cfg)
+        partes = PARTES.view(B, T, NB, K + 2).sum((0, 2))   # (T, K+2)
+        tp, tq, tk, tv, tb, tl_ = tipos
+        return (DPHI.to(tp), DV.to(tv), DQC.to(tq), DKC.to(tk), DB.to(tb), DLA.to(tl_), partes[:, 1:].sum(0),
+                partes[:, 0] / C, None, None, None, None, None, None, None)
+
+
 class _Escaneo(torch.autograd.Function):
     """Vuelta de S_i = a_i S_{i-1} + b_i. Con g_i = dL/dS_i, el adjunto l_i = g_i + a_{i+1} l_{i+1} es la misma
     recurrencia al reves; dL/db_i = l_i y dL/da_i = l_i S_{i-1}. Guarda a y S: 2 numeros por elemento."""
@@ -463,6 +667,8 @@ class CapaASRN(nn.Module):
         Nucleo continuo: la tabla tau suma log alfa_s - (gamma_tau / chunk) (B_t - B_s) a la puntuacion. Se arma como
         (llave) - (pregunta), dos vectores que se difunden: nunca se guarda un tensor (C, 2C) para la vuelta. La forma
         relativa (B_t - B_s) deja estacionaria la senal 'mejor' de la puerta."""
+        if _usar_triton_casilleros(E, self.chunk, self.n_tablas * self.n_bits, self.confirmar):
+            return self._acumular_triton(E, Qc, Kc, Bt, log_alfa, sig)
         B, L, _ = E.shape
         T, C, cf = self.n_tablas, self.chunk, self.confirmar
         n_pad = (-L) % C
@@ -521,6 +727,24 @@ class CapaASRN(nn.Module):
         salida = _DesordenarSumar.apply(out.reshape(-1, out.shape[-1]), fila, fuente.view(-1)[C:], B, T, L)  # (B, L, d)
         senal = desordenar(torch.cat([hay.float(), sc.detach().amax(-1, keepdim=True).float(),
                                       att.detach().amax(-1, keepdim=True).float()], dim=-1))   # (B, T, L, 3)
+        hay_t, sc_max, pico_t = senal[..., 0:1], senal[..., 1:2], senal[..., 2:3]
+        mejor = torch.where(hay_t > 0, sc_max, torch.full_like(sc_max, _PROHIBIDO)).amax(1).clamp(min=_PROHIBIDO)
+        return {'salida': salida, 'peso_total': hay_t.sum(1), 'mejor': mejor,
+                'pico': (pico_t * hay_t).sum(1), 'peso_ctx': hay_t[:, T - self.tablas_contexto:].sum(1)}
+
+    def _acumular_triton(self, E, Qc, Kc, Bt, log_alfa, sig):
+        """Lo mismo que _acumular con el kernel fusionado (_CasillerosTriton): las mismas cuentas, salvo el redondeo
+        (en el kernel los puntajes se suman en 32 bits)."""
+        B, L, _ = E.shape
+        T, C = self.n_tablas, self.chunk
+        phi = self._phi(E)
+        ids = self._ids(phi.detach()).transpose(1, 2).reshape(B * T, L)
+        orden = ids.argsort(dim=-1, stable=True)
+        salida, senal = _CasillerosTriton.apply(phi, self._valores(E), Qc, Kc, Bt, log_alfa, self.w_sufijo,
+                                                self.gamma, _anteriores(sig, self.sufijo), orden,
+                                                torch.gather(ids, 1, orden), T, C, 1.0 / self.temperatura,
+                                                self.confirmar ** -0.5)
+        senal = senal.view(B, T, L, 3)
         hay_t, sc_max, pico_t = senal[..., 0:1], senal[..., 1:2], senal[..., 2:3]
         mejor = torch.where(hay_t > 0, sc_max, torch.full_like(sc_max, _PROHIBIDO)).amax(1).clamp(min=_PROHIBIDO)
         return {'salida': salida, 'peso_total': hay_t.sum(1), 'mejor': mejor,
