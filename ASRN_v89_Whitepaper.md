@@ -427,3 +427,8 @@ Sin atómicas, la vuelta del kernel pasó de 6.4 a 0.99 ms y el modelo de 50 M e
 cualquier largo: de 3.3 a 4.2 veces más que al principio, más rápido que el Transformer desde 16 384 piezas (1.58 veces
 con 32 768) y 1.4 veces más lento con 1 024. En bf16, antes y ahora quedan igual de cerca de la cuenta en 32 bits
 (1.15·10⁻³). Con textos cortos, el límite ahora es lanzar ~400 kernels desde Python.
+
+Tercera corrida completa del cuaderno, con todos los kernels (A100 de 80 GB, `resultados_gpu/corrida_3/`): ASRN aprende
+igual (WikiText-103: 56.97 ± 0.18 contra 63.44 ± 0.32 del Transformer; copia con 4 veces el largo: 99.9% ± 0.2), entrena
+el modelo de 50 M a ~162 mil piezas por segundo (4.6 veces la primera corrida; 1.18 y 1.68 veces más rápido que el
+Transformer con 16 384 y 32 768 piezas) y cada corrida de WikiText tarda 4.0 minutos en vez de 12.7.

@@ -44,16 +44,16 @@ This is research code. We separate what has been measured from what has not.
 
 **Measured on an A100 GPU (full details, in Spanish, in [`resultados_gpu/`](resultados_gpu/LEEME.md)):**
 - GPU output matches CPU, causality holds, bf16 training works, and FSDP with NCCL matches the unsharded model.
-- Long-distance copy (2 runs, 6 seeds): ASRN reaches 99.9%, and on sequences 4× longer than trained on, 99.8% ± 0.3 and
-  95.5% ± 7.7. At 16× it varies a lot across seeds (30% to 99.8%). A same-size Transformer scores at chance on longer
-  sequences.
-- WikiText-103 with the same data (30M tokens, ~44M parameters), in both runs: perplexity 56.8 and 57.2 for ASRN vs 63.8
-  and 63.4 for the Transformer; ~53 vs ~121–128 on 4× longer sequences. **But ASRN takes 2.6× longer to train** (7.4 vs
-  2.8 minutes; 4× before the speed work); a compute-matched comparison has not been run.
+- Long-distance copy (3 runs, 9 seeds): ASRN reaches 99.9–100%, and on sequences 4× longer than trained on, 99.8% ± 0.3,
+  95.5% ± 7.7 and 99.9% ± 0.2. At 16× it varies across seeds (30% to 99.8%; 90.9% ± 9.4 in the latest run). A same-size
+  Transformer scores at chance on longer sequences.
+- WikiText-103 with the same data (30M tokens, ~44M parameters), in all 3 runs: perplexity 56.8, 57.2 and 57.0 for ASRN
+  vs 63.8, 63.4 and 63.4 for the Transformer; ~53 vs ~121–128 on 4× longer sequences. ASRN takes **1.45× longer** (4.0
+  vs 2.8 minutes; 12.7 minutes before the speed work); a compute-matched comparison has not been run.
 - Speed (after the speed work with Triton kernels, [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md)): a 50M model trains
-  at ~146k tokens/s at any sequence length, 3.3–4.2× its starting speed. **It is faster than the Transformer from 16k
-  tokens** (1.13× at 16k, 1.58× at 32k) and slower on short sequences (1.25× at 4k, 1.4× at 1k). A single layer is
-  17× faster than FlashAttention at 262k tokens (A100 40 GB).
+  at ~162k tokens/s at any sequence length, 4.6× its starting speed. **It is faster than the Transformer from 16k
+  tokens** (1.18× at 16k, 1.68× at 32k) and slower on short sequences (1.24× at 4k, 1.41× at 1k). A single layer is
+  20× faster than FlashAttention at 262k tokens (A100 80 GB).
 
 **Not yet tested:** multi-GPU training, large models, compute-matched comparisons and comparisons against other
 linear-time architectures (Mamba, RWKV), Long Range Arena, and scaling curves.

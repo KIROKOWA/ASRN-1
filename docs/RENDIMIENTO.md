@@ -290,5 +290,6 @@ límite con textos cortos, y se ataca juntando esas operaciones (CUDA Graphs o `
 | 1c (hecho) | Kernel Triton del escaneo (sección 5b): ~290 operaciones → ~6 | Modelo 1.8–2.3× más rápido que al inicio; empata al Transformer con 32 mil piezas |
 | 2 y 3 (hecho) | Kernels Triton de la **ida** y la **vuelta** de la atención por casilleros (sección 5c) | Modelo 3× más rápido que al principio; más rápido que el Transformer con 32 mil piezas |
 | 3b (hecho) | Vuelta sin atómicas | Modelo ~146 mil piezas/s; más rápido que el Transformer desde 16 mil piezas |
+| — | Corrida completa del cuaderno con todo (`resultados_gpu/corrida_3/`) | Aprende igual (WikiText 57.0 contra 63.4); ~162 mil piezas/s; WikiText en 4.0 minutos (antes 12.7) |
 | 4 | Menos lanzamientos: CUDA Graphs o `torch.compile` para el resto de la capa | Textos cortos |
 | 5 | Opcional, decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |
