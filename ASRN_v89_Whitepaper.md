@@ -422,3 +422,8 @@ que al principio, 1.14 veces más que el Transformer con 32 768 piezas) y la mem
 perfil mostró que la vuelta (6.4 ms contra 0.33 ms de la ida, con 16 384 piezas) sumaba con atómicas; ahora cada
 contribución se escribe en su propio lugar (cada llave aparece en dos ventanas de su tabla) y se suma después, sin
 atómicas y siempre con el mismo resultado.
+
+Sin atómicas, la vuelta del kernel pasó de 6.4 a 0.99 ms y el modelo de 50 M entrena a ~146 mil piezas por segundo con
+cualquier largo: de 3.3 a 4.2 veces más que al principio, más rápido que el Transformer desde 16 384 piezas (1.58 veces
+con 32 768) y 1.4 veces más lento con 1 024. En bf16, antes y ahora quedan igual de cerca de la cuenta en 32 bits
+(1.15·10⁻³). Con textos cortos, el límite ahora es lanzar ~400 kernels desde Python.
