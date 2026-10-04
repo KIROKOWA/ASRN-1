@@ -281,6 +281,30 @@ el orden de esa tabla):
 resto es Python lanzando ~400 kernels: el reloj y la confirmación, la puerta, las conversiones de bf16. Ese es el
 límite con textos cortos, y se ataca juntando esas operaciones (CUDA Graphs o `torch.compile` con PyTorch ≥ 2.14).
 
+## 5d. CUDA Graphs: el paso entero grabado
+
+Con textos cortos la GPU espera a Python: con 1 024 piezas, una capa tiene 1.6 ms de trabajo de GPU en 10.6 ms. Un
+**CUDA Graph** graba una vez todos los kernels de un paso de entrenamiento (ida, vuelta, recorte y AdamW) y después
+la GPU los repite con una sola llamada. Python ya no lanza los ~3 000 kernels del paso uno por uno, y tampoco espera
+a la GPU entre pasos (`entrenar()` lee la pérdida con `.item()` en cada paso, lo que hoy impide que los lanzamientos
+de un paso se adelanten mientras la GPU termina el anterior).
+
+- **`asrn.PasoGrafado(modelo, opt, lote, largo)`** hace eso. El optimizador se crea con
+  `crear_optimizador(..., capturable=True)` y la tasa de aprendizaje vive en la GPU, así que cambiarla no obliga a
+  grabar de nuevo. Si la pérdida o la norma no son finitas, AdamW fusionado no cambia nada en ese paso (el mismo
+  mecanismo que usa el escalador de fp16), sin que Python tenga que mirar el número. Las cuentas son las mismas que
+  sin grabar: lo comprueba `test_paso_grafado_mismas_cuentas_y_limites` en CPU (sin grabar).
+- **Límites:** una GPU, bf16 o fp32, sin checkpoint, sin FSDP ni `torch.compile`, sin acumulación, y siempre la
+  misma forma de lote. Por ahora no está dentro de `entrenar()`: primero hay que medir si vale la pena.
+- **Arreglo en el camino:** con pesos NaN, `_respuesta_racha` convertía el NaN en un índice basura (en GPU eso mata el
+  proceso, y entonces `entrenar()` nunca llegaba a saltar el paso). Ahora el NaN va al nodo 0 y la salida sale NaN.
+- **Cómo se mide:** `medir_velocidad_v89.py` agrega la capa con CUDA Graph y, en el modelo de 50 M, ASRN y el
+  Transformer **cada uno con y sin CUDA Graph** (también acelera al Transformer), y qué fracción del paso pasa la GPU
+  trabajando.
+- **Qué esperamos y qué decide:** si con CUDA Graph ASRN iguala o supera al Transformer (también con CUDA Graph) desde
+  4 096 piezas y queda a menos de ~10% con 1 024, se integra en `entrenar()`. Si no, el siguiente paso es el cambio de
+  diseño (sección 4): que cada tabla copie solo su parte del vector.
+
 ## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
@@ -291,5 +315,5 @@ límite con textos cortos, y se ataca juntando esas operaciones (CUDA Graphs o `
 | 2 y 3 (hecho) | Kernels Triton de la **ida** y la **vuelta** de la atención por casilleros (sección 5c) | Modelo 3× más rápido que al principio; más rápido que el Transformer con 32 mil piezas |
 | 3b (hecho) | Vuelta sin atómicas | Modelo ~146 mil piezas/s; más rápido que el Transformer desde 16 mil piezas |
 | — | Corrida completa del cuaderno con todo (`resultados_gpu/corrida_3/`) | Aprende igual (WikiText 57.0 contra 63.4); ~162 mil piezas/s; WikiText en 4.0 minutos (antes 12.7) |
-| 4 | Menos lanzamientos: CUDA Graphs o `torch.compile` para el resto de la capa | Textos cortos |
+| 4 | CUDA Graphs: el paso entero grabado (`PasoGrafado`, sección 5d) | `medir_velocidad_a100.ipynb`, contra el Transformer también grabado |
 | 5 | Opcional, decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |

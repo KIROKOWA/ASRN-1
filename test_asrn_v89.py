@@ -412,6 +412,44 @@ def test_casilleros_triton_igual_que_pytorch():
     assert r.returncode == 0 and r.stdout.strip().endswith('ok'), r.stderr[-3000:]
 
 
+def test_paso_grafado_mismas_cuentas_y_limites():
+    """PasoGrafado sin grabar (en CPU) da exactamente los mismos pesos que el paso de siempre, salta los pasos con
+    NaN sin tocar nada y rechaza lo que no se puede grabar. Grabar de verdad (CUDA Graphs) solo se puede en GPU:
+    lo mide medir_velocidad_v89.py."""
+    V, lote, largo = 50, 3, 40
+    a = v89.crear_modelo(V, d=32, n_capas=3, semilla=0)
+    b = v89.crear_modelo(V, d=32, n_capas=3, semilla=0)
+    oa, ob = v89.crear_optimizador(a, 1e-2), v89.crear_optimizador(b, 1e-2)
+    paso = v89.PasoGrafado(b, ob, lote, largo, precision='fp32', recorte=0.5)
+    g = torch.Generator().manual_seed(0)
+    for i in range(3):
+        x, y = torch.randint(0, V, (lote, largo), generator=g), torch.randint(0, V, (lote, largo), generator=g)
+        lr = 1e-2 * (i + 1) / 3
+        for grupo in oa.param_groups:
+            grupo['lr'] = lr
+        oa.zero_grad(set_to_none=True)
+        torch.nn.functional.cross_entropy(a(x).reshape(-1, V), y.reshape(-1)).backward()
+        torch.nn.utils.clip_grad_norm_(a.parameters(), 0.5)
+        oa.step()
+        perdida, norma, salto = paso(x, y, lr=lr)
+        assert salto.item() == 0 and torch.isfinite(perdida) and torch.isfinite(norma)
+    assert all(torch.equal(p, q) for p, q in zip(a.parameters(), b.parameters()))
+    antes = [p.detach().clone() for p in b.parameters()]
+    with torch.no_grad():
+        b.emb.weight[0, 0] = float('nan')             # el paso siguiente da NaN: no tiene que tocar nada
+    antes[0][0, 0] = float('nan')
+    _, _, salto = paso(torch.zeros(lote, largo, dtype=torch.long), torch.zeros(lote, largo, dtype=torch.long))
+    assert salto.item() == 1
+    assert all(torch.equal(p.nan_to_num(), q.nan_to_num()) for p, q in zip(b.parameters(), antes))
+    for mal in (dict(precision='fp16'), dict(grabar=True)):
+        try:
+            v89.PasoGrafado(a, oa, lote, largo, **mal)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(mal)
+
+
 def test_escaneo_memoria_lineal():
     por_elemento = []
     for N in (1024, 16384):

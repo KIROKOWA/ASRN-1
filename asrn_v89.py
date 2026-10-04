@@ -806,7 +806,9 @@ class CapaASRN(nn.Module):
         nodo). Equivale a una base de funciones sombrero, pero para la vuelta guarda solo el nodo y la fraccion de
         cada pieza, no la base (B, L, nodos). La pendiente del tramo i es d_racha[i+1]."""
         x = (torch.log1p(racha) / self.racha_paso).clamp(max=self.d_racha.shape[0] - 1)
-        i = x.detach().floor().long().clamp(max=self.d_racha.shape[0] - 2)               # nodo de la izquierda
+        # nodo de la izquierda; un NaN (pesos rotos) va al nodo 0 en vez de dar un indice basura: la salida sale NaN
+        # igual y entrenar() salta el paso, en vez de caerse (en GPU, un indice fuera de rango mata el proceso)
+        i = torch.nan_to_num(x.detach(), nan=0.0).floor().long().clamp(0, self.d_racha.shape[0] - 2)
         return _Tomar.apply(i, self.u_racha) + (x - i) * _Tomar.apply(i, self.d_racha[1:])    # un indice guardado
 
     def forward(self, E, h, piezas=None):
@@ -1708,9 +1710,9 @@ def _elegir_precision(precision, disp):
     return 'fp32'
 
 
-def _autocast(precision, disp):
+def _autocast(precision, disp, cache=True):
     tipo = {'bf16': torch.bfloat16, 'fp16': torch.float16}.get(precision)
-    return torch.autocast(device_type=disp.type, dtype=tipo, enabled=tipo is not None)
+    return torch.autocast(device_type=disp.type, dtype=tipo, enabled=tipo is not None, cache_enabled=cache)
 
 
 def _preparar_datos(datos, V, largo, disp):
@@ -1748,21 +1750,108 @@ def _nombres_en_optimizador(modelo):
     return con + sin
 
 
-def crear_optimizador(modelo, lr=1e-3, decaimiento=0.1, betas=(0.9, 0.95)):
-    """AdamW; decaimiento solo en matrices (no en sesgos, normas ni vectores de la puerta)."""
+def crear_optimizador(modelo, lr=1e-3, decaimiento=0.1, betas=(0.9, 0.95), capturable=False):
+    """AdamW; decaimiento solo en matrices (no en sesgos, normas ni vectores de la puerta). capturable=True: se puede
+    grabar en un CUDA Graph (PasoGrafado)."""
     modelo = _base(modelo)
     con, sin = [], []
     for p in modelo.parameters():
         if p.requires_grad:
             (con if p.dim() >= 2 else sin).append(p)
     grupos = [{'params': con, 'weight_decay': decaimiento}, {'params': sin, 'weight_decay': 0.0}]
-    extra = {}
+    extra = {'capturable': True} if capturable else {}
     if next(modelo.parameters()).device.type == 'cuda' and not esta_repartido(modelo):
         extra['fused'] = True
     try:
         return torch.optim.AdamW(grupos, lr=lr, betas=betas, **extra)
     except (RuntimeError, TypeError):
         return torch.optim.AdamW(grupos, lr=lr, betas=betas)
+
+
+class PasoGrafado:
+    """Un paso de entrenamiento entero (ida, vuelta, recorte del gradiente y AdamW) grabado como CUDA Graph: la GPU
+    lo repite con una sola llamada, sin que Python lance uno por uno los ~3 000 kernels del paso. Ayuda cuando la GPU
+    pasa tiempo esperando a Python (textos cortos, modelos chicos). Las cuentas son las mismas que sin grabar.
+
+        opt = crear_optimizador(modelo, lr, capturable=True)
+        paso = PasoGrafado(modelo, opt, lote, largo)
+        for x, y in lotes:                                  # x, y: (lote, largo), siempre la misma forma
+            perdida, norma, salto = paso(x, y, lr=...)      # tensores en la GPU: leerlos solo al registrar
+
+    Los primeros `calentar` pasos van sin grabar (son pasos de verdad: compilan los kernels y crean el estado de
+    AdamW); el siguiente graba y desde ahi se repite. Si la perdida o la norma no son finitas, AdamW no cambia nada
+    en ese paso (salto = 1), como entrenar(). Limites: una GPU, bf16 o fp32 (fp16 necesita el escalador), sin
+    checkpoint (recalcular dentro de un grafo no es seguro), sin FSDP ni torch.compile, sin acumulacion; el modelo
+    no puede cambiar de forma ni de parametros despues de grabar. grabar=False: lo mismo sin grafo (para comparar, o
+    en CPU)."""
+
+    def __init__(self, modelo, optimizador, lote, largo, precision='bf16', recorte=1.0, calentar=3, grabar=None):
+        base = _base(modelo)
+        disp = next(base.parameters()).device
+        self.grabar = disp.type == 'cuda' if grabar is None else grabar
+        if self.grabar and disp.type != 'cuda':
+            raise ValueError("PasoGrafado: CUDA Graphs necesita el modelo en una GPU (o grabar=False)")
+        if precision == 'fp16':
+            raise ValueError("PasoGrafado: fp16 necesita el escalador de gradientes; usa 'bf16' o 'fp32'")
+        if esta_repartido(base) or getattr(base, 'checkpoint', 'no') != 'no' or modelo is not base:
+            raise ValueError("PasoGrafado: sin FSDP, sin checkpoint y sin torch.compile")
+        if self.grabar and not all(g.get('capturable') and g.get('fused') for g in optimizador.param_groups):
+            raise ValueError("PasoGrafado: el optimizador tiene que ser crear_optimizador(..., capturable=True) en GPU")
+        self.modelo, self.opt, self.precision, self.disp = base, optimizador, precision, disp
+        self.recorte, self.calentar, self.hechos, self.grafo = recorte if recorte else float('inf'), calentar, 0, None
+        self.params = [p for p in base.parameters() if p.requires_grad]
+        self.x = torch.zeros((lote, largo), dtype=torch.long, device=disp)
+        self.y = torch.zeros((lote, largo), dtype=torch.long, device=disp)
+        if self.grabar:                 # la tasa vive en la GPU: cambiarla no obliga a grabar de nuevo
+            self.lr = torch.tensor(float(optimizador.param_groups[0]['lr']), device=disp)
+            for g in optimizador.param_groups:
+                g['lr'] = self.lr
+
+    def _paso(self):
+        with _autocast(self.precision, self.disp, cache=not self.grabar):
+            logits = self.modelo(self.x)
+        perdida = F.cross_entropy(logits.float().reshape(-1, logits.shape[-1]), self.y.reshape(-1))
+        perdida.backward()
+        norma = torch.nn.utils.clip_grad_norm_(self.params, self.recorte)
+        salto = (~(torch.isfinite(perdida) & torch.isfinite(norma))).float()
+        if self.grabar:
+            self.opt.found_inf = salto.reshape(1)   # AdamW fusionado no cambia nada si found_inf = 1 (como GradScaler)
+            try:
+                self.opt.step()
+            finally:
+                del self.opt.found_inf
+        elif not salto.item():
+            self.opt.step()
+        return perdida.detach(), norma.detach(), salto
+
+    def __call__(self, x, y, lr=None):
+        self.x.copy_(x, non_blocking=True)
+        self.y.copy_(y, non_blocking=True)
+        if lr is not None:
+            if self.grabar:
+                self.lr.fill_(lr)
+            else:
+                for g in self.opt.param_groups:
+                    g['lr'] = lr
+        if not self.grabar:
+            self.opt.zero_grad(set_to_none=True)
+            return self._paso()
+        if self.hechos < self.calentar:     # sin grabar, en otra cola (como pide PyTorch antes de grabar)
+            cola = torch.cuda.Stream()
+            cola.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(cola):
+                self.opt.zero_grad(set_to_none=True)
+                resultado = self._paso()
+            torch.cuda.current_stream().wait_stream(cola)
+            self.hechos += 1
+            return resultado
+        if self.grafo is None:              # gradientes en None: dentro del grafo se asignan, no se suman
+            self.opt.zero_grad(set_to_none=True)
+            self.grafo = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(self.grafo):
+                self.salida = self._paso()
+        self.grafo.replay()
+        return self.salida
 
 
 def tasa_aprendizaje(paso, lr, pasos, calentamiento, lr_min):

@@ -1,7 +1,7 @@
 # ASRN 1.0 (v89): tiempo propio, intensidad de Hawkes y respuesta no monótona para una recurrencia dispersa de memoria O(N)
 
-*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (58: 30 de v87, 10 de v88, 5 de v89, 10 de la
-revisión antes de publicar, sección 9, y 3 de la sección 11); verificación en GPU: `verificar_gpu_v89.py` y el
+*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (59: 30 de v87, 10 de v88, 5 de v89, 10 de la
+revisión antes de publicar, sección 9, y 4 de la sección 11); verificación en GPU: `verificar_gpu_v89.py` y el
 cuaderno `pruebas_gpu_a100.ipynb`; velocidad: `medir_velocidad_v89.py` y `docs/RENDIMIENTO.md`; experimento:
 `experimento_cita_v87.py`. Necesita PyTorch 2.9 o más nuevo y NumPy.*
 
@@ -432,3 +432,9 @@ Tercera corrida completa del cuaderno, con todos los kernels (A100 de 80 GB, `re
 igual (WikiText-103: 56.97 ± 0.18 contra 63.44 ± 0.32 del Transformer; copia con 4 veces el largo: 99.9% ± 0.2), entrena
 el modelo de 50 M a ~162 mil piezas por segundo (4.6 veces la primera corrida; 1.18 y 1.68 veces más rápido que el
 Transformer con 16 384 y 32 768 piezas) y cada corrida de WikiText tarda 4.0 minutos en vez de 12.7.
+
+Con textos cortos la GPU espera a Python (1.6 ms de trabajo en 10.6 ms por capa con 1 024 piezas). `PasoGrafado` graba
+el paso de entrenamiento entero (ida, vuelta, recorte, AdamW fusionado con `capturable=True` y la tasa en la GPU) como
+CUDA Graph; los pasos con pérdida o norma no finitas no cambian nada (`found_inf` de AdamW fusionado). Se mide contra el
+Transformer también grabado; si no alcanza, el siguiente paso es que cada tabla copie solo su parte del vector. En el
+camino se corrigió `_respuesta_racha`: un NaN ya no se convierte en un índice fuera de rango.
