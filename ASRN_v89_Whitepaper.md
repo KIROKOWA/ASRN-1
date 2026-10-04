@@ -405,3 +405,8 @@ Con `_Tomar`, la capa va de 1.20 (1 024 piezas) a 2.80 veces (262 144) más ráp
 del tiempo esperando lanzamientos; el escaneo pasa entonces a un kernel Triton (`_escaneo_kernel`, ida y vuelta, con
 `tl.associative_scan` por bloques y acarreo), que se usa en GPU y deja el de PyTorch como respaldo. Detalle en
 `docs/RENDIMIENTO.md`.
+
+Corrida completa del cuaderno con todo esto (A100 de 80 GB, `resultados_gpu/corrida_2/`): el modelo de 50 M entrena
+de 1.8 a 2.3 veces más rápido que en la primera corrida, y con 32 768 piezas por texto iguala al Transformer
+(100 658 contra 96 542 piezas/s). WikiText-103 repite la perplejidad (57.19 ± 0.13 contra 63.41 ± 0.78 del
+Transformer), ahora en 7.4 minutos por corrida en vez de 12.7.

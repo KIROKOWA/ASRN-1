@@ -44,13 +44,15 @@ This is research code. We separate what has been measured from what has not.
 
 **Measured on an A100 GPU (full details, in Spanish, in [`resultados_gpu/`](resultados_gpu/LEEME.md)):**
 - GPU output matches CPU, causality holds, bf16 training works, and FSDP with NCCL matches the unsharded model.
-- Long-distance copy: ASRN reaches 99.9% and keeps it on sequences 4× longer than trained on (99.8%) and, on average,
-  16× longer (83%; one of 3 seeds dropped to 54%). A same-size Transformer scores at chance on longer sequences.
-- WikiText-103 with the same data (30M tokens, ~44M parameters): perplexity 56.8 for ASRN vs 63.8 for the Transformer,
-  and 52.8 vs 128.2 on 4× longer sequences. **But ASRN took 4× longer to train**; a compute-matched comparison has not
-  been run.
-- Speed: a single ASRN layer is faster than FlashAttention from ~131k tokens (2.6× at 262k) but slower below that, and
-  uses about 4× more memory. A full model trains 2–6× slower than the Transformer at 1k–32k tokens.
+- Long-distance copy (2 runs, 6 seeds): ASRN reaches 99.9%, and on sequences 4× longer than trained on, 99.8% ± 0.3 and
+  95.5% ± 7.7. At 16× it varies a lot across seeds (30% to 99.8%). A same-size Transformer scores at chance on longer
+  sequences.
+- WikiText-103 with the same data (30M tokens, ~44M parameters), in both runs: perplexity 56.8 and 57.2 for ASRN vs 63.8
+  and 63.4 for the Transformer; ~53 vs ~121–128 on 4× longer sequences. **But ASRN takes 2.6× longer to train** (7.4 vs
+  2.8 minutes; 4× before the speed work); a compute-matched comparison has not been run.
+- Speed (after the speed work, [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md)): a 50M model trains **as fast as the
+  Transformer at 32k tokens** (100,658 vs 96,542 tokens/s), 1.4× slower at 16k, 2.1× at 4k and 3.7× at 1k. A single
+  layer ties FlashAttention at 32k tokens and is 8× faster at 262k, but uses about 3.4× more memory.
 
 **Not yet tested:** multi-GPU training, large models, compute-matched comparisons and comparisons against other
 linear-time architectures (Mamba, RWKV), Long Range Arena, and scaling curves.

@@ -1,5 +1,9 @@
 # Resultados en GPU (A100, octubre 2026)
 
+Dos corridas completas de `pruebas_gpu_a100.ipynb`. La primera (esta carpeta) es la versión antes de acelerarla; la
+segunda (`corrida_2/`) es después de los cambios de velocidad de `docs/RENDIMIENTO.md`. Abajo, primero la primera
+corrida y al final lo que cambió en la segunda.
+
 Una corrida completa de `pruebas_gpu_a100.ipynb` en Google Colab: NVIDIA A100-SXM4-40GB, PyTorch 2.11.0 (CUDA 13.0),
 Python 3.13, cuentas en bf16. Los números se publican tal como salieron, incluidos los que no favorecen a ASRN.
 
@@ -87,3 +91,33 @@ Dos modelos de ~44 millones de parámetros ven las mismas 30 millones de piezas 
 - No hay comparación a igual tiempo de cómputo, ni contra otras arquitecturas lineales (Mamba, RWKV y similares).
 - Hoy la capa ASRN es lenta para entrenar textos cortos y medianos: su ventaja de velocidad aparece por encima de
   ~100 mil piezas, y su memoria es mayor que la de FlashAttention.
+
+## Segunda corrida: después de acelerar la capa (`corrida_2/`)
+
+A100 de **80 GB**, PyTorch 2.11, bf16, con el código que incluye los arreglos de velocidad y el kernel Triton del
+escaneo (`asrn_v89.py` sha256 b7529340f6f9). Solo está `resultados.json` (todos los números).
+
+- **Pruebas:** 56 pasan y 1 se salta (`torch.compile` en CPU, que necesita PyTorch 2.14). Verificación en GPU: 6 pasan
+  y `torch.compile` se salta por la misma razón. El kernel Triton corrió en la GPU sin problemas.
+- **Velocidad del modelo de 50 M** (piezas por segundo; el Transformer se volvió a medir en la misma GPU):
+
+| Largo × lote | ASRN, 1ª corrida | ASRN, 2ª corrida | Transformer, 2ª corrida |
+|---|---|---|---|
+| 1 024 × 32 | 35 136 | 63 107 | 230 907 |
+| 4 096 × 8 | 44 033 | 97 627 | 201 759 |
+| 16 384 × 2 | 44 503 | 100 918 | 137 567 |
+| 32 768 × 1 | 44 410 | **100 658** | 96 542 |
+
+  Con textos de 32 mil piezas ASRN ya entrena igual de rápido que el Transformer (un poco más). Con textos cortos
+  sigue más lento.
+- **Una capa:** 15.0 ms con 1 024 piezas (antes 23.5), 26.9 ms con 32 768 (FlashAttention 26.2) y 182 ms con 262 144
+  (FlashAttention 1 470): ahora empata desde unas 32 mil piezas y es 8 veces más rápida con 262 mil. La memoria no
+  cambió: unas 3.4 veces la de FlashAttention.
+- **WikiText-103:** el mismo resultado que la primera corrida. ASRN 57.19 ± 0.13 contra 63.41 ± 0.78 del Transformer,
+  y con textos 4 veces más largos 53.15 ± 0.28 contra 121.0 ± 4.8. Cada corrida de ASRN tardó 7.4 minutos (antes
+  12.7) y la del Transformer 2.8: ASRN tarda 2.6 veces más (antes 4).
+- **Copiar desde lejos:** ASRN 99.96% ± 0.02 con 1 024, 95.5% ± 7.7 con 4 096 y 65.6% ± 33.6 con 16 384. La semilla 0
+  generalizó peor que en la primera corrida (86.6% y 30.5% contra 100% y 96.9%): con estas pocas semillas, la
+  generalización a textos mucho más largos varía bastante de una corrida a otra. Lo que se repite en las dos: ASRN
+  aprende la tarea con la tasa 0.003 en las 6 semillas y la sigue haciendo bien con 4 veces el largo; el Transformer
+  (80.7% ± 21 con 1 024) no acierta nada con textos más largos, y sin la capa ASRN no se aprende.
