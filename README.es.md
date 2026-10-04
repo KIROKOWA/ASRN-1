@@ -40,7 +40,20 @@ Es código de investigación. Separamos lo medido de lo que no se ha medido.
 - Tarea sintética de citas: la puerta aprende sola a cortar en el largo máximo de cita de los datos. La racha copiada más larga baja de 63 a 10–11 piezas con el muestreo por defecto, sin perillas al escribir.
 - −44% de memoria guardada por capa ASRN frente a v85, con la misma matemática.
 
-**Sin probar todavía:** esta versión en GPU (listo para correr: el cuaderno `pruebas_gpu_a100.ipynb` y `verificar_gpu_v89.py`), varias GPUs, Long Range Arena, la comparación de velocidad y memoria de esta versión contra Transformer, y las curvas de escalado. Versiones anteriores de la capa midieron buena velocidad contra Transformer con contexto largo; esos números se repetirán con esta versión antes de reportarlos.
+**Medido en una GPU A100 (detalle completo en [`resultados_gpu/`](resultados_gpu/LEEME.md)):**
+- En GPU da lo mismo que en CPU, respeta la causalidad, entrena en bf16 y FSDP con NCCL da lo mismo repartido.
+- Copiar desde lejos: ASRN acierta 99.9% y lo sigue haciendo con textos 4 veces más largos de los que vio (99.8%) y,
+  en promedio, con 16 veces (83%; una de 3 semillas bajó a 54%). El Transformer del mismo tamaño no acierta nada con
+  textos más largos.
+- WikiText-103 con los mismos datos (30 millones de piezas, ~44 millones de parámetros): perplejidad 56.8 de ASRN
+  contra 63.8 del Transformer, y 52.8 contra 128.2 con textos 4 veces más largos. **Pero ASRN tardó 4 veces más**;
+  a igual tiempo de cómputo no se ha medido.
+- Velocidad: una capa ASRN es más rápida que FlashAttention desde ~131 mil piezas (2.6 veces con 262 mil), pero más
+  lenta con textos más cortos, y usa unas 4 veces más memoria. Un modelo entero entrena de 2 a 6 veces más lento que
+  el Transformer con textos de 1 a 32 mil piezas.
+
+**Sin probar todavía:** varias GPUs, modelos grandes, comparación a igual tiempo de cómputo y contra otras
+arquitecturas lineales (Mamba, RWKV), Long Range Arena y las curvas de escalado.
 
 ## El tamaño que quieras
 
@@ -142,6 +155,7 @@ desviación), y guarda todos los números y gráficas en `resultados_gpu.zip`.
 | `ASRN_v89_Whitepaper.md` | Reporte técnico: matemática, análisis de memoria, experimentos, limitaciones |
 | `experimento_cita_v87.py` | Experimento sintético de citas |
 | `versiones_anteriores/` | v85 y v87, solo para que las pruebas y el experimento de citas puedan comparar (no son para usar) |
+| `resultados_gpu/` | Resultados de una corrida del cuaderno en una A100: resumen, tablas, gráficas y el cuaderno ejecutado |
 | `acantilado_racha.png` | Figura 1 del reporte técnico |
 
 ## Limitaciones conocidas
