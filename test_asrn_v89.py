@@ -441,6 +441,21 @@ def test_paso_grafado_mismas_cuentas_y_limites():
     _, _, salto = paso(torch.zeros(lote, largo, dtype=torch.long), torch.zeros(lote, largo, dtype=torch.long))
     assert salto.item() == 1
     assert all(torch.equal(p.nan_to_num(), q.nan_to_num()) for p, q in zip(b.parameters(), antes))
+    # con AdamW fusionado (el de la GPU; en CPU tambien existe) el salto va por found_inf, sin leer nada en Python:
+    # el mismo camino que dentro del CUDA Graph
+    c = v89.crear_modelo(V, d=32, n_capas=3, semilla=0)
+    oc = torch.optim.AdamW(c.parameters(), lr=1e-2, fused=True)
+    paso_c = v89.PasoGrafado(c, oc, lote, largo, precision='fp32', recorte=0.5)
+    inicio = [p.detach().clone() for p in c.parameters()]
+    x = torch.randint(0, V, (lote, largo), generator=g)
+    _, _, salto = paso_c(x, x)
+    assert salto.item() == 0 and not torch.equal(c.emb.weight, inicio[0])      # un paso normal si cambia los pesos
+    with torch.no_grad():
+        c.emb.weight[0, 0] = float('nan')
+    antes = [p.detach().clone() for p in c.parameters()]
+    _, _, salto = paso_c(torch.zeros(lote, largo, dtype=torch.long), torch.zeros(lote, largo, dtype=torch.long))
+    assert salto.item() == 1 and all(torch.equal(p.nan_to_num(), q.nan_to_num()) for p, q in zip(c.parameters(), antes))
+    assert all(st['step'].item() == 1 for st in oc.state.values())      # el paso saltado no cuenta
     for mal in (dict(precision='fp16'), dict(grabar=True)):
         try:
             v89.PasoGrafado(a, oa, lote, largo, **mal)

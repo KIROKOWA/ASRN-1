@@ -1813,9 +1813,9 @@ class PasoGrafado:
         perdida = F.cross_entropy(logits.float().reshape(-1, logits.shape[-1]), self.y.reshape(-1))
         perdida.backward()
         norma = torch.nn.utils.clip_grad_norm_(self.params, self.recorte)
-        salto = (~(torch.isfinite(perdida) & torch.isfinite(norma))).float()
-        if self.grabar:
-            self.opt.found_inf = salto.reshape(1)   # AdamW fusionado no cambia nada si found_inf = 1 (como GradScaler)
+        salto = (~(torch.isfinite(perdida) & torch.isfinite(norma))).float()      # forma (), como en GradScaler
+        if self.opt.param_groups[0].get('fused'):
+            self.opt.found_inf = salto          # AdamW fusionado no cambia nada si found_inf = 1, sin leerlo en Python
             try:
                 self.opt.step()
             finally:
