@@ -19,6 +19,9 @@
   3. Modelo de ~50 millones (32 768 piezas por paso, bf16): piezas por segundo, antes y ahora
   4. Donde se va el tiempo: cada parte de la capa por separado, cuantos kernels (programas de GPU) lanza una ida y
      vuelta, si la CPU tiene que esperar a la GPU (sincronizaciones) y los kernels que mas tardan
+  5. El paso de entrenamiento entero por partes, con el lote completo (vocabulario y perdida, bloques locales, capas
+     ASRN y cada parte de ellas, AdamW) y el del Transformer; con PyTorch >= 2.14, tambien con torch.compile en las
+     partes chicas de la capa
 Con CUDA Graph (asrn.PasoGrafado): el paso entero grabado, sin que Python lance kernel por kernel. Se mide tambien
 para el Transformer de referencia (el mismo de pruebas_gpu_a100.ipynb), para comparar en igualdad.
 Sin GPU corre en CPU con tamanos chicos (solo para revisar el script; sus numeros no sirven)."""
@@ -599,6 +602,139 @@ def donde_se_va_el_tiempo():
     resultado['donde_se_va_el_tiempo'] = salida
 
 
+# ----------------------------------------------------------------------------------------------------------------
+# 5. El paso de entrenamiento entero, por partes (con el lote completo: el caso de entrenar de verdad)
+# ----------------------------------------------------------------------------------------------------------------
+
+_PARTES_COMPILABLES = ('_phi', '_valores', '_contexto', '_repeticion', '_combinar')
+
+
+def compilar_partes(modelo):
+    """torch.compile solo en las partes chicas de cada capa ASRN (hash, valores, reloj, Hawkes y racha, puerta): junta
+    sus operaciones y conversiones de tipo en pocos kernels. La atencion por casilleros sigue con su kernel Triton.
+    Necesita PyTorch >= 2.14 (antes, Inductor falla con este modelo)."""
+    for capa in modelo.modules():
+        if isinstance(capa, asrn.CapaASRN):
+            for nombre in _PARTES_COMPILABLES:
+                setattr(capa, nombre, torch.compile(getattr(capa, nombre), dynamic=False))
+    return modelo
+
+
+def _tiempo_ida_vuelta(f, entradas):
+    """Mediana de una ida y vuelta de f(*entradas) (las entradas con gradiente son hojas)."""
+    def paso():
+        with autocast():
+            y = f(*entradas)
+        y.float().square().mean().backward()
+        for t in entradas:
+            if isinstance(t, torch.Tensor) and t.requires_grad:
+                t.grad = None
+    return medir(paso, repeticiones=3, calentamiento=2)
+
+
+def paso_por_partes():
+    """Donde se va el tiempo de un paso de entrenamiento del modelo de 50 M con 32 768 piezas por paso (lo que mide
+    la parte 3), y lo mismo para el Transformer. Cada parte se mide sola, con las entradas del tamano real; la suma
+    debe dar cerca del paso entero. Con PyTorch >= 2.14, tambien el modelo ASRN con sus partes chicas compiladas."""
+    V = 32768 if GPU else 500
+    cfg = asrn.ConfigASRN.para_parametros('50m', V=V) if GPU else asrn.ConfigASRN(V=V, d=32, n_capas=3)
+    piezas = 32768 if GPU else 512
+    largos = [1024, 4096] if GPU else [128]
+    salida = []
+    for L in largos:
+        lote = piezas // L
+        x = texto_con_repeticiones(lote, L, V).to(disp)
+        fila = {'largo': L, 'lote': lote, 'ms': {}}
+        m = asrn.crear_desde_config(cfg, semilla=0).to(disp).train()
+        opt = asrn.crear_optimizador(m, 3e-4)
+
+        def paso():
+            with autocast():
+                lg = m(x)
+            F.cross_entropy(lg.float().reshape(-1, V), x.reshape(-1)).backward()
+            torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
+            opt.step()
+            opt.zero_grad(set_to_none=True)
+        ms = fila['ms']
+        ms['paso entero'] = 1000 * medir(paso, repeticiones=3, calentamiento=2)
+
+        def vocabulario(xx):
+            return m.head(m.ln_f(m.emb(xx)))
+
+        def perdida_vocabulario():
+            with autocast():
+                lg = vocabulario(x)
+            F.cross_entropy(lg.float().reshape(-1, V), x.reshape(-1)).backward()
+            m.zero_grad(set_to_none=True)
+        ms['vocabulario, salida y perdida'] = 1000 * medir(perdida_vocabulario, repeticiones=3, calentamiento=2)
+        h = (m.emb(x).detach() * 1.0).requires_grad_()
+        E = m.emb(x).detach().requires_grad_()
+        ms[f'{len(m.bloques)} bloques locales'] = len(m.bloques) * 1000 * _tiempo_ida_vuelta(m.bloques[0], [h])
+        capa = m.largos[0]
+        ms[f'{len(m.largos)} capas ASRN'] = len(m.largos) * 1000 * _tiempo_ida_vuelta(capa, [E, h, x])
+        for nombre, t in partes_de_la_capa(capa, x, E.detach(), h.detach()).items():
+            if nombre != 'capa entera':
+                ms[f'   {nombre} (x{len(m.largos)})'] = len(m.largos) * 1000 * medir(t, repeticiones=3, calentamiento=2)
+        params = [p for p in m.parameters()]
+        with autocast():
+            lg = m(x)
+        F.cross_entropy(lg.float().reshape(-1, V), x.reshape(-1)).backward()
+        del lg
+
+        def optimizador():
+            torch.nn.utils.clip_grad_norm_(params, 1.0)
+            opt.step()
+        ms['recorte y AdamW'] = 1000 * medir(optimizador, repeticiones=3, calentamiento=2)
+        opt.zero_grad(set_to_none=True)
+        if GPU:
+            from torch.profiler import ProfilerActivity, profile
+            with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA]) as prof:
+                paso()
+                sincronizar()
+            fila['kernels_que_mas_tardan'] = prof.key_averages().table(sort_by='self_cuda_time_total', row_limit=20)
+        # el Transformer con el mismo lote
+        tr = transformer_parecido(m.num_parametros(), V, cfg.d, 9 if GPU else 4).to(disp).train()
+        opt_t = asrn.crear_optimizador(tr, 3e-4)
+
+        def paso_t():
+            with autocast():
+                lg = tr(x)
+            F.cross_entropy(lg.float().reshape(-1, V), x.reshape(-1)).backward()
+            torch.nn.utils.clip_grad_norm_(tr.parameters(), 1.0)
+            opt_t.step()
+            opt_t.zero_grad(set_to_none=True)
+        ms['Transformer: paso entero'] = 1000 * medir(paso_t, repeticiones=3, calentamiento=2)
+        ht = h.detach().requires_grad_()
+        ms[f'Transformer: {len(tr.bloques)} bloques (atencion + densa)'] = (
+            len(tr.bloques) * 1000 * _tiempo_ida_vuelta(tr.bloques[0], [ht]))
+        del tr, opt_t
+        # ASRN con las partes chicas compiladas
+        if torch.__version__ >= asrn._TORCH_COMPILE_MINIMO:
+            try:
+                compilar_partes(m)
+                ms['ASRN con partes compiladas: paso entero'] = 1000 * medir(paso, repeticiones=3, calentamiento=3)
+            except Exception as e:
+                fila['compilar_error'] = f'{type(e).__name__}: {e}'[:400]
+        else:
+            fila['compilar_error'] = (f'PyTorch {torch.__version__}: compilar necesita {asrn._TORCH_COMPILE_MINIMO} o '
+                                      'mas nuevo (en el cuaderno: TORCH_NUEVO = True)')
+        del m, opt
+        if GPU:
+            torch.cuda.empty_cache()
+        total = ms['paso entero']
+        print(f"\n  {L} x {lote} piezas por paso:")
+        for nombre, t in ms.items():
+            print(f"    {nombre:52} {t:8.1f} ms" + (f"  ({100 * t / total:4.0f}%)" if 'Transformer' not in nombre
+                                                    and 'compiladas' not in nombre and nombre != 'paso entero' else ''))
+        if 'compilar_error' in fila:
+            print(f"    (sin partes compiladas: {fila['compilar_error']})")
+        if 'kernels_que_mas_tardan' in fila:
+            print('\n  Los kernels que mas tardan en el paso entero:\n' +
+                  '\n'.join('    ' + r for r in fila['kernels_que_mas_tardan'].splitlines()))
+        salida.append(fila)
+    resultado['paso_por_partes'] = salida
+
+
 if __name__ == '__main__':
     entorno = {'torch': torch.__version__,
                'gpu': torch.cuda.get_device_name(0) if GPU else 'SIN GPU (solo revisa el script)'}
@@ -607,7 +743,8 @@ if __name__ == '__main__':
     for titulo, f in (('1. Mismas cuentas (antes = ahora)', mismas_cuentas),
                       ('2. Una capa: ida y vuelta, antes y ahora', una_capa),
                       ('3. Modelo de ~50 millones: piezas por segundo al entrenar', modelo_50m),
-                      ('4. Donde se va el tiempo (ahora)', donde_se_va_el_tiempo)):
+                      ('4. Donde se va el tiempo (ahora)', donde_se_va_el_tiempo),
+                      ('5. El paso de entrenamiento entero, por partes', paso_por_partes)):
         print(f"\n=== {titulo} ===")
         t = time.time()
         f()
