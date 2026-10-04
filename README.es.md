@@ -50,9 +50,10 @@ Es código de investigación. Separamos lo medido de lo que no se ha medido.
   ~121–128. **Pero ASRN tarda 2.6 veces más** (7.4 contra 2.8 minutos; antes de acelerarlo, 4 veces); a igual tiempo
   de cómputo no se ha medido.
 - Velocidad (después de acelerarlo con kernels Triton, [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md)): un modelo de 50
-  millones entrena a ~106 mil piezas por segundo con cualquier largo de texto, 3 veces más que al principio. Es
-  **1.14 veces más rápido que el Transformer con textos de 32 mil piezas** (105 611 contra 92 469), 1.2 veces más
-  lento con 16 mil, 1.7 veces con 4 mil y 2 veces con mil (A100 de 40 GB).
+  millones entrena a ~146 mil piezas por segundo con cualquier largo de texto, 3.3 a 4.2 veces más que al principio.
+  **Es más rápido que el Transformer desde 16 mil piezas** (1.13 veces con 16 mil, 1.58 con 32 mil) y más lento con
+  textos cortos (1.25 veces con 4 mil, 1.4 con mil). Una capa sola es 17 veces más rápida que FlashAttention con 262
+  mil piezas (A100 de 40 GB).
 
 **Sin probar todavía:** varias GPUs, modelos grandes, comparación a igual tiempo de cómputo y contra otras
 arquitecturas lineales (Mamba, RWKV), Long Range Arena y las curvas de escalado.

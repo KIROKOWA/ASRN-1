@@ -51,8 +51,9 @@ This is research code. We separate what has been measured from what has not.
   and 63.4 for the Transformer; ~53 vs ~121–128 on 4× longer sequences. **But ASRN takes 2.6× longer to train** (7.4 vs
   2.8 minutes; 4× before the speed work); a compute-matched comparison has not been run.
 - Speed (after the speed work with Triton kernels, [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md)): a 50M model trains
-  at ~106k tokens/s at any sequence length, 3× its starting speed. It is **1.14× faster than the Transformer at 32k
-  tokens** (105,611 vs 92,469), 1.2× slower at 16k, 1.7× at 4k and 2× at 1k (A100 40 GB).
+  at ~146k tokens/s at any sequence length, 3.3–4.2× its starting speed. **It is faster than the Transformer from 16k
+  tokens** (1.13× at 16k, 1.58× at 32k) and slower on short sequences (1.25× at 4k, 1.4× at 1k). A single layer is
+  17× faster than FlashAttention at 262k tokens (A100 40 GB).
 
 **Not yet tested:** multi-GPU training, large models, compute-matched comparisons and comparisons against other
 linear-time architectures (Mamba, RWKV), Long Range Arena, and scaling curves.
