@@ -156,6 +156,20 @@ def _escaneo_antes():
         asrn.escaneo = nuevo
 
 
+@contextlib.contextmanager
+def sin_triton():
+    """La version de ahora sin los kernels Triton (PyTorch puro), para ver cuanto aporta cada cosa."""
+    previo = os.environ.get('ASRN_TRITON')
+    os.environ['ASRN_TRITON'] = '0'
+    try:
+        yield
+    finally:
+        if previo is None:
+            del os.environ['ASRN_TRITON']
+        else:
+            os.environ['ASRN_TRITON'] = previo
+
+
 def a_antes(modelo_o_capa):
     """Cambia cada CapaASRN al codigo anterior (mismos pesos)."""
     for m in modelo_o_capa.modules():
@@ -235,16 +249,19 @@ def ida_y_vuelta_capa(capa, x, E, h):
 # ----------------------------------------------------------------------------------------------------------------
 
 def mismas_cuentas():
-    """Antes = ahora en la ida (bit a bit). En la vuelta se compara con el ruido de la version anterior consigo
-    misma: en la GPU sus sumas atomicas no siguen siempre el mismo orden, asi que dos corridas iguales ya difieren."""
+    """Sin Triton, la ida de ahora es la de antes bit a bit. Con Triton, el escaneo suma en otro orden: la diferencia
+    debe ser de redondeo. Los gradientes se comparan con el ruido de la version anterior consigo misma: en la GPU sus
+    sumas atomicas no siguen siempre el mismo orden, asi que dos corridas iguales ya difieren."""
     d, L = (512, 4096) if GPU else (64, 300)
     filas = []
     for bf16 in ([False, True] if GPU else [False]):
         x, E, h = entradas_capa(d, L)
         salidas, grads = [], []
-        for capa in (a_antes(capa_movida(d)), a_antes(capa_movida(d)), capa_movida(d)):   # antes, antes, ahora
+        for capa, triton in ((a_antes(capa_movida(d)), False), (a_antes(capa_movida(d)), False),
+                             (capa_movida(d), False), (capa_movida(d), True)):   # antes, antes, sin Triton, ahora
             Ei, hi = E.clone().requires_grad_(), h.clone().requires_grad_()
-            with (autocast() if bf16 else contextlib.nullcontext()):
+            with (autocast() if bf16 else contextlib.nullcontext()), (contextlib.nullcontext() if triton
+                                                                       else sin_triton()):
                 y = capa(Ei, hi, x)
             y.float().square().mean().backward()
             salidas.append(y.detach())
@@ -256,14 +273,15 @@ def mismas_cuentas():
             n = max(difs, key=difs.get)
             return difs[n], n
         ruido, n_ruido = peor(grads[0], grads[1])
-        dif, n_dif = peor(grads[0], grads[2])
+        dif, n_dif = peor(grads[0], grads[3])
         igual = torch.equal(salidas[0], salidas[2])
-        filas.append({'precision': 'bf16' if bf16 else 'fp32', 'salida_igual_bit_a_bit': igual,
-                      'salida_dif_max': (salidas[0].float() - salidas[2].float()).abs().max().item(),
+        dif_ida = ((salidas[0].float() - salidas[3].float()).abs().max() / salidas[0].float().abs().max()).item()
+        filas.append({'precision': 'bf16' if bf16 else 'fp32', 'sin_triton_igual_bit_a_bit': igual,
+                      'salida_dif_relativa_max': dif_ida,
                       'gradiente_dif_relativa_max': dif, 'gradiente_peor_parametro': n_dif,
                       'ruido_de_antes_consigo_misma': ruido, 'ruido_peor_parametro': n_ruido})
-        print(f"  {'bf16' if bf16 else 'fp32'}: salida igual bit a bit: {'si' if igual else 'NO'} "
-              f"(dif max {filas[-1]['salida_dif_max']:.1e}); gradientes: dif relativa max {dif:.1e} ({n_dif}); "
+        print(f"  {'bf16' if bf16 else 'fp32'}: sin Triton, salida igual bit a bit: {'si' if igual else 'NO'}; "
+              f"con Triton, salida dif relativa max {dif_ida:.1e}; gradientes: dif relativa max {dif:.1e} ({n_dif}); "
               f"ruido de antes consigo misma {ruido:.1e} ({n_ruido})")
     resultado['mismas_cuentas'] = filas
 
@@ -276,20 +294,23 @@ def una_capa():
     d = 512 if GPU else 64
     largos = ([1024, 4096, 16384] if RAPIDO else [1024, 4096, 16384, 65536, 262144]) if GPU else [256, 1024]
     filas = []
-    print(f"  {'largo':>8} {'antes':>10} {'ahora':>10} {'mas rapido':>11}   memoria antes / ahora")
+    print(f"  {'largo':>8} {'antes':>10} {'sin Triton':>11} {'ahora':>10} {'mas rapido':>11}   memoria antes / ahora")
     for L in largos:
         x, E, h = entradas_capa(d, L)
         fila = {'largo': L}
-        for nombre, capa in (('antes', a_antes(capa_movida(d))), ('ahora', capa_movida(d))):
+        for nombre, capa, modo in (('antes', a_antes(capa_movida(d)), sin_triton()),
+                                   ('sin_triton', capa_movida(d), sin_triton()),
+                                   ('ahora', capa_movida(d), contextlib.nullcontext())):
             if GPU:
                 torch.cuda.reset_peak_memory_stats()
-            fila[nombre + '_ms'] = 1000 * medir(lambda: ida_y_vuelta_capa(capa, x, E, h))
+            with modo:
+                fila[nombre + '_ms'] = 1000 * medir(lambda: ida_y_vuelta_capa(capa, x, E, h))
             fila[nombre + '_gb'] = torch.cuda.max_memory_allocated() / 1e9 if GPU else float('nan')
             del capa
         fila['veces'] = fila['antes_ms'] / fila['ahora_ms']
         filas.append(fila)
-        print(f"  {L:>8} {fila['antes_ms']:8.1f}ms {fila['ahora_ms']:8.1f}ms {fila['veces']:10.2f}x   "
-              f"{fila['antes_gb']:.2f} / {fila['ahora_gb']:.2f} GB")
+        print(f"  {L:>8} {fila['antes_ms']:8.1f}ms {fila['sin_triton_ms']:9.1f}ms {fila['ahora_ms']:8.1f}ms "
+              f"{fila['veces']:10.2f}x   {fila['antes_gb']:.2f} / {fila['ahora_gb']:.2f} GB")
     resultado['capa'] = {'d': d, 'lote': 1, 'filas': filas}
 
 
@@ -301,7 +322,7 @@ def modelo_50m():
     V = 32768 if GPU else 500
     cfg = asrn.ConfigASRN.para_parametros('50m', V=V) if GPU else asrn.ConfigASRN(V=V, d=32, n_capas=3)
     piezas = 32768 if GPU else 512
-    largos = ([1024, 4096] if RAPIDO else [1024, 4096, 16384]) if GPU else [128]
+    largos = ([1024, 4096] if RAPIDO else [1024, 4096, 16384, 32768]) if GPU else [128]
     filas = []
     print(f"  {'largo x lote':>14} {'antes':>14} {'ahora':>14} {'mas rapido':>11}")
     for L in largos:

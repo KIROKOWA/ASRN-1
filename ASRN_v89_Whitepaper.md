@@ -1,7 +1,7 @@
 # ASRN 1.0 (v89): tiempo propio, intensidad de Hawkes y respuesta no monótona para una recurrencia dispersa de memoria O(N)
 
-*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (56: 30 de v87, 10 de v88, 5 de v89, 10 de la
-revisión antes de publicar, sección 9, y 1 de la sección 11); verificación en GPU: `verificar_gpu_v89.py` y el
+*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (57: 30 de v87, 10 de v88, 5 de v89, 10 de la
+revisión antes de publicar, sección 9, y 2 de la sección 11); verificación en GPU: `verificar_gpu_v89.py` y el
 cuaderno `pruebas_gpu_a100.ipynb`; velocidad: `medir_velocidad_v89.py` y `docs/RENDIMIENTO.md`; experimento:
 `experimento_cita_v87.py`. Necesita PyTorch 2.9 o más nuevo y NumPy.*
 
@@ -399,3 +399,9 @@ perfil mostró que la mitad del tiempo de GPU de la capa (18.4 de 36.6 ms con 16
 `w_sufijo[largo]`: un `index_add_` atómico de millones de números sobre 5 direcciones, que la GPU serializa; la
 vuelta de `u_racha[i]` (16 direcciones) sumaba otros 2.9 ms. `_Tomar` hace esa vuelta con una reducción por
 entrada, sin atómicas y siempre con el mismo resultado.
+
+Con `_Tomar`, la capa va de 1.20 (1 024 piezas) a 2.80 veces (262 144) más rápido en la A100 y el modelo de 50 M de
+1.61 a 2.01 veces (89 402 piezas/s con 16 384 × 2, frente a 128 774 del Transformer). La GPU queda ociosa la mitad
+del tiempo esperando lanzamientos; el escaneo pasa entonces a un kernel Triton (`_escaneo_kernel`, ida y vuelta, con
+`tl.associative_scan` por bloques y acarreo), que se usa en GPU y deja el de PyTorch como respaldo. Detalle en
+`docs/RENDIMIENTO.md`.
