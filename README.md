@@ -50,9 +50,9 @@ This is research code. We separate what has been measured from what has not.
 - WikiText-103 with the same data (30M tokens, ~44M parameters), in both runs: perplexity 56.8 and 57.2 for ASRN vs 63.8
   and 63.4 for the Transformer; ~53 vs ~121–128 on 4× longer sequences. **But ASRN takes 2.6× longer to train** (7.4 vs
   2.8 minutes; 4× before the speed work); a compute-matched comparison has not been run.
-- Speed (after the speed work, [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md)): a 50M model trains **as fast as the
-  Transformer at 32k tokens** (100,658 vs 96,542 tokens/s), 1.4× slower at 16k, 2.1× at 4k and 3.7× at 1k. A single
-  layer ties FlashAttention at 32k tokens and is 8× faster at 262k, but uses about 3.4× more memory.
+- Speed (after the speed work with Triton kernels, [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md)): a 50M model trains
+  at ~106k tokens/s at any sequence length, 3× its starting speed. It is **1.14× faster than the Transformer at 32k
+  tokens** (105,611 vs 92,469), 1.2× slower at 16k, 1.7× at 4k and 2× at 1k (A100 40 GB).
 
 **Not yet tested:** multi-GPU training, large models, compute-matched comparisons and comparisons against other
 linear-time architectures (Mamba, RWKV), Long Range Arena, and scaling curves.

@@ -416,3 +416,9 @@ bloque lee sus 32 preguntas y 64 llaves directamente del orden del texto, arma l
 salida en su posición. La vuelta recalcula los puntajes, como FlashAttention, y no guarda nada de la ida. En fp32 da lo
 mismo que `_acumular` salvo el redondeo; la velocidad en GPU está por medir. Detalle en `docs/RENDIMIENTO.md`
 (sección 5c).
+
+Medido en la A100 de 40 GB: el modelo de 50 M entrena a ~106 mil piezas por segundo con cualquier largo (3 veces más
+que al principio, 1.14 veces más que el Transformer con 32 768 piezas) y la memoria de la capa baja a la mitad. El
+perfil mostró que la vuelta (6.4 ms contra 0.33 ms de la ida, con 16 384 piezas) sumaba con atómicas; ahora cada
+contribución se escribe en su propio lugar (cada llave aparece en dos ventanas de su tabla) y se suma después, sin
+atómicas y siempre con el mismo resultado.
