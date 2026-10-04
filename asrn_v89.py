@@ -945,6 +945,8 @@ def repartir_fsdp(modelo, malla=None, precision_pesos=None, liberar_tras_ida=Tru
                          "bits). Deja precision_pesos=None: las cuentas van igual en bf16 con precision='bf16'")
     base = _base(modelo)
     kw = {'reshard_after_forward': liberar_tras_ida}
+    if malla is None:
+        malla = _malla_por_defecto()
     if malla is not None:
         kw['mesh'] = malla
     if precision_pesos is not None:
@@ -955,6 +957,17 @@ def repartir_fsdp(modelo, malla=None, precision_pesos=None, liberar_tras_ida=Tru
         fully_shard(capa, **kw)
     fully_shard(base, **kw)
     return modelo
+
+
+def _malla_por_defecto():
+    """La malla (DeviceMesh: como se ordenan los procesos) que usa fully_shard si no se le da una. Sin malla,
+    fully_shard la arma en la GPU si hay GPU, aunque el grupo use gloo (comunicacion por CPU): los pesos quedan en la
+    GPU y la entrada en la CPU, y la ida falla. Con gloo la malla va en la CPU; con nccl, fully_shard decide."""
+    import torch.distributed as dist
+    if dist.is_available() and dist.is_initialized() and dist.get_backend() == 'gloo':
+        from torch.distributed.device_mesh import init_device_mesh
+        return init_device_mesh('cpu', (dist.get_world_size(),))
+    return None
 
 
 def pesos_completos(modelo):
@@ -1292,7 +1305,7 @@ def cargar(archivo, dispositivo=None, confiar=False):
 # Entrenar
 # ----------------------------------------------------------------------------------------------------------------
 
-_TORCH_COMPILE_MINIMO = '2.14'      # antes, Inductor falla con este modelo en CPU (C++ invalido o caidas de Python)
+_TORCH_COMPILE_MINIMO = '2.14'      # antes, Inductor falla con este modelo (CPU: C++ invalido; A100 con 2.11: Triton)
 
 
 def _elegir_precision(precision, disp):
@@ -1547,8 +1560,8 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
         registro(f"reanudando desde el paso {paso0} ({reanudar})")
         del r                                           # suelta el archivo (y su mapeo en memoria)
     if compilar and torch.__version__ < _TORCH_COMPILE_MINIMO:
-        registro(f"aviso: con PyTorch {torch.__version__}, torch.compile falla con este modelo en CPU (comprobado de "
-                 f"2.6 a 2.13; funciona desde {_TORCH_COMPILE_MINIMO}). En GPU no se ha probado")
+        registro(f"aviso: con PyTorch {torch.__version__}, torch.compile falla con este modelo (en CPU de "
+                 f"2.6 a 2.13, y en una A100 con 2.11; en CPU funciona desde {_TORCH_COMPILE_MINIMO})")
     adelante = torch.compile(base) if compilar else base
     registro(f"ASRN 1.0 (v89): {base.num_parametros():,} parametros | {datos.numel():,} piezas | precision "
              f"{precision} | {lote * acumular * largo * n_proc:,} piezas por paso | {disp}"

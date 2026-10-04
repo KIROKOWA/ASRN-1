@@ -344,3 +344,26 @@ cambiaría los resultados en bf16); guardar repartido junta pesos y AdamW comple
 bytes por parámetro), y para modelos de miles de millones convendrá guardar por pedazos con
 `torch.distributed.checkpoint`; `evaluar()` repartido hace la misma cuenta en todos los procesos en vez de repartir las
 ventanas.
+
+## 10. Primera corrida en GPU
+
+El cuaderno `pruebas_gpu_a100.ipynb` corrió completo en una A100 de 40 GB (PyTorch 2.11, bf16). Todos los números,
+gráficas y el cuaderno ejecutado están en `resultados_gpu/` (resumen en `resultados_gpu/LEEME.md`). En corto:
+
+- **Correctitud.** GPU = CPU (diferencia máxima 6·10⁻⁷ en 32 bits, también en los gradientes), causalidad y escritura
+  paso a paso iguales al texto entero; FSDP con NCCL da lo mismo repartido. Dos problemas encontrados y corregidos:
+  `torch.compile` falla con PyTorch 2.11 en GPU (error interno de Triton; la comprobación ahora se salta antes de 2.14),
+  y las pruebas de FSDP con gloo fallaban en una máquina con GPU porque `fully_shard` armaba la malla en la GPU
+  (`repartir_fsdp` ahora la arma en la CPU cuando el grupo usa gloo).
+- **Copia a larga distancia** (~2.5 M de parámetros, entrenado con L = 1 024, 3 semillas): ASRN 99.9% con L = 1 024,
+  99.8% con 4 096 y 83% ± 26 con 16 384; el Transformer 68% ± 44 con 1 024 y nivel de azar (0.2%) con textos más
+  largos; sin la capa ASRN, nivel de azar.
+- **WikiText-103** (~44 M de parámetros, 30 M de piezas, L = 1 024, 3 semillas): perplejidad 56.75 ± 0.61 (ASRN)
+  contra 63.76 ± 0.48 (Transformer); con L = 4 096, 52.76 contra 128.17. A igual cantidad de datos, no de cómputo: ASRN
+  tardó 4 veces más (12.7 contra 3.1 minutos).
+- **Costo.** Una capa ASRN escala de forma lineal en tiempo (pendiente 0.88 contra 1.88 de FlashAttention) y supera a
+  FlashAttention desde ~131 mil piezas (2.6 veces más rápida con 262 mil), pero usa unas 4 veces más memoria. Un
+  modelo entero de 50 M entrena de 2 a 6 veces más lento que el Transformer entre 1 024 y 32 768 piezas.
+
+Falta: comparar a igual cómputo, contra arquitecturas lineales (Mamba, RWKV), con más tasas de aprendizaje y a mayor
+escala.

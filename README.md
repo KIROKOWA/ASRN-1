@@ -42,7 +42,18 @@ This is research code. We separate what has been measured from what has not.
 - Synthetic quotation task: the copy gate learns by itself to stop at the maximum quotation length in the data; the longest copied run drops from 63 to 10–11 tokens with default sampling and no inference-time knobs.
 - −44% saved activation memory per ASRN layer versus v85, same math.
 
-**Not yet tested:** GPU validation of this version (ready to run: the `pruebas_gpu_a100.ipynb` notebook and `verificar_gpu_v89.py`), multi-GPU training, Long Range Arena, a speed/memory comparison of this version against a Transformer, and scaling curves. Earlier versions of the layer measured favorable speed against a Transformer at long context, but those numbers will be re-measured with this version before being reported.
+**Measured on an A100 GPU (full details, in Spanish, in [`resultados_gpu/`](resultados_gpu/LEEME.md)):**
+- GPU output matches CPU, causality holds, bf16 training works, and FSDP with NCCL matches the unsharded model.
+- Long-distance copy: ASRN reaches 99.9% and keeps it on sequences 4× longer than trained on (99.8%) and, on average,
+  16× longer (83%; one of 3 seeds dropped to 54%). A same-size Transformer scores at chance on longer sequences.
+- WikiText-103 with the same data (30M tokens, ~44M parameters): perplexity 56.8 for ASRN vs 63.8 for the Transformer,
+  and 52.8 vs 128.2 on 4× longer sequences. **But ASRN took 4× longer to train**; a compute-matched comparison has not
+  been run.
+- Speed: a single ASRN layer is faster than FlashAttention from ~131k tokens (2.6× at 262k) but slower below that, and
+  uses about 4× more memory. A full model trains 2–6× slower than the Transformer at 1k–32k tokens.
+
+**Not yet tested:** multi-GPU training, large models, compute-matched comparisons and comparisons against other
+linear-time architectures (Mamba, RWKV), Long Range Arena, and scaling curves.
 
 ## Any model size
 
@@ -144,6 +155,7 @@ model; the best one repeated with 3 seeds, reported as mean ± standard deviatio
 | `ASRN_v89_Whitepaper.md` | Technical report: math, memory analysis, experiments, limitations |
 | `experimento_cita_v87.py` | Synthetic quotation experiment |
 | `versiones_anteriores/` | v85 and v87, kept only so the tests and the quotation experiment can compare against them (not for use) |
+| `resultados_gpu/` | Results of one notebook run on an A100: summary, tables, plots and the executed notebook |
 | `acantilado_racha.png` | Figure 1 of the technical report |
 
 ## Known limitations
