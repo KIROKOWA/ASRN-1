@@ -125,7 +125,8 @@ python verificar_gpu_v89.py        # 7 comprobaciones en GPU: bf16, memoria del 
 **En una GPU (Google Colab, A100):** abre `pruebas_gpu_a100.ipynb` en Colab y elige *Entorno de ejecución → Ejecutar
 todas*. Corre las pruebas y las comprobaciones de GPU, mide memoria y tiempo frente a la atención (con FlashAttention y
 la ingenua de N×N), entrena ASRN y un Transformer del mismo tamaño en una tarea de copia a larga distancia y en
-WikiText-103, y guarda todos los números y gráficas en `resultados_gpu.zip`.
+WikiText-103 (dos tasas de aprendizaje por modelo; la mejor se repite con 3 semillas y se informa el promedio ± la
+desviación), y guarda todos los números y gráficas en `resultados_gpu.zip`.
 
 [![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/pruebas_gpu_a100.ipynb)
 
