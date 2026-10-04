@@ -1385,7 +1385,10 @@ def compilar_partes(modelo):
     confirmacion, Hawkes y racha, puerta). Junta sus operaciones y conversiones de tipo en pocos kernels; la
     atencion por casilleros y el escaneo siguen con sus kernels Triton (compilar el modelo entero los cambiaria por
     las versiones de PyTorch). Mismas cuentas salvo el redondeo. Necesita PyTorch >= 2.14 (antes, Inductor falla
-    con este modelo). Devuelve el mismo modelo; llamarla dos veces no hace nada."""
+    con este modelo). Compila para formas fijas (dynamic=False): cada forma nueva de lote compila de nuevo, unas 10
+    veces mas rapido que la compilacion para formas variables (que con este modelo pasaba de una hora en una A100).
+    Las 9 capas y los modelos nuevos comparten lo compilado. Devuelve el mismo modelo; llamarla dos veces no hace
+    nada."""
     base = _base(modelo)
     if torch.__version__ < _TORCH_COMPILE_MINIMO:
         raise RuntimeError(f"compilar_partes necesita PyTorch {_TORCH_COMPILE_MINIMO} o mas nuevo (hay "
@@ -1394,11 +1397,11 @@ def compilar_partes(modelo):
         if getattr(m, '_partes_compiladas', False):
             continue
         if isinstance(m, BloqueLocal):
-            m.forward = torch.compile(m.forward)
+            m.forward = torch.compile(m.forward, dynamic=False)
             m._partes_compiladas = True
         elif isinstance(m, CapaASRN):
             for nombre in _PARTES_COMPILABLES:
-                setattr(m, nombre, torch.compile(getattr(m, nombre)))
+                setattr(m, nombre, torch.compile(getattr(m, nombre), dynamic=False))
             m._partes_compiladas = True
     return modelo
 

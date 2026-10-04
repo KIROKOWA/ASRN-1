@@ -356,6 +356,11 @@ modelo de 50 M con 1 024 × 32 piezas:
 - **Siguiente:** `asrn.compilar_partes(modelo)` (o `entrenar(..., compilar='partes')`, `--compilar`) compila además
   los **bloques locales** (31% del paso, que no estaban compilados). Para comparar en igualdad, el Transformer de
   referencia también se mide compilado. **A medir.**
+- **La primera corrida con todo compilado no terminó** (se detuvo a los 80 minutos). Causa: al ver un tamaño de lote
+  nuevo, `torch.compile` recompilaba en modo de formas variables, que con este modelo tarda unas 5 veces más. En CPU:
+  274 s contra 50 s. Ahora `compilar_partes` compila para formas fijas (`dynamic=False`): cada tamaño nuevo tarda unos
+  26 s en CPU, y las 9 capas y los modelos nuevos comparten lo compilado (6 grafos en total). El cuaderno muestra el
+  avance en vivo.
 
 ## 6. Plan
 
