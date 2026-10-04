@@ -28,7 +28,7 @@ El modelo completo apila bloques locales causales (convolución corta + capa den
 
 Es código de investigación. Separamos lo medido de lo que no se ha medido.
 
-**Confirmado con pruebas automáticas (55 pruebas, CPU):**
+**Confirmado con pruebas automáticas (56 pruebas, CPU):**
 - Misma función que las versiones anteriores: los modelos guardados con v85 y v87 cargan y dan exactamente la misma salida.
 - Checkpointing por niveles (`'asrn'` / `'todo'`): misma pérdida y mismos gradientes. La memoria guardada pasa de 631 MB a 175 MB y a 94 MB en un modelo de prueba (d=256, 8 capas, L=1024).
 - Creación en `meta` + `materializar()`: idéntico bit a bit a la creación normal con la misma semilla, sin tener nunca el modelo entero en un solo proceso.
@@ -129,7 +129,7 @@ pérdida de validación) trae solo los pesos: se abre con `cargar()`.
 ## Pruebas
 
 ```bash
-python test_asrn_v89.py            # las 55 (de 2 a 4 minutos en CPU)
+python test_asrn_v89.py            # las 56 (de 2 a 4 minutos en CPU)
 python test_asrn_v89.py fsdp       # solo las que tienen "fsdp" en el nombre
 python verificar_gpu_v89.py        # 7 comprobaciones en GPU: bf16, memoria del checkpoint, FSDP con NCCL,
                                    #   torch.compile, GPU = CPU, causalidad, escribir paso a paso
@@ -143,6 +143,10 @@ desviación), y guarda todos los números y gráficas en `resultados_gpu.zip`.
 
 [![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/pruebas_gpu_a100.ipynb)
 
+**Velocidad:** `medir_velocidad_a100.ipynb` (unos 10 minutos en una A100) compara la versión actual de la capa con la
+anterior en la misma sesión y muestra dónde se va el tiempo. Por qué ASRN entrena más lento que un Transformer y el
+plan para acelerarlo: [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md).
+
 ## Archivos
 
 | Archivo | Contenido |
@@ -150,8 +154,9 @@ desviación), y guarda todos los números y gráficas en `resultados_gpu.zip`.
 | `asrn_v89.py` | La capa, el modelo, la configuración, entrenar, escribir, FSDP y la línea de comandos |
 | `test_asrn_v89.py` | Pruebas |
 | `verificar_gpu_v89.py` | Verificación en GPU |
+| `medir_velocidad_v89.py`, `medir_velocidad_a100.ipynb` | Velocidad en GPU: antes y ahora, y dónde se va el tiempo |
 | `pruebas_gpu_a100.ipynb` | Cuaderno para Google Colab: comprobaciones en GPU, comparación con un Transformer, copia a larga distancia y WikiText-103 |
-| `ARQUITECTURA.md`, `docs/` | Cómo funciona: diagramas y todas las fórmulas de la capa |
+| `ARQUITECTURA.md`, `docs/` | Cómo funciona: diagramas y todas las fórmulas de la capa; velocidad en `docs/RENDIMIENTO.md` |
 | `ASRN_v89_Whitepaper.md` | Reporte técnico: matemática, análisis de memoria, experimentos, limitaciones |
 | `experimento_cita_v87.py` | Experimento sintético de citas |
 | `versiones_anteriores/` | v85 y v87, solo para que las pruebas y el experimento de citas puedan comparar (no son para usar) |

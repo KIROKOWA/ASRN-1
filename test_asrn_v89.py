@@ -317,7 +317,7 @@ def test_escaneo_memoria_lineal():
         a = torch.rand(4, N, requires_grad=True)
         b = torch.rand(4, N, requires_grad=True)
         por_elemento.append(bytes_guardados(lambda: v89.escaneo(a, b)) / (4 * N))
-    assert max(por_elemento) <= 20.5, por_elemento              # O(N): una cota fija (~20 bytes) por elemento
+    assert max(por_elemento) <= 8.5, por_elemento               # O(N): guarda a y S, 2 numeros de 4 bytes
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -424,6 +424,36 @@ def test_index_add_igual_que_bincount():
     peso = torch.randn(7, 9, generator=g)
     (v89._PesoPorLargo.apply(largo, w) * peso).sum().backward()
     assert torch.allclose(w.grad, torch.bincount(largo.view(-1), weights=peso.view(-1), minlength=5).float(), atol=1e-6)
+    chico = largo.to(torch.uint8)                     # lo que da _largo_seguido: un indice, no una mascara
+    w2 = w.detach().clone().requires_grad_()
+    out = v89._PesoPorLargo.apply(chico, w2)
+    (out * peso).sum().backward()
+    assert torch.equal(out, w[largo]) and torch.equal(w2.grad, w.grad)
+
+
+def test_piezas_rapidas_igual_que_su_definicion():
+    """Las versiones que mueven menos bytes dan lo mismo que su definicion directa."""
+    g = torch.Generator().manual_seed(0)
+    for K in (4, 300):                                # 300: no cabe en 1 byte, cuenta en 32 bits
+        a = torch.randint(0, 2, (6, 1, K), generator=g).float()
+        b = torch.randint(0, 2, (1, 5, K), generator=g).float()
+        a[0, 0], b[0, 0] = 1.0, 1.0                   # una pareja que coincide entera
+        definicion = (a == b).long().cumprod(-1).sum(-1)
+        largo = v89._largo_seguido(a, b)
+        assert largo.dtype == (torch.uint8 if K < 256 else torch.int32) and torch.equal(largo.long(), definicion)
+    capa = v89.CapaASRN(16, n_bits=30)
+    phi = torch.randn(3, 7, capa.n_tablas * 30, generator=g)
+    bits = phi.reshape(3, 7, capa.n_tablas, 30) > 0
+    assert torch.equal(capa._ids(phi).long(), (bits.long() * 2 ** torch.arange(30)).sum(-1))
+    # desordenar y sumar las tablas: la vuelta propia es la derivada (B=2, T=3, L=4; 30 filas, 6 de relleno)
+    B, T, L, k = 2, 3, 4, 5
+    orden = torch.stack([torch.randperm(L, generator=g) for _ in range(B * T)])
+    fila = (torch.empty_like(orden).scatter_(1, orden, torch.arange(L).expand(B * T, L))
+            + torch.arange(0, B * T * 5, 5).unsqueeze(1)).reshape(-1)
+    fuente = torch.full((B * T * 5,), B * L)
+    fuente[fila] = (torch.arange(B).repeat_interleave(T * L) * L + torch.arange(L).repeat(B * T))
+    x = torch.randn(B * T * 5, k, dtype=torch.float64, requires_grad=True)
+    assert torch.autograd.gradcheck(lambda x: v89._DesordenarSumar.apply(x, fila, fuente, B, T, L), (x,))
 
 
 def test_checkpoint_mismas_cuentas():
