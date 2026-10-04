@@ -447,3 +447,8 @@ El paso entero por partes (A100, PyTorch 2.14, 1 024 × 32): vocabulario y pérd
 61% (medidas solas), y las conversiones de tipo son el 21% del trabajo de la GPU. `torch.compile` en las partes chicas
 de las capas (sin tocar los kernels Triton) bajó el paso de 224 a 191 ms. `compilar_partes` agrega los bloques locales
 y es una opción de `entrenar()` (`compilar='partes'`, `--compilar`).
+
+Con todo compilado (`compilar_partes`, PyTorch 2.14), ASRN entrena a ~183 mil piezas por segundo (+26%), pero el
+Transformer compilado también gana (+31%): ASRN queda 1.20 y 1.76 veces más rápido con 16 384 y 32 768 piezas, y 1.26 y
+1.45 veces más lento con 4 096 y 1 024. Con textos cortos la diferencia es de trabajo por pieza (un bloque local y una
+capa ASRN por nivel, contra un bloque del Transformer), no de programación: lo que queda son decisiones de diseño.

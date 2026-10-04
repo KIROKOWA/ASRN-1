@@ -362,6 +362,25 @@ modelo de 50 M con 1 024 × 32 piezas:
   26 s en CPU, y las 9 capas y los modelos nuevos comparten lo compilado (6 grafos en total). El cuaderno muestra el
   avance en vivo.
 
+**Medido con todo compilado** (A100 de 40 GB, PyTorch 2.14; piezas por segundo, los dos modelos en la misma sesión):
+
+| Largo × lote | ASRN | ASRN compilado | Transformer | Transformer compilado | Compilados: ASRN / Transformer |
+|---|---|---|---|---|---|
+| 1 024 × 32 | 147 837 | 186 811 | 207 624 | 271 710 | 0.69 |
+| 4 096 × 8 | 145 991 | 185 896 | 184 824 | 234 088 | 0.79 |
+| 16 384 × 2 | 144 846 | 181 590 | 129 318 | 151 833 | **1.20** |
+| 32 768 × 1 | 142 397 | 182 677 | 92 866 | 103 939 | **1.76** |
+
+- `compilar_partes` acelera el entrenamiento de ASRN un 26%: es la mejor forma de entrenarlo en GPU.
+- **Pero también acelera al Transformer (31%), así que la brecha con textos cortos no se cierra.** No cumple el
+  criterio (igualar desde 4 096 y quedar a menos de 10% con 1 024).
+- **Por qué, con el paso por partes:** el modelo ASRN tiene en cada nivel un bloque local y una capa ASRN. Sus 9
+  bloques locales (70 ms) más sus 8 capas ASRN (139 ms) cuestan casi el doble que los 8 bloques del Transformer
+  (108 ms). Con textos cortos la atención es barata, y la diferencia es de cuánto trabajo hace el modelo por pieza, no
+  de cómo está programado. Lo que queda son decisiones de diseño: que cada tabla copie solo su parte del vector
+  (sección 4), o poner una capa ASRN cada dos bloques (`largo_cada=2`, que ya existe en la configuración). Las dos
+  cambian el modelo y hay que comparar su calidad.
+
 ## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
@@ -373,5 +392,5 @@ modelo de 50 M con 1 024 × 32 piezas:
 | 3b (hecho) | Vuelta sin atómicas | Modelo ~146 mil piezas/s; más rápido que el Transformer desde 16 mil piezas |
 | — | Corrida completa del cuaderno con todo (`resultados_gpu/corrida_3/`) | Aprende igual (WikiText 57.0 contra 63.4); ~162 mil piezas/s; WikiText en 4.0 minutos (antes 12.7) |
 | 4 (hecho) | CUDA Graphs: el paso entero grabado (`PasoGrafado`, sección 5d) | Capa sola 7× con textos cortos; en entrenamiento no alcanza (la GPU ya está 95–98% ocupada) |
-| 5 | `torch.compile` por partes (`compilar_partes`, sección 5e) | Solo las capas: −15% del paso; con los bloques locales y contra el Transformer compilado, a medir |
+| 5 (hecho) | `torch.compile` por partes (`compilar_partes`, sección 5e) | ASRN +26% (~183 mil piezas/s); el Transformer compilado también gana 31%: con 1 024 piezas sigue 1.45× más rápido |
 | 5 | Opcional, decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |
