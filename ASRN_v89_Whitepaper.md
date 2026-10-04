@@ -1,8 +1,9 @@
 # ASRN 1.0 (v89): tiempo propio, intensidad de Hawkes y respuesta no monótona para una recurrencia dispersa de memoria O(N)
 
-*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (55: 30 de v87, 10 de v88, 5 de v89 y 10 de la
-revisión antes de publicar, sección 9); verificación en GPU: `verificar_gpu_v89.py` y el cuaderno
-`pruebas_gpu_a100.ipynb`; experimento: `experimento_cita_v87.py`. Necesita PyTorch 2.9 o más nuevo y NumPy.*
+*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (56: 30 de v87, 10 de v88, 5 de v89, 10 de la
+revisión antes de publicar, sección 9, y 1 de la sección 11); verificación en GPU: `verificar_gpu_v89.py` y el
+cuaderno `pruebas_gpu_a100.ipynb`; velocidad: `medir_velocidad_v89.py` y `docs/RENDIMIENTO.md`; experimento:
+`experimento_cita_v87.py`. Necesita PyTorch 2.9 o más nuevo y NumPy.*
 
 *Qué cambió en v89 y por qué: cualquier persona puede pedir el tamaño de modelo que quiera
 (`ConfigASRN.para_parametros('50m', V=...)` o `--parametros 50m`) en vez de elegir de una lista; la lista de tallas
@@ -367,3 +368,28 @@ gráficas y el cuaderno ejecutado están en `resultados_gpu/` (resumen en `resul
 
 Falta: comparar a igual cómputo, contra arquitecturas lineales (Mamba, RWKV), con más tasas de aprendizaje y a mayor
 escala.
+
+## 11. Velocidad: primer paso
+
+La capa ASRN está limitada por la memoria, no por las cuentas: en la forma del modelo de 50 M (d = 576, 32 768 piezas
+por paso) una ida y vuelta mueve ~852 KB por pieza y hace ~7 MFLOP por pieza, unas 8 operaciones por byte (una A100
+necesita ~150 para que el límite sean las cuentas). El 73% de esos bytes está en la atención por casilleros
+(`_acumular`), y el 53% de las ~930 operaciones que lanza una capa son del escaneo (`escaneo`), que con textos cortos
+domina el tiempo fijo de ~20 ms por capa medido en la A100.
+
+Cuatro cambios con las mismas cuentas (la ida da el mismo resultado bit a bit; en la vuelta solo cambia el redondeo
+del escaneo, ≤ 3·10⁻⁷ relativo):
+
+- **Volver al orden del texto por filas.** La salida de las ventanas vuelve al orden del texto con un índice por fila
+  (`index_select`) en vez de un `scatter` con un índice de 64 bits por número, y la suma de las tablas tiene su
+  propia vuelta (`_DesordenarSumar`): cada fila recibe el gradiente de su posición, sin sumas atómicas.
+- **Largo del sufijo en 1 byte** (`_largo_seguido`) en vez de 8: el tensor tiene el tamaño de los puntajes.
+- **Casilleros en 32 bits** (`_ids`): ordenar claves de 32 bits necesita la mitad de pasadas que de 64.
+- **Vuelta propia del escaneo** (`_Escaneo`): la vuelta de S_i = a_i S_{i−1} + b_i es el mismo escaneo de derecha a
+  izquierda, l_i = g_i + a_{i+1} l_{i+1}, con dL/db = l y dL/da_i = l_i S_{i−1}. Guarda 2 números por elemento (antes
+  ~5) y lanza ~150 operaciones en la vuelta en lugar de ~350.
+
+Contado operación por operación (d = 576, lote 32 × 1 024): de 852 a 619 KB por pieza (−27%) y de 927 a 731
+operaciones (−21%). La velocidad en GPU se mide con `medir_velocidad_v89.py` (antes y ahora en la misma sesión). Lo
+que queda, y el diseño del primer kernel propio (Triton) para la atención por casilleros, está en
+`docs/RENDIMIENTO.md`.

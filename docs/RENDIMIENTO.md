@@ -1,0 +1,163 @@
+# Velocidad de ASRN: dónde se va el tiempo y el plan
+
+Este documento explica por qué la capa ASRN entrena más lento que la atención de un Transformer, qué se arregló ya y
+cuál es el plan para el primer kernel propio. Todos los números se pueden reproducir: los de la A100 con
+`medir_velocidad_v89.py` (o el cuaderno `medir_velocidad_a100.ipynb`); los conteos de bytes, contando cada operación
+de PyTorch de una ida y vuelta.
+
+**Palabras que se usan:**
+- **kernel**: cada programa que la GPU ejecuta. Cada operación de PyTorch (sumar, ordenar, multiplicar matrices)
+  lanza al menos uno.
+- **ida y vuelta** (*forward* y *backward*): calcular la salida y después los gradientes para aprender.
+- **memoria de la GPU (HBM)** y **SRAM**: la memoria grande y lenta de la GPU (40 u 80 GB) y la memoria chica y
+  rapidísima dentro de cada núcleo (unos cientos de KB). Un kernel *fusionado* hace varias operaciones seguidas en la
+  SRAM sin escribir los resultados intermedios en la HBM.
+- **Triton**: un lenguaje (de OpenAI) para escribir kernels de GPU en Python. Es lo que usa FlashAttention en
+  muchas versiones y lo que genera `torch.compile`.
+
+## 1. Lo medido en la A100
+
+De la corrida en una A100 de 40 GB (`resultados_gpu/`):
+
+| | ASRN | Transformer (FlashAttention) |
+|---|---|---|
+| Una capa (d = 512), 1 024 piezas | 23.5 ms | 1.5 ms |
+| Una capa, 262 144 piezas | 562 ms | 1 449 ms |
+| Modelo de 50 M, 4 096 × 8 | 44 033 piezas/s | 184 380 piezas/s |
+| Modelo de 50 M, 32 768 × 1 | 44 410 piezas/s | 92 469 piezas/s |
+
+Dos cosas se ven en la capa sola:
+
+1. **Un costo fijo de ~22 ms por capa**, aunque el texto sea corto. Con 1 024 piezas casi todo el tiempo es eso.
+2. **Un costo por pieza de ~2.1 µs** (microsegundos) por capa, que es lo que manda en el entrenamiento.
+
+En el modelo de 50 M (8 capas ASRN, d = 576), las capas ASRN se llevan cerca del 80% de cada paso:
+8 capas × 32 768 piezas × ~2.3 µs ≈ 0.60 s de los 0.74 s del paso.
+
+## 2. Por qué: la capa está limitada por la memoria, no por las cuentas
+
+Se contó cada operación de una ida y vuelta (d = 576, lote 32 × 1 024, en bf16): cuántos bytes lee y escribe en
+la memoria de la GPU y cuántas cuentas hace.
+
+| | Antes | Ahora (este cambio) |
+|---|---|---|
+| Bytes movidos por pieza | 852 KB | 619 KB |
+| Cuentas por pieza | 7.0 MFLOP | 7.0 MFLOP |
+| Operaciones (kernels) por ida y vuelta | 927 | 731 |
+
+Una A100 hace unas 150 cuentas en el tiempo en que mueve un byte. La capa hace unas 8 por byte, así que la GPU pasa
+casi todo el tiempo **esperando datos**, no calculando. Por eso no ayuda vectorizar más (ya no hay bucles por pieza
+ni por tabla) ni usar `torch.gather` o `index_select` en otros lugares: lo que hay que bajar son los **bytes**.
+
+Por partes (bytes por pieza, antes → ahora):
+
+| Parte de la capa | Bytes | Operaciones |
+|---|---|---|
+| Atención por casilleros (`_acumular`) | 623 → 389 KB | 164 → 163 |
+| Hash (`_phi`) | 79 KB | 48 |
+| Reloj y confirmación (`_contexto`) | 64 KB | 39 |
+| Puerta (`_combinar`) | 62 KB | 100 |
+| Repetición: Hawkes y racha (`_repeticion`, `escaneo`) | 4 → 3 KB | 565 → 370 |
+
+- **La atención por casilleros mueve casi todos los bytes.** Cada una de las 8 tablas escribe en memoria su propia
+  copia ordenada de todo (los vectores de 576 números incluidos), arma ~25 tablas intermedias de puntajes de
+  32 × 64 por bloque (sumar, enmascarar, softmax...) y vuelve todo al orden del texto. Cada paso lee y escribe en la
+  memoria de la GPU.
+- **El escaneo lanza la mitad de las operaciones** y casi no mueve bytes: es un árbol de ~10 niveles (con 1 024
+  piezas) con ~7 operaciones chiquitas por nivel, en la ida y en la vuelta. Eso es el costo fijo: cada operación
+  cuesta ~20 µs de Python y lanzamiento, aunque no haga casi nada.
+
+## 3. Lo que ya se arregló (mismas cuentas)
+
+Cuatro cambios en `asrn_v89.py`. La salida es **idéntica bit a bit** a la anterior (lo comprueban las pruebas de
+igualdad con v85 y v87, y `medir_velocidad_v89.py` en la GPU); en los gradientes solo cambia el redondeo de la vuelta
+del escaneo (≤ 3·10⁻⁷ relativo).
+
+1. **Volver al orden del texto por filas.** Antes se usaba `scatter` con un índice de 64 bits *por cada número* de
+   cada vector (8 tablas × 576 números × 8 bytes por pieza, solo de índices). Ahora es `index_select` con un índice
+   *por fila*, y la suma de las 8 tablas tiene su propia vuelta (`_DesordenarSumar`), que no pasa por un tensor de
+   8 × L × d ni usa sumas atómicas.
+2. **El largo del sufijo en 1 byte** (`_largo_seguido`): es un número de 0 a 4 en una tabla del tamaño de los
+   puntajes, y se guardaba en 8 bytes.
+3. **Los casilleros en 32 bits** (`_ids`): la GPU ordena claves de 32 bits con la mitad de pasadas que de 64.
+4. **La vuelta del escaneo** (`_Escaneo`): en vez de derivar el árbol operación por operación, la vuelta es el mismo
+   escaneo al revés. ~200 operaciones menos por capa y menos de la mitad de memoria guardada.
+
+Resultado contado: −27% de bytes, −21% de operaciones. **Cuánto se gana en tiempo real hay que medirlo en la A100**
+(`medir_velocidad_a100.ipynb`): bajar bytes no siempre se traduce uno a uno en tiempo.
+
+## 4. Lo que queda: el primer kernel propio
+
+Después de estos arreglos, la atención por casilleros sigue siendo el 63% de los bytes. Lo que sobra ahí no se
+puede quitar con operaciones de PyTorch: cada operación escribe su resultado en la memoria de la GPU antes de que la
+siguiente lo lea. Hace falta **fusionar**: un solo kernel que haga todo el camino en la SRAM, como FlashAttention
+hace con la atención.
+
+### Qué hace el kernel (la parte que reemplaza)
+
+Todo `_acumular` desde que se ordenan las posiciones hasta la salida, para cada tabla `τ` y cada bloque de
+`C = 32` preguntas en el orden de esa tabla:
+
+1. Leer de la memoria de la GPU, siguiendo el orden de la tabla (`orden`), las filas de las 32 preguntas y de sus
+   64 llaves (bloque anterior + actual): `φ` (112 números), `Qc`/`Kc` (16), el reloj `B`, `log α`, el casillero y
+   las 4 piezas anteriores (se leen directo de los números de pieza).
+2. Puntaje, en la SRAM:
+   `s = φ_q·φ_k / √(T·n_bits) + Qc·Kc / √16 + w_sufijo[largo] + log α_k − (γ_τ / C)(B_q − B_k)`
+   (las dos multiplicaciones de matrices con tensor cores, `tl.dot`).
+3. Máscara: mismo casillero, llave entre las 32 anteriores en el orden, llave real.
+4. Softmax en 32 bits, salida `P · V_k` y las señales de la puerta (hay, máximo, pico).
+5. Escribir la salida de cada pregunta **directamente en su posición del texto**, en un espacio por tabla que
+   después se suma (sin copia ordenada ni `index_select`).
+
+No se escriben en la memoria: las 8 copias ordenadas de `V` y de `φ`, los ~25 tensores de puntajes, ni la salida en
+el orden de la tabla.
+
+### Interfaz (para probarlo contra lo que ya existe)
+
+```
+entradas (orden del texto):  φ (B, L, 112) · V (B, L, d) · Qc, Kc (B, L, 16) · piezas (B, L)
+                             B_t, log α (B, L) en 32 bits · casilleros (B, L, T) · orden (B·T, L)
+parámetros:                  w_sufijo (5) · γ (T) · temperatura
+salidas:                     suma de las tablas (B, L, d) · hay, máximo, pico (B, T, L)
+```
+
+Es exactamente lo que calcula `_acumular` hoy, así que la versión de PyTorch queda como **referencia** (y como
+respaldo en CPU o sin Triton): cada versión del kernel se compara contra ella.
+
+### Cuánto puede ganar (estimación, a confirmar)
+
+Contando lo mínimo que el kernel tiene que leer y escribir, la ida de la atención por casilleros bajaría de ~150 KB
+a ~45 KB por pieza, y la vuelta de ~200 KB a ~110 KB. La capa entera pasaría de ~620 KB a ~380 KB por pieza. Además,
+un kernel fusionado suele aprovechar mejor la memoria que muchos kernels chicos: hoy la capa saca ~25% del ancho de
+banda de la A100 (755 KB por pieza en 2.1 µs). Estimación honesta: **la capa, de 2 a 4 veces más rápida**. Hay que medirlo.
+
+### Lo que el kernel no alcanza a cerrar
+
+Para igualar al Transformer en el modelo de 50 M, suponiendo que el resto del modelo (~0.14 s por paso) no cambia,
+las capas ASRN tendrían que ser:
+
+| Largo del texto | Tiempo del paso del Transformer | Las capas ASRN tendrían que ser |
+|---|---|---|
+| 4 096 | 0.18 s | ~16 veces más rápidas |
+| 16 384 | 0.25 s | ~5 veces más rápidas |
+| 32 768 | 0.35 s | ~3 veces más rápidas |
+
+Con el kernel, la brecha se puede cerrar con textos largos (≥ 32 mil piezas), y achicar mucho con 16 mil. **Con
+textos de 1 a 4 mil, no**: ahí el límite es el diseño. Cada una de las 8 tablas copia el vector completo
+(576 números), así que la capa mueve 8 vectores completos por pieza; la atención de un Transformer reparte el vector
+entre sus cabezas. Si cada tabla copiara solo su parte del vector (576 / 8 = 72 números, como una cabeza), esa parte
+del trabajo bajaría 8 veces. **Eso cambia el modelo**: habría que re-entrenar y comparar la calidad (copia, WikiText).
+Es una decisión de diseño, no de código.
+
+## 5. Plan
+
+| Paso | Qué | Cómo se comprueba |
+|---|---|---|
+| 1 (este cambio) | Los 4 arreglos de arriba + `medir_velocidad_v89.py` | Igual bit a bit; tiempo antes y ahora en la A100 |
+| 2 | Kernel Triton de la **ida** de la atención por casilleros | Contra `_acumular` (en CPU con `TRITON_INTERPRET=1`, en la A100 de verdad); primero para evaluar y escribir |
+| 3 | Kernel de la **vuelta** (recalcula los puntajes como FlashAttention, sin guardarlos) | Gradientes contra la referencia; entrenar igual que antes |
+| 4 | Kernel del escaneo (`tl.associative_scan`): ~300 operaciones → 2 | Quita el costo fijo con textos cortos |
+| 5 | Opcional, decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |
+
+Antes del paso 2 conviene correr `medir_velocidad_a100.ipynb`: su parte 4 muestra los kernels que más tardan en la
+A100 y confirma (o corrige) este análisis.

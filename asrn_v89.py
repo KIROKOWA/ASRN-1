@@ -90,13 +90,40 @@ def _prohibido(dtype):
 
 def _largo_seguido(a, b):
     """Cuantas piezas seguidas coinciden, empezando por la primera (a y b: (..., K), se difunden). Recorre las K
-    columnas (K = sufijo, 4) con un solo tensor booleano vivo: menos memoria pico que un cumprod de (..., K)."""
+    columnas (K = sufijo, 4) con un solo tensor booleano vivo: menos memoria pico que un cumprod de (..., K).
+    Cuenta en enteros de 1 byte (si K < 256): el resultado tiene el tamano de los puntajes (ventanas x C x 2C), y en
+    64 bits era ~7% de todos los bytes que mueve la capa."""
     sigue = a[..., 0] == b[..., 0]
-    largo = sigue.long()
+    largo = sigue.to(torch.uint8 if a.shape[-1] < 256 else torch.int32)
     for j in range(1, a.shape[-1]):
         sigue = sigue & (a[..., j] == b[..., j])
-        largo = largo + sigue.long()
+        largo = largo + sigue
     return largo
+
+
+def _indice(largo):
+    """Enteros chicos (uint8, int16) como indice: w[x] con uint8 seria una mascara, no un indice."""
+    return largo if largo.dtype in (torch.int32, torch.int64) else largo.int()
+
+
+class _DesordenarSumar(torch.autograd.Function):
+    """Salida de las ventanas (W*C, k), en el orden por casillero de cada tabla -> (B, L, k): de vuelta al orden del
+    texto y sumada sobre las T tablas. fila (B*T*L,): la fila de cada (lote, tabla, posicion); fuente (W*C,): la
+    posicion del texto (b*L + t) de cada fila, o B*L si es relleno. Ida: index_select y suma, como siempre. Vuelta:
+    cada fila recibe el gradiente de su posicion (lo mismo que 'ordenar'), sin pasar por un tensor (B, T, L, k) ni
+    sumas atomicas: menos bytes y siempre el mismo resultado."""
+
+    @staticmethod
+    def forward(ctx, x, fila, fuente, B, T, L):
+        ctx.save_for_backward(fuente)
+        return x.index_select(0, fila).view(B, T, L, x.shape[-1]).sum(1)
+
+    @staticmethod
+    def backward(ctx, g):
+        (fuente,) = ctx.saved_tensors
+        k = g.shape[-1]
+        g = torch.cat([g.reshape(-1, k), g.new_zeros(1, k)])                  # + una fila de ceros para el relleno
+        return g.index_select(0, fuente), None, None, None, None, None
 
 
 class _PesoPorLargo(torch.autograd.Function):
@@ -105,14 +132,14 @@ class _PesoPorLargo(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, largo, w):
-        ctx.save_for_backward(largo)
+        ctx.save_for_backward(largo)                   # tal como llega (1 byte por posicion desde _largo_seguido)
         ctx.n, ctx.tipo = w.shape[0], w.dtype
-        return w[largo]
+        return w[_indice(largo)]
 
     @staticmethod
     def backward(ctx, g):
         (largo,) = ctx.saved_tensors
-        gw = torch.zeros(ctx.n, dtype=torch.float32, device=g.device).index_add_(0, largo.reshape(-1),
+        gw = torch.zeros(ctx.n, dtype=torch.float32, device=g.device).index_add_(0, _indice(largo).reshape(-1),
                                                                                   g.reshape(-1).float())
         return None, gw.to(ctx.tipo)
 
@@ -132,6 +159,34 @@ def _anteriores(sig, n, desde=1):
 
 
 def escaneo(a, b):
+    """S_i = a_i * S_{i-1} + b_i sobre la ultima dimension (ver _escaneo_ida). Con gradiente, la vuelta es otro
+    escaneo, de derecha a izquierda (_Escaneo): la ida da los mismos numeros y la vuelta usa ~3 veces menos
+    operaciones que derivar el arbol par-impar paso a paso (en GPU, cada operacion es un lanzamiento)."""
+    if torch.is_grad_enabled() and (a.requires_grad or b.requires_grad):
+        return _Escaneo.apply(*torch.broadcast_tensors(a, b))
+    return _escaneo_ida(a, b)
+
+
+class _Escaneo(torch.autograd.Function):
+    """Vuelta de S_i = a_i S_{i-1} + b_i. Con g_i = dL/dS_i, el adjunto l_i = g_i + a_{i+1} l_{i+1} es la misma
+    recurrencia al reves; dL/db_i = l_i y dL/da_i = l_i S_{i-1}. Guarda a y S: 2 numeros por elemento."""
+
+    @staticmethod
+    def forward(ctx, a, b):
+        S = _escaneo_ida(a, b)
+        S = S.clone() if S is b else S
+        ctx.save_for_backward(a, S)
+        return S
+
+    @staticmethod
+    def backward(ctx, g):
+        a, S = ctx.saved_tensors
+        lam = _escaneo_ida(F.pad(a[..., 1:], (0, 1)).flip(-1), g.flip(-1)).flip(-1)
+        ga = lam * F.pad(S[..., :-1], (1, 0)) if ctx.needs_input_grad[0] else None
+        return ga, (lam if ctx.needs_input_grad[1] else None)
+
+
+def _escaneo_ida(a, b):
     """Escaneo asociativo paralelo de la recurrencia lineal S_i = a_i * S_{i-1} + b_i (S_{-1} = 0), sobre la ultima
     dimension. a, b: (..., N) -> S: (..., N).
 
@@ -144,10 +199,10 @@ def escaneo(a, b):
     if N == 1:
         return b
     if N % 2:                                                    # relleno con el neutro (a=1, b=0)
-        return escaneo(F.pad(a, (0, 1), value=1.0), F.pad(b, (0, 1)))[..., :N]
+        return _escaneo_ida(F.pad(a, (0, 1), value=1.0), F.pad(b, (0, 1)))[..., :N]
     a_par, a_impar = a[..., 0::2], a[..., 1::2]                   # (..., N/2)
     b_par, b_impar = b[..., 0::2], b[..., 1::2]
-    impar = escaneo(a_par * a_impar, a_impar * b_par + b_impar)   # S en 1, 3, 5, ...
+    impar = _escaneo_ida(a_par * a_impar, a_impar * b_par + b_impar)   # S en 1, 3, 5, ...
     par = a_par * F.pad(impar[..., :-1], (1, 0)) + b_par          # S en 0, 2, 4, ...: un paso desde el impar anterior
     return torch.stack([par, impar], -1).flatten(-2)
 
@@ -229,7 +284,7 @@ class CapaASRN(nn.Module):
     def _ids(self, phi):
         """(..., T) casillero de cada tabla: los signos de sus n_bits salidas leidos como un numero."""
         bits = phi.reshape(*phi.shape[:-1], self.n_tablas, self.n_bits) > 0
-        return (bits.long() * self.pot).sum(-1)
+        return (bits.int() * self.pot.int()).sum(-1, dtype=torch.int32)    # n_bits <= 30: cabe en 32 bits
 
     def _contexto(self, h):
         """Desde el estado normalizado ĥ: la confirmacion (Qc, Kc), cada uno (B, L, confirmar), y el reloj por pieza,
@@ -355,10 +410,14 @@ class CapaASRN(nn.Module):
         def llaves(x):             # (BT, R*C, ...) -> (W, 2C, ...): bloque anterior + actual, vista sin copiar
             return x.reshape(BT * R * C, *x.shape[2:]).unfold(0, 2 * C, C).movedim(-1, 1)
 
-        def desordenar(x):         # (W, C, k) -> (B, T, L, k) en el orden del texto (scatter: la vuelta solo indices)
-            k = x.shape[-1]
-            x = F.pad(x.reshape(-1, k), (0, 0, C, 0)).view(BT, R * C, k)[:, C:C + L]   # (BT, L, k) ordenado
-            return torch.zeros_like(x).scatter(1, orden.unsqueeze(-1).expand(-1, -1, k), x).view(B, T, L, k)
+        # de cada posicion del texto, su fila en la salida de las ventanas (W*C filas): la fila r empieza en r*R*C
+        # (su bloque de ceros no pregunta) y la posicion ordenada s esta en r*R*C + s
+        en_orden = torch.empty_like(orden).scatter_(1, orden, torch.arange(L, device=dv).expand(BT, L))
+        fila = (en_orden + torch.arange(0, BT * R * C, R * C, device=dv).unsqueeze(1)).reshape(-1)  # (BT*L,)
+
+        def desordenar(x):         # (W, C, k) -> (B, T, L, k) en el orden del texto (para las senales, sin vuelta):
+            k = x.shape[-1]        # filas enteras con un indice por fila, no uno de 64 bits por numero
+            return x.reshape(-1, k).index_select(0, fila).view(B, T, L, k)
 
         phi_o, V_o = ordenar(phi), ordenar(self._valores(E))                    # (BT, R*C, T*nb), (BT, R*C, d)
         Qc_o, Kc_o, Pf_o = ordenar(Qc), ordenar(Kc), ordenar(_anteriores(sig, self.sufijo))
@@ -380,12 +439,12 @@ class CapaASRN(nn.Module):
         att = torch.softmax(sc, dim=-1) * hay
         out = torch.bmm(att, llaves(V_o))                                        # (W, C, d)
 
-        out_t = desordenar(out)                                                  # (B, T, L, d)
+        salida = _DesordenarSumar.apply(out.reshape(-1, out.shape[-1]), fila, fuente.view(-1)[C:], B, T, L)  # (B, L, d)
         senal = desordenar(torch.cat([hay.float(), sc.detach().amax(-1, keepdim=True).float(),
                                       att.detach().amax(-1, keepdim=True).float()], dim=-1))   # (B, T, L, 3)
         hay_t, sc_max, pico_t = senal[..., 0:1], senal[..., 1:2], senal[..., 2:3]
         mejor = torch.where(hay_t > 0, sc_max, torch.full_like(sc_max, _PROHIBIDO)).amax(1).clamp(min=_PROHIBIDO)
-        return {'salida': out_t.sum(1), 'peso_total': hay_t.sum(1), 'mejor': mejor,
+        return {'salida': salida, 'peso_total': hay_t.sum(1), 'mejor': mejor,
                 'pico': (pico_t * hay_t).sum(1), 'peso_ctx': hay_t[:, T - self.tablas_contexto:].sum(1)}
 
     def _combinar(self, acc, h):

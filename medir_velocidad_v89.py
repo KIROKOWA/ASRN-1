@@ -1,0 +1,402 @@
+# Copyright 2026 Alexis Calvario
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Velocidad de la capa ASRN en GPU: antes y ahora, en la misma maquina y la misma sesion. Correr con:
+    python medir_velocidad_v89.py [--rapido] [--json velocidad.json]
+
+  1. Mismas cuentas: la version anterior (copiada abajo) y la de ahora dan la misma salida en la GPU, bit a bit
+  2. Una capa (d = 512, lote 1): tiempo de ida y vuelta segun el largo, antes y ahora
+  3. Modelo de ~50 millones (32 768 piezas por paso, bf16): piezas por segundo, antes y ahora
+  4. Donde se va el tiempo: cada parte de la capa por separado, cuantos kernels (programas de GPU) lanza una ida y
+     vuelta, si la CPU tiene que esperar a la GPU (sincronizaciones) y los kernels que mas tardan
+Sin GPU corre en CPU con tamanos chicos (solo para revisar el script; sus numeros no sirven)."""
+import contextlib
+import json
+import os
+import statistics
+import sys
+import time
+import warnings
+
+import torch
+import torch.nn.functional as F
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import asrn_v89 as asrn
+
+RAPIDO = '--rapido' in sys.argv
+GPU = torch.cuda.is_available()
+disp = torch.device('cuda' if GPU else 'cpu')
+resultado = {}
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# La version anterior (commit d809249), solo para comparar: las piezas que cambiaron, tal como estaban
+# ----------------------------------------------------------------------------------------------------------------
+
+def _largo_seguido_antes(a, b):
+    sigue = a[..., 0] == b[..., 0]
+    largo = sigue.long()
+    for j in range(1, a.shape[-1]):
+        sigue = sigue & (a[..., j] == b[..., j])
+        largo = largo + sigue.long()
+    return largo
+
+
+class CapaAntes(asrn.CapaASRN):
+    """La capa con el codigo anterior: casilleros en 64 bits, desordenar con scatter y el escaneo derivado paso a
+    paso por autograd. Mismos parametros y mismas cuentas."""
+
+    def _ids(self, phi):
+        bits = phi.reshape(*phi.shape[:-1], self.n_tablas, self.n_bits) > 0
+        return (bits.long() * self.pot).sum(-1)
+
+    def _repeticion(self, sig, beta, Bt, log_alfa):
+        with _escaneo_antes():
+            return super()._repeticion(sig, beta, Bt, log_alfa)
+
+    def _acumular(self, E, Qc, Kc, Bt, log_alfa, sig):
+        B, L, _ = E.shape
+        T, C, cf = self.n_tablas, self.chunk, self.confirmar
+        n_pad = (-L) % C
+        R = (L + n_pad) // C + 1
+        BT = B * T
+        dv = E.device
+        phi = self._phi(E)
+        ids = self._ids(phi.detach()).transpose(1, 2).reshape(BT, L)
+        orden = ids.argsort(dim=-1, stable=True)
+        nulo = B * L
+        fuente = F.pad(orden + torch.arange(0, nulo, L, device=dv).repeat_interleave(T).unsqueeze(1),
+                       (C, n_pad), value=nulo)
+        real = fuente != nulo
+        ids_o = F.pad(torch.gather(ids, 1, orden), (C, n_pad), value=-1)
+
+        def ordenar(x):
+            k = x.shape[-1]
+            return torch.cat([x.reshape(nulo, k), x.new_zeros(1, k)]).index_select(0, fuente.view(-1)).view(BT, -1, k)
+
+        def preguntas(x):
+            return x.reshape(BT * R, C, *x.shape[2:])[1:]
+
+        def llaves(x):
+            return x.reshape(BT * R * C, *x.shape[2:]).unfold(0, 2 * C, C).movedim(-1, 1)
+
+        def desordenar(x):
+            k = x.shape[-1]
+            x = F.pad(x.reshape(-1, k), (0, 0, C, 0)).view(BT, R * C, k)[:, C:C + L]
+            return torch.zeros_like(x).scatter(1, orden.unsqueeze(-1).expand(-1, -1, k), x).view(B, T, L, k)
+
+        phi_o, V_o = ordenar(phi), ordenar(self._valores(E))
+        Qc_o, Kc_o, Pf_o = ordenar(Qc), ordenar(Kc), ordenar(asrn._anteriores(sig, self.sufijo))
+        sc = torch.bmm(preguntas(phi_o), llaves(phi_o).transpose(1, 2)) / self.temperatura
+        sc = sc + torch.bmm(preguntas(Qc_o), llaves(Kc_o).transpose(1, 2)) * cf ** -0.5
+        sc = sc + self._peso_sufijo(_largo_seguido_antes(preguntas(Pf_o).unsqueeze(2), llaves(Pf_o).unsqueeze(1)))
+        tasa = (self.gamma / C).repeat(B).unsqueeze(1)
+        B_o = ordenar(Bt.unsqueeze(-1)).squeeze(-1)
+        llave = ordenar(log_alfa.unsqueeze(-1)).squeeze(-1) + tasa * B_o
+        sc = sc + llaves(llave).unsqueeze(1) - preguntas(tasa * B_o).unsqueeze(2)
+        i = torch.arange(C, device=dv).unsqueeze(1)
+        j = torch.arange(2 * C, device=dv)
+        anteriores = (j >= i) & (j < C + i)
+        valido = (preguntas(ids_o).unsqueeze(2) == llaves(ids_o).unsqueeze(1)) & llaves(real).unsqueeze(1) & anteriores
+        sc = sc.masked_fill(~valido, asrn._prohibido(sc.dtype))
+        hay = valido.any(-1, keepdim=True)
+        att = torch.softmax(sc, dim=-1) * hay
+        out = torch.bmm(att, llaves(V_o))
+        out_t = desordenar(out)
+        senal = desordenar(torch.cat([hay.float(), sc.detach().amax(-1, keepdim=True).float(),
+                                      att.detach().amax(-1, keepdim=True).float()], dim=-1))
+        hay_t, sc_max, pico_t = senal[..., 0:1], senal[..., 1:2], senal[..., 2:3]
+        mejor = torch.where(hay_t > 0, sc_max, torch.full_like(sc_max, asrn._PROHIBIDO)).amax(1).clamp(
+            min=asrn._PROHIBIDO)
+        return {'salida': out_t.sum(1), 'peso_total': hay_t.sum(1), 'mejor': mejor,
+                'pico': (pico_t * hay_t).sum(1), 'peso_ctx': hay_t[:, T - self.tablas_contexto:].sum(1)}
+
+
+@contextlib.contextmanager
+def _escaneo_antes():
+    """El escaneo de antes: la misma ida, derivada por autograd operacion por operacion."""
+    nuevo, asrn.escaneo = asrn.escaneo, asrn._escaneo_ida
+    try:
+        yield
+    finally:
+        asrn.escaneo = nuevo
+
+
+def a_antes(modelo_o_capa):
+    """Cambia cada CapaASRN al codigo anterior (mismos pesos)."""
+    for m in modelo_o_capa.modules():
+        if type(m) is asrn.CapaASRN:
+            m.__class__ = CapaAntes
+    return modelo_o_capa
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Herramientas
+# ----------------------------------------------------------------------------------------------------------------
+
+def sincronizar():
+    if GPU:
+        torch.cuda.synchronize()
+
+
+def autocast():
+    return torch.autocast(disp.type, dtype=torch.bfloat16) if GPU else contextlib.nullcontext()
+
+
+def medir(paso, repeticiones=5, calentamiento=2):
+    """Mediana de los segundos por llamada (esperando a que la GPU termine)."""
+    for _ in range(calentamiento):
+        paso()
+    sincronizar()
+    tiempos = []
+    for _ in range(repeticiones):
+        t = time.perf_counter()
+        paso()
+        sincronizar()
+        tiempos.append(time.perf_counter() - t)
+    return statistics.median(tiempos)
+
+
+def texto_con_repeticiones(B, L, V, semilla=0):
+    g = torch.Generator().manual_seed(semilla)
+    x = torch.randint(0, V, (B, L), generator=g)
+    for _ in range(max(1, L // 128)):
+        n = int(torch.randint(8, 64, (1,), generator=g))
+        if L > 2 * n:
+            i, j = (int(v) for v in torch.randint(0, L - n, (2,), generator=g))
+            x[:, j:j + n] = x[:, i:i + n].clone()
+    return x
+
+
+def capa_movida(d, semilla=0):
+    """Una capa con todos sus parametros fuera del valor inicial (como despues de entrenar)."""
+    torch.manual_seed(semilla)
+    capa = asrn.CapaASRN(d)
+    with torch.no_grad():
+        for n, p in capa.named_parameters():
+            p.add_(torch.randn_like(p) * (0.5 if n in asrn._NUEVOS_V87 else 0.02))
+    return capa.to(disp)
+
+
+def entradas_capa(d, L, V=32000, semilla=0):
+    x = texto_con_repeticiones(1, L, V, semilla).to(disp)
+    g = torch.Generator().manual_seed(semilla)
+    E = (torch.randn(V, d, generator=g) * 0.02).to(disp)[x]
+    h = torch.randn(1, L, d, generator=g).to(disp)
+    return x, E, h
+
+
+def ida_y_vuelta_capa(capa, x, E, h):
+    E, h = E.detach().requires_grad_(), h.detach().requires_grad_()
+    with autocast():
+        y = capa(E, h, x)
+    y.float().square().mean().backward()
+    for t in [E, h, *capa.parameters()]:
+        t.grad = None
+    return y.detach()
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# 1. Mismas cuentas
+# ----------------------------------------------------------------------------------------------------------------
+
+def mismas_cuentas():
+    d, L = (512, 4096) if GPU else (64, 300)
+    filas = []
+    for bf16 in ([False, True] if GPU else [False]):
+        ahora = capa_movida(d)
+        antes = a_antes(capa_movida(d))
+        x, E, h = entradas_capa(d, L)
+        salidas, grads = [], []
+        for capa in (antes, ahora):
+            Ei, hi = E.clone().requires_grad_(), h.clone().requires_grad_()
+            with (autocast() if bf16 else contextlib.nullcontext()):
+                y = capa(Ei, hi, x)
+            y.float().square().mean().backward()
+            salidas.append(y.detach())
+            grads.append([Ei.grad, hi.grad] + [p.grad for p in capa.parameters()])
+        peor = max(((a - b).abs().max() / (a.abs().max() + 1e-30)).item()
+                   for a, b in zip(*grads) if a is not None)
+        igual = torch.equal(*salidas)
+        filas.append({'precision': 'bf16' if bf16 else 'fp32', 'salida_igual_bit_a_bit': igual,
+                      'salida_dif_max': (salidas[0].float() - salidas[1].float()).abs().max().item(),
+                      'gradiente_dif_relativa_max': peor})
+        print(f"  {'bf16' if bf16 else 'fp32'}: salida igual bit a bit: {'si' if igual else 'NO'} "
+              f"(dif max {filas[-1]['salida_dif_max']:.1e}); gradientes: dif relativa max {peor:.1e}")
+    resultado['mismas_cuentas'] = filas
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# 2. Una capa
+# ----------------------------------------------------------------------------------------------------------------
+
+def una_capa():
+    d = 512 if GPU else 64
+    largos = ([1024, 4096, 16384] if RAPIDO else [1024, 4096, 16384, 65536, 262144]) if GPU else [256, 1024]
+    filas = []
+    print(f"  {'largo':>8} {'antes':>10} {'ahora':>10} {'mas rapido':>11}   memoria antes / ahora")
+    for L in largos:
+        x, E, h = entradas_capa(d, L)
+        fila = {'largo': L}
+        for nombre, capa in (('antes', a_antes(capa_movida(d))), ('ahora', capa_movida(d))):
+            if GPU:
+                torch.cuda.reset_peak_memory_stats()
+            fila[nombre + '_ms'] = 1000 * medir(lambda: ida_y_vuelta_capa(capa, x, E, h))
+            fila[nombre + '_gb'] = torch.cuda.max_memory_allocated() / 1e9 if GPU else float('nan')
+            del capa
+        fila['veces'] = fila['antes_ms'] / fila['ahora_ms']
+        filas.append(fila)
+        print(f"  {L:>8} {fila['antes_ms']:8.1f}ms {fila['ahora_ms']:8.1f}ms {fila['veces']:10.2f}x   "
+              f"{fila['antes_gb']:.2f} / {fila['ahora_gb']:.2f} GB")
+    resultado['capa'] = {'d': d, 'lote': 1, 'filas': filas}
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# 3. Modelo de ~50 millones
+# ----------------------------------------------------------------------------------------------------------------
+
+def modelo_50m():
+    V = 32768 if GPU else 500
+    cfg = asrn.ConfigASRN.para_parametros('50m', V=V) if GPU else asrn.ConfigASRN(V=V, d=32, n_capas=3)
+    piezas = 32768 if GPU else 512
+    largos = ([1024, 4096] if RAPIDO else [1024, 4096, 16384]) if GPU else [128]
+    filas = []
+    print(f"  {'largo x lote':>14} {'antes':>14} {'ahora':>14} {'mas rapido':>11}")
+    for L in largos:
+        lote = piezas // L
+        x = texto_con_repeticiones(lote, L + 1, V).to(disp)
+        fila = {'largo': L, 'lote': lote}
+        for nombre in ('antes', 'ahora'):
+            m = asrn.crear_desde_config(cfg, semilla=0).to(disp).train()
+            if nombre == 'antes':
+                a_antes(m)
+            opt = asrn.crear_optimizador(m, 3e-4)
+
+            def paso():
+                with autocast():
+                    lg = m(x[:, :-1])
+                F.cross_entropy(lg.float().reshape(-1, V), x[:, 1:].reshape(-1)).backward()
+                torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
+                opt.step()
+                opt.zero_grad(set_to_none=True)
+            fila[nombre + '_piezas_s'] = piezas / medir(paso, repeticiones=3, calentamiento=2)
+            del m, opt, paso
+            if GPU:
+                torch.cuda.empty_cache()
+        fila['veces'] = fila['ahora_piezas_s'] / fila['antes_piezas_s']
+        filas.append(fila)
+        print(f"  {f'{L} x {lote}':>14} {fila['antes_piezas_s']:10,.0f} p/s {fila['ahora_piezas_s']:10,.0f} p/s "
+              f"{fila['veces']:10.2f}x")
+    resultado['modelo'] = {'parametros': asrn.crear_desde_config(cfg).num_parametros(), 'piezas_por_paso': piezas,
+                           'filas': filas}
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# 4. Donde se va el tiempo
+# ----------------------------------------------------------------------------------------------------------------
+
+def partes_de_la_capa(capa, x, E, h):
+    """Cada parte de la capa con sus propias entradas, para medir su ida y vuelta por separado."""
+    sig = asrn.firmas_de_piezas(x)
+
+    def hoja(t):
+        return t.detach().requires_grad_()
+
+    def ida_vuelta(f):
+        def paso():
+            with autocast():
+                salida = f()
+            vals = salida.values() if isinstance(salida, dict) else (
+                salida if isinstance(salida, (tuple, list)) else [salida])
+            perdida = sum(v.float().square().mean() for v in vals if v.requires_grad)
+            perdida.backward()
+        return paso
+
+    with torch.no_grad(), autocast():
+        Qc, Kc, beta, log_alfa = capa._contexto(h)
+        Bt = beta.cumsum(1)
+        acc = capa._acumular(E, Qc, Kc, Bt, log_alfa, sig)
+        acc.update(capa._repeticion(sig, beta, Bt, log_alfa))
+    Eh, hh = hoja(E), hoja(h)
+    Qch, Kch, Bth, lah, betah = hoja(Qc), hoja(Kc), hoja(Bt), hoja(log_alfa), hoja(beta)
+    acch = {k: hoja(v) if v.is_floating_point() else v for k, v in acc.items()}
+    return {
+        'contexto (reloj y confirmacion)': ida_vuelta(lambda: capa._contexto(hh)),
+        'acumular (atencion por casilleros)': ida_vuelta(lambda: capa._acumular(Eh, Qch, Kch, Bth, lah, sig)),
+        'repeticion (Hawkes y racha)': ida_vuelta(lambda: capa._repeticion(sig, betah, Bth, lah)),
+        'combinar (puerta)': ida_vuelta(lambda: capa._combinar(acch, hh)),
+        'capa entera': ida_vuelta(lambda: capa(Eh, hh, x)),
+    }
+
+
+def donde_se_va_el_tiempo():
+    d = 512 if GPU else 64
+    largos = [1024, 16384] if GPU else [256]
+    capa = capa_movida(d)
+    salida = []
+    for L in largos:
+        x, E, h = entradas_capa(d, L)
+        partes = partes_de_la_capa(capa, x, E, h)
+        tiempos = {n: 1000 * medir(p) for n, p in partes.items()}
+        # kernels lanzados en una ida y vuelta de la capa entera
+        from torch.profiler import ProfilerActivity, profile
+        actividades = [ProfilerActivity.CPU] + ([ProfilerActivity.CUDA] if GPU else [])
+        with profile(activities=actividades) as prof:
+            partes['capa entera']()
+            sincronizar()
+        if GPU:
+            kernels = sum(1 for e in prof.events() if e.device_type == torch.autograd.DeviceType.CUDA)
+            tabla = prof.key_averages().table(sort_by='cuda_time_total', row_limit=15)
+        else:
+            kernels = sum(1 for e in prof.events() if e.name.startswith('aten::'))
+            tabla = prof.key_averages().table(sort_by='cpu_time_total', row_limit=10)
+        # sincronizaciones: la CPU se detiene a esperar a la GPU
+        esperas = 0
+        if GPU:
+            with warnings.catch_warnings(record=True) as avisos:
+                warnings.simplefilter('always')
+                torch.cuda.set_sync_debug_mode('warn')
+                try:
+                    partes['capa entera']()
+                    sincronizar()
+                finally:
+                    torch.cuda.set_sync_debug_mode('default')
+            esperas = sum('synchroniz' in str(a.message).lower() for a in avisos)
+        entera = tiempos['capa entera']
+        print(f"\n  largo {L} (d = {d}, lote 1): {kernels} {'kernels' if GPU else 'operaciones'} por ida y vuelta, "
+              f"{esperas} sincronizaciones")
+        for n, t in tiempos.items():
+            print(f"    {n:38} {t:8.2f} ms" + ('' if n == 'capa entera' else f"  ({100 * t / entera:4.0f}%)"))
+        print('\n  Los kernels que mas tardan:\n' + '\n'.join('    ' + r for r in tabla.splitlines()))
+        salida.append({'largo': L, 'd': d, 'kernels': kernels, 'sincronizaciones': esperas,
+                       'ms_por_parte': tiempos, 'kernels_que_mas_tardan': tabla})
+    resultado['donde_se_va_el_tiempo'] = salida
+
+
+if __name__ == '__main__':
+    entorno = {'torch': torch.__version__,
+               'gpu': torch.cuda.get_device_name(0) if GPU else 'SIN GPU (solo revisa el script)'}
+    resultado['entorno'] = entorno
+    print(f"torch {entorno['torch']} | {entorno['gpu']}")
+    for titulo, f in (('1. Mismas cuentas (antes = ahora)', mismas_cuentas),
+                      ('2. Una capa: ida y vuelta, antes y ahora', una_capa),
+                      ('3. Modelo de ~50 millones: piezas por segundo al entrenar', modelo_50m),
+                      ('4. Donde se va el tiempo (ahora)', donde_se_va_el_tiempo)):
+        print(f"\n=== {titulo} ===")
+        t = time.time()
+        f()
+        print(f"  [{time.time() - t:.0f} s]")
+    if '--json' in sys.argv:
+        with open(sys.argv[sys.argv.index('--json') + 1], 'w') as f:
+            json.dump(resultado, f, indent=1, ensure_ascii=False)
