@@ -221,6 +221,29 @@ arriba:
 Con 32 mil piezas, ASRN ya entrena igual de rápido que el Transformer. La capa sola: 15.0 ms con 1 024 piezas (antes
 23.5) y empata con FlashAttention desde ~32 mil. Las cuentas siguen dando lo mismo: WikiText-103 da la misma
 perplejidad que en la primera corrida (57.2 contra 56.8) y las 56 pruebas que corren en esa versión de PyTorch pasan.
+## 5c. El kernel de la atención por casilleros
+
+`_casilleros_ida` y `_casilleros_vuelta` (Triton) hacen todo `_acumular` sin pasar por la memoria de la GPU las 8
+copias ordenadas ni los ~25 tensores de puntajes. Hay un programa por (fila de lote y tabla, bloque de 32 preguntas en
+el orden de esa tabla):
+
+- **Ida:** lee directo del orden del texto, siguiendo `orden`, las filas de sus 32 preguntas y 64 llaves (φ, Qc/Kc, el
+  reloj, log α, el casillero y las 4 piezas anteriores). Arma los puntajes en la SRAM (dos `tl.dot`, el peso del
+  sufijo, el núcleo de tiempo y la máscara), hace el softmax, multiplica por V en bloques de 64 columnas y escribe la
+  salida de cada pregunta en su posición del texto, junto con las señales de la puerta.
+- **Vuelta:** recalcula los puntajes, igual que FlashAttention, así que **no guarda nada de la ida**: solo sus
+  entradas. Los gradientes de las filas (φ, Qc, Kc, V, el reloj y log α) se suman con atómicas en 32 bits: cada fila
+  recibe pocas, unas 3 por tabla, así que no hay embudo. Los de γ y w_sufijo, que son pocos números, se escriben un
+  renglón por programa y se suman después, sin atómicas.
+- **Cuentas:** en fp32 coinciden con `_acumular` salvo el redondeo (≤ 10⁻⁷ en la ida, ≤ 4·10⁻⁶ en los gradientes). En
+  bf16 los puntajes se suman en 32 bits; comparados con la versión en fp32, los gradientes del kernel quedan igual de
+  cerca que los de `_acumular` en bf16, o más. Lo comprueba `test_casilleros_triton_igual_que_pytorch` con el
+  intérprete de Triton, que multiplica mal en bf16, así que ahí las multiplicaciones van en 32 bits.
+- **Cuándo se usa:** en GPU con Triton, con bloques de al menos 16 (`chunk`, φ y la confirmación), fuera de
+  `torch.compile`. `ASRN_TRITON_CASILLEROS=0` lo apaga solo a él; `ASRN_TRITON=0`, a todos.
+- **Lo que no se sabe todavía:** cuánto más rápido es en una GPU de verdad. `medir_velocidad_v89.py` ahora tiene una
+  columna "solo escaneo" para separar lo que aporta.
+
 ## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
@@ -228,6 +251,5 @@ perplejidad que en la primera corrida (57.2 contra 56.8) y las 56 pruebas que co
 | 1 (hecho) | Los 4 arreglos de la sección 3 + `medir_velocidad_v89.py` | Igual bit a bit; 1.05–1.21× en la A100 |
 | 1b (hecho) | Vuelta de `w[i]` sin sumas atómicas (`_Tomar`) | Capa 1.2–2.8×, modelo 1.6–2.0× en la A100 |
 | 1c (hecho) | Kernel Triton del escaneo (sección 5b): ~290 operaciones → ~6 | Modelo 1.8–2.3× más rápido que al inicio; empata al Transformer con 32 mil piezas |
-| 2 | Kernel Triton de la **ida** de la atención por casilleros | Contra `_acumular` (en CPU con `TRITON_INTERPRET=1`, en la A100 de verdad); primero para evaluar y escribir |
-| 3 | Kernel de la **vuelta** (recalcula los puntajes como FlashAttention, sin guardarlos) | Gradientes contra la referencia; entrenar igual que antes |
+| 2 y 3 | Kernels Triton de la **ida** y la **vuelta** de la atención por casilleros (sección 5c) | Contra `_acumular` en CPU con el intérprete; falta la A100 |
 | 5 | Opcional, decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |

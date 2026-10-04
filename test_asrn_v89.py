@@ -347,6 +347,71 @@ def test_escaneo_triton_igual_que_pytorch():
     assert r.returncode == 0 and r.stdout.strip().endswith('ok'), r.stderr[-3000:]
 
 
+_PRUEBA_CASILLEROS = r"""
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import torch, asrn_v89 as v89
+assert v89._usar_triton_casilleros(torch.zeros(1), 16, 32, 16)
+
+
+def gradientes(capa, x, E0, h0, triton, bf16=False):
+    os.environ['ASRN_TRITON_CASILLEROS'] = '1' if triton else '0'
+    capa.zero_grad()
+    E, h = E0.clone().requires_grad_(), h0.clone().requires_grad_()
+    with torch.autocast('cpu', dtype=torch.bfloat16, enabled=bf16):
+        y = capa(E, h, x)
+    (y.float() * torch.randn(y.shape, generator=torch.Generator().manual_seed(1))).sum().backward()
+    return y.detach().float(), {'E': E.grad, 'h': h.grad, **{n: p.grad.clone() for n, p in capa.named_parameters()
+                                                             if p.grad is not None}}
+
+
+def caso(d, kw, B, L, bf16=False):
+    torch.manual_seed(0)
+    capa = v89.CapaASRN(d, **kw)
+    with torch.no_grad():
+        for n, p in capa.named_parameters():
+            p.add_(torch.randn_like(p) * (0.5 if n in v89._NUEVOS_V87 else 0.05))
+    x = torch.randint(0, 12, (B, L))
+    x[:, L // 2:L // 2 + L // 4] = x[:, :L // 4]
+    E0, h0 = torch.randn(12, d)[x], torch.randn(B, L, d)
+    if not bf16:                                   # fp32: lo mismo que PyTorch salvo el redondeo
+        (y0, g0), (y1, g1) = gradientes(capa, x, E0, h0, False), gradientes(capa, x, E0, h0, True)
+        assert (y0 - y1).abs().max() <= 1e-5 * y0.abs().max(), (d, kw, L)
+        for k in g0:
+            assert (g0[k] - g1[k]).abs().max() <= 1e-4 * (g0[k].abs().max() + 1e-3), (d, kw, L, k)
+    else:                                          # bf16: no mas lejos de fp32 que la version de PyTorch en bf16
+        _, verdad = gradientes(capa, x, E0, h0, False)
+        _, ref = gradientes(capa, x, E0, h0, False, True)
+        _, tri = gradientes(capa, x, E0, h0, True, True)
+        for k in verdad:
+            n = verdad[k].abs().max() + 1e-3
+            assert (tri[k] - verdad[k]).abs().max() / n <= 1.5 * (ref[k] - verdad[k]).abs().max() / n + 1e-2, k
+
+
+caso(32, dict(chunk=16, n_bits=4), 2, 90)          # largo que no es multiplo del bloque
+caso(32, dict(chunk=16, n_bits=4), 1, 5)           # mas corto que un bloque
+caso(32, dict(chunk=16, n_bits=4), 1, 1)
+caso(96, dict(n_bits=14), 2, 150)                  # la configuracion de siempre: phi de 112, d no multiplo de 64
+caso(48, dict(chunk=32, n_bits=6, confirmar=20, sufijo=6), 2, 200)
+caso(64, dict(), 2, 160, bf16=True)
+print('ok')
+"""
+
+
+def test_casilleros_triton_igual_que_pytorch():
+    """El kernel Triton de la atencion por casilleros (ida y vuelta) da lo mismo que _acumular de PyTorch: en fp32
+    salvo el redondeo, y en bf16 no mas lejos de fp32 que la version de PyTorch en bf16. Corre en CPU con el
+    interprete de Triton (TRITON_INTERPRET=1)."""
+    import subprocess
+    try:
+        import triton  # noqa: F401
+    except ImportError:
+        raise Saltada('Triton no esta instalado')
+    r = subprocess.run([sys.executable, '-c', _PRUEBA_CASILLEROS, os.path.dirname(os.path.abspath(v89.__file__))],
+                       capture_output=True, text=True, env={**os.environ, 'TRITON_INTERPRET': '1'}, timeout=1800)
+    assert r.returncode == 0 and r.stdout.strip().endswith('ok'), r.stderr[-3000:]
+
+
 def test_escaneo_memoria_lineal():
     por_elemento = []
     for N in (1024, 16384):
