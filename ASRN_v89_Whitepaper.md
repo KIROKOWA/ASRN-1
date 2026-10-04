@@ -438,3 +438,7 @@ el paso de entrenamiento entero (ida, vuelta, recorte, AdamW fusionado con `capt
 CUDA Graph; los pasos con pérdida o norma no finitas no cambian nada (`found_inf` de AdamW fusionado). Se mide contra el
 Transformer también grabado; si no alcanza, el siguiente paso es que cada tabla copie solo su parte del vector. En el
 camino se corrigió `_respuesta_racha`: un NaN ya no se convierte en un índice fuera de rango.
+
+Medido: con CUDA Graph una capa sola con 1 024 piezas baja de 11.4 a 1.6 ms (FlashAttention 1.5 ms), pero al entrenar
+con 32 768 piezas por paso la GPU ya está ocupada el 95–98% del tiempo con ASRN (99.6% con el Transformer): el límite
+en entrenamiento es el trabajo de la GPU, no Python. El siguiente paso es el cambio de diseño.

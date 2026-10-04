@@ -305,6 +305,34 @@ de un paso se adelanten mientras la GPU termina el anterior).
   4 096 piezas y queda a menos de ~10% con 1 024, se integra en `entrenar()`. Si no, el siguiente paso es el cambio de
   diseño (sección 4): que cada tabla copie solo su parte del vector.
 
+**Medido en la A100 de 40 GB:**
+
+| | Sin CUDA Graph | Con CUDA Graph |
+|---|---|---|
+| Una capa, 1 024 piezas, lote 1 | 11.4 ms | **1.6 ms** (FlashAttention: 1.5 ms) |
+| Una capa, 4 096 piezas, lote 1 | 11.0 ms | **2.2 ms** |
+| Una capa, 16 384 piezas, lote 1 | 11.8 ms | **6.7 ms** |
+| Una capa, 65 536 piezas, lote 1 | 23.1 ms | 22.9 ms |
+
+| Modelo de 50 M, 32 768 piezas por paso | ASRN | GPU ocupada | Transformer | GPU ocupada |
+|---|---|---|---|---|
+| 1 024 × 32 | 146 122 piezas/s | 97.8% | 207 630 | 99.6% |
+| 4 096 × 8 | 141 030 | 94.6% | 184 593 | 99.5% |
+| 16 384 × 2 | 143 287 | 97.1% | 128 958 | 99.6% |
+| 32 768 × 1 | 143 195 | 97.0% | 92 670 | 99.7% |
+
+- **Una capa sola con un texto corto:** CUDA Graph la hace 7 veces más rápida, casi igual que FlashAttention con
+  1 024 piezas. Ahí sí la GPU esperaba a Python. Sirve para escribir texto y para lotes chicos.
+- **Entrenar con un lote completo:** la GPU ya trabaja el 95–98% del paso, así que CUDA Graph puede ganar, como
+  mucho, esos pocos puntos. Para empatar con el Transformer hacen falta 31% (4 096) y 42% (1 024). **No alcanza: el
+  límite en entrenamiento es el trabajo de la GPU, no Python.** Según lo acordado, sigue el cambio de diseño.
+- El paso grabado del modelo falló en esa corrida por un error mío: `found_inf` tenía forma `[1]`, y AdamW fusionado
+  la necesita escalar (como GradScaler). Corregido, con una prueba en CPU que pasa por el mismo camino (AdamW
+  fusionado también existe en CPU).
+- **Dónde está ahora el trabajo de la GPU** (una capa, 16 384 piezas): los kernels de casilleros son ~20%; las
+  conversiones de tipo (bf16 ↔ fp32, `aten::copy_`), ~21%; el resto se reparte entre las proyecciones, sumas y
+  operaciones chicas del reloj, la puerta y Hawkes. Ya no hay un solo cuello de botella.
+
 ## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
@@ -315,5 +343,5 @@ de un paso se adelanten mientras la GPU termina el anterior).
 | 2 y 3 (hecho) | Kernels Triton de la **ida** y la **vuelta** de la atención por casilleros (sección 5c) | Modelo 3× más rápido que al principio; más rápido que el Transformer con 32 mil piezas |
 | 3b (hecho) | Vuelta sin atómicas | Modelo ~146 mil piezas/s; más rápido que el Transformer desde 16 mil piezas |
 | — | Corrida completa del cuaderno con todo (`resultados_gpu/corrida_3/`) | Aprende igual (WikiText 57.0 contra 63.4); ~162 mil piezas/s; WikiText en 4.0 minutos (antes 12.7) |
-| 4 | CUDA Graphs: el paso entero grabado (`PasoGrafado`, sección 5d) | `medir_velocidad_a100.ipynb`, contra el Transformer también grabado |
+| 4 (hecho) | CUDA Graphs: el paso entero grabado (`PasoGrafado`, sección 5d) | Capa sola 7× con textos cortos; en entrenamiento no alcanza (la GPU ya está 95–98% ocupada) |
 | 5 | Opcional, decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |
