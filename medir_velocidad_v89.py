@@ -53,9 +53,32 @@ def _largo_seguido_antes(a, b):
     return largo
 
 
+class _PesoPorLargoAntes(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, largo, w):
+        ctx.save_for_backward(largo)
+        ctx.n, ctx.tipo = w.shape[0], w.dtype
+        return w[largo]
+
+    @staticmethod
+    def backward(ctx, g):
+        (largo,) = ctx.saved_tensors
+        gw = torch.zeros(ctx.n, dtype=torch.float32, device=g.device).index_add_(0, largo.reshape(-1),
+                                                                                  g.reshape(-1).float())
+        return None, gw.to(ctx.tipo)
+
+
 class CapaAntes(asrn.CapaASRN):
-    """La capa con el codigo anterior: casilleros en 64 bits, desordenar con scatter y el escaneo derivado paso a
-    paso por autograd. Mismos parametros y mismas cuentas."""
+    """La capa con el codigo anterior: casilleros en 64 bits, desordenar con scatter, el escaneo derivado paso a
+    paso por autograd y la vuelta de w[i] con sumas atomicas. Mismos parametros y mismas cuentas."""
+
+    def _peso_sufijo(self, largo):
+        return _PesoPorLargoAntes.apply(largo, self.w_sufijo)
+
+    def _respuesta_racha(self, racha):
+        x = (torch.log1p(racha) / self.racha_paso).clamp(max=self.d_racha.shape[0] - 1)
+        i = x.detach().floor().long().clamp(max=self.d_racha.shape[0] - 2)
+        return self.u_racha[i] + (x - i) * self.d_racha[1:][i]
 
     def _ids(self, phi):
         bits = phi.reshape(*phi.shape[:-1], self.n_tablas, self.n_bits) > 0
@@ -212,28 +235,36 @@ def ida_y_vuelta_capa(capa, x, E, h):
 # ----------------------------------------------------------------------------------------------------------------
 
 def mismas_cuentas():
+    """Antes = ahora en la ida (bit a bit). En la vuelta se compara con el ruido de la version anterior consigo
+    misma: en la GPU sus sumas atomicas no siguen siempre el mismo orden, asi que dos corridas iguales ya difieren."""
     d, L = (512, 4096) if GPU else (64, 300)
     filas = []
     for bf16 in ([False, True] if GPU else [False]):
-        ahora = capa_movida(d)
-        antes = a_antes(capa_movida(d))
         x, E, h = entradas_capa(d, L)
         salidas, grads = [], []
-        for capa in (antes, ahora):
+        for capa in (a_antes(capa_movida(d)), a_antes(capa_movida(d)), capa_movida(d)):   # antes, antes, ahora
             Ei, hi = E.clone().requires_grad_(), h.clone().requires_grad_()
             with (autocast() if bf16 else contextlib.nullcontext()):
                 y = capa(Ei, hi, x)
             y.float().square().mean().backward()
             salidas.append(y.detach())
-            grads.append([Ei.grad, hi.grad] + [p.grad for p in capa.parameters()])
-        peor = max(((a - b).abs().max() / (a.abs().max() + 1e-30)).item()
-                   for a, b in zip(*grads) if a is not None)
-        igual = torch.equal(*salidas)
+            grads.append({'E': Ei.grad, 'h': hi.grad, **{n: p.grad for n, p in capa.named_parameters()}})
+
+        def peor(g1, g2):
+            difs = {n: ((g1[n] - g2[n]).abs().max() / (g1[n].abs().max() + 1e-30)).item()
+                    for n in g1 if g1[n] is not None}
+            n = max(difs, key=difs.get)
+            return difs[n], n
+        ruido, n_ruido = peor(grads[0], grads[1])
+        dif, n_dif = peor(grads[0], grads[2])
+        igual = torch.equal(salidas[0], salidas[2])
         filas.append({'precision': 'bf16' if bf16 else 'fp32', 'salida_igual_bit_a_bit': igual,
-                      'salida_dif_max': (salidas[0].float() - salidas[1].float()).abs().max().item(),
-                      'gradiente_dif_relativa_max': peor})
+                      'salida_dif_max': (salidas[0].float() - salidas[2].float()).abs().max().item(),
+                      'gradiente_dif_relativa_max': dif, 'gradiente_peor_parametro': n_dif,
+                      'ruido_de_antes_consigo_misma': ruido, 'ruido_peor_parametro': n_ruido})
         print(f"  {'bf16' if bf16 else 'fp32'}: salida igual bit a bit: {'si' if igual else 'NO'} "
-              f"(dif max {filas[-1]['salida_dif_max']:.1e}); gradientes: dif relativa max {peor:.1e}")
+              f"(dif max {filas[-1]['salida_dif_max']:.1e}); gradientes: dif relativa max {dif:.1e} ({n_dif}); "
+              f"ruido de antes consigo misma {ruido:.1e} ({n_ruido})")
     resultado['mismas_cuentas'] = filas
 
 

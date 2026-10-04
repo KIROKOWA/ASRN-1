@@ -126,21 +126,28 @@ class _DesordenarSumar(torch.autograd.Function):
         return g.index_select(0, fuente), None, None, None, None, None
 
 
-class _PesoPorLargo(torch.autograd.Function):
-    """w[largo], con la vuelta hecha por suma indexada (index_add_): rapida en GPU aunque haya millones de posiciones,
-    y con forma fija (len(w)), asi torch.compile no corta el grafo como con bincount (forma que depende de los datos)."""
+class _Tomar(torch.autograd.Function):
+    """w[i] para un w chico (el peso del sufijo, 5 numeros; la respuesta a la racha, 16) y millones de posiciones i.
+    La vuelta suma el gradiente de las posiciones de cada entrada: una reduccion por entrada (n pasadas). La vuelta
+    de PyTorch (y antes index_add_) suma con operaciones atomicas sobre esas pocas direcciones, que la GPU hace una
+    por una: en una A100 era la mitad del tiempo de la capa entera. Forma fija (n), asi torch.compile no corta el
+    grafo como con bincount, y siempre el mismo resultado."""
 
     @staticmethod
-    def forward(ctx, largo, w):
-        ctx.save_for_backward(largo)                   # tal como llega (1 byte por posicion desde _largo_seguido)
+    def forward(ctx, i, w):
+        ctx.save_for_backward(i)                       # tal como llega (1 byte por posicion desde _largo_seguido)
         ctx.n, ctx.tipo = w.shape[0], w.dtype
-        return w[_indice(largo)]
+        return w[_indice(i)]
 
     @staticmethod
     def backward(ctx, g):
-        (largo,) = ctx.saved_tensors
-        gw = torch.zeros(ctx.n, dtype=torch.float32, device=g.device).index_add_(0, _indice(largo).reshape(-1),
-                                                                                  g.reshape(-1).float())
+        (i,) = ctx.saved_tensors
+        g = g.float()
+        if i.numel() * ctx.n <= 2 ** 22:               # pocas posiciones (la racha): todas las entradas de una vez
+            k = torch.arange(ctx.n, device=g.device)
+            gw = torch.where(i.unsqueeze(-1) == k, g.unsqueeze(-1), 0.0).reshape(-1, ctx.n).sum(0)
+        else:                                          # millones (el sufijo): una pasada por entrada, sin copias
+            gw = torch.stack([torch.where(i == k, g, 0.0).sum() for k in range(ctx.n)])
         return None, gw.to(ctx.tipo)
 
 
@@ -303,7 +310,7 @@ class CapaASRN(nn.Module):
         return self.v(F.pad(E, (0, 0, 0, 1))[:, 1:])
 
     def _peso_sufijo(self, largo):
-        return _PesoPorLargo.apply(largo, self.w_sufijo)
+        return _Tomar.apply(largo, self.w_sufijo)
 
     def _claves_vistos(self, sig):
         """(B, L, vistos) claves (64 bits) de los grupos de 1..vistos palabras que terminan en cada posicion. Las
@@ -475,7 +482,7 @@ class CapaASRN(nn.Module):
         cada pieza, no la base (B, L, nodos). La pendiente del tramo i es d_racha[i+1]."""
         x = (torch.log1p(racha) / self.racha_paso).clamp(max=self.d_racha.shape[0] - 1)
         i = x.detach().floor().long().clamp(max=self.d_racha.shape[0] - 2)               # nodo de la izquierda
-        return self.u_racha[i] + (x - i) * self.d_racha[1:][i]                             # un solo indice guardado
+        return _Tomar.apply(i, self.u_racha) + (x - i) * _Tomar.apply(i, self.d_racha[1:])    # un indice guardado
 
     def forward(self, E, h, piezas=None):
         sig = self._firma(E) if piezas is None else firmas_de_piezas(piezas)

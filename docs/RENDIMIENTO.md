@@ -83,8 +83,7 @@ del escaneo (≤ 3·10⁻⁷ relativo).
 4. **La vuelta del escaneo** (`_Escaneo`): en vez de derivar el árbol operación por operación, la vuelta es el mismo
    escaneo al revés. ~200 operaciones menos por capa y menos de la mitad de memoria guardada.
 
-Resultado contado: −27% de bytes, −21% de operaciones. **Cuánto se gana en tiempo real hay que medirlo en la A100**
-(`medir_velocidad_a100.ipynb`): bajar bytes no siempre se traduce uno a uno en tiempo.
+Resultado contado: −27% de bytes, −21% de operaciones. En la A100 dio de 1.05 a 1.21 veces más rápido (sección 5).
 
 ## 4. Lo que queda: el primer kernel propio
 
@@ -149,15 +148,43 @@ entre sus cabezas. Si cada tabla copiara solo su parte del vector (576 / 8 = 72 
 del trabajo bajaría 8 veces. **Eso cambia el modelo**: habría que re-entrenar y comparar la calidad (copia, WikiText).
 Es una decisión de diseño, no de código.
 
-## 5. Plan
+## 5. La primera medición en la A100 (y lo que corrigió)
+
+`medir_velocidad_a100.ipynb` en una A100 de 40 GB (PyTorch 2.11), con los 4 arreglos de la sección 3:
+
+| | Antes | Con los 4 arreglos |
+|---|---|---|
+| Una capa, 1 024 piezas | 21.9 ms | 18.2 ms (1.21×) |
+| Una capa, 16 384 piezas | 49.3 ms | 44.9 ms (1.10×) |
+| Una capa, 262 144 piezas | 565 ms | 537 ms (1.05×) |
+| Modelo de 50 M, 4 096 × 8 | 43 680 piezas/s | 46 177 piezas/s (1.06×) |
+
+La salida fue igual bit a bit en la GPU, en fp32 y en bf16. La ganancia fue menor que el 27% de bytes, y la parte 4
+mostró por qué: **la mitad del tiempo de la GPU (18.4 de 36.6 ms con 16 384 piezas) se iba en un solo kernel**, la
+vuelta de `w_sufijo[largo]`. Es una suma "atómica" (`index_add_`) de millones de números sobre solo 5 casillas, y la
+GPU tiene que hacer esas sumas una por una porque todas caen en las mismas direcciones. La vuelta de la respuesta a
+la racha (`u_racha[i]`, 16 casillas) tenía el mismo problema: otros 2.9 ms. El conteo de bytes no lo podía ver: no
+es un problema de cuántos datos se mueven, sino de muchos hilos esperando turno para escribir en el mismo lugar.
+
+Arreglo (`_Tomar`): la ida sigue siendo `w[i]`. La vuelta suma el gradiente de cada casilla con una reducción normal
+(una pasada por casilla, sin atómicas), que la GPU hace en paralelo. Además el resultado es siempre el mismo: las
+sumas atómicas no siguen siempre el mismo orden, así que dos corridas iguales podían dar gradientes un poco distintos
+(probablemente la diferencia de 4% en bf16 que vio la medición; el script ahora mide ese ruido aparte).
+
+Con eso, el tiempo de GPU de la capa con 16 384 piezas debería bajar de ~37 a ~15 ms. A confirmar con una nueva
+corrida.
+
+**Lo que viene después.** Sin esas atómicas, con textos cortos la capa queda limitada por cuántos kernels lanza
+(862 con 1 024 piezas, de los que el escaneo de Hawkes y racha es la mitad: 8.4 de 19.5 ms) y, con textos largos o
+lotes grandes, por los bytes de la atención por casilleros.
+
+## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
 |---|---|---|
-| 1 (este cambio) | Los 4 arreglos de arriba + `medir_velocidad_v89.py` | Igual bit a bit; tiempo antes y ahora en la A100 |
+| 1 (hecho) | Los 4 arreglos de la sección 3 + `medir_velocidad_v89.py` | Igual bit a bit; 1.05–1.21× en la A100 |
+| 1b | Vuelta de `w[i]` sin sumas atómicas (`_Tomar`) | Nueva corrida de `medir_velocidad_a100.ipynb` |
 | 2 | Kernel Triton de la **ida** de la atención por casilleros | Contra `_acumular` (en CPU con `TRITON_INTERPRET=1`, en la A100 de verdad); primero para evaluar y escribir |
 | 3 | Kernel de la **vuelta** (recalcula los puntajes como FlashAttention, sin guardarlos) | Gradientes contra la referencia; entrenar igual que antes |
 | 4 | Kernel del escaneo (`tl.associative_scan`): ~300 operaciones → 2 | Quita el costo fijo con textos cortos |
 | 5 | Opcional, decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |
-
-Antes del paso 2 conviene correr `medir_velocidad_a100.ipynb`: su parte 4 muestra los kernels que más tardan en la
-A100 y confirma (o corrige) este análisis.

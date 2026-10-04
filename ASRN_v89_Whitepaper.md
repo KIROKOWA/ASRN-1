@@ -393,3 +393,9 @@ Contado operación por operación (d = 576, lote 32 × 1 024): de 852 a 619 KB p
 operaciones (−21%). La velocidad en GPU se mide con `medir_velocidad_v89.py` (antes y ahora en la misma sesión). Lo
 que queda, y el diseño del primer kernel propio (Triton) para la atención por casilleros, está en
 `docs/RENDIMIENTO.md`.
+
+Medido en una A100 (PyTorch 2.11): la salida es igual bit a bit y la capa va de 1.05 a 1.21 veces más rápido. El
+perfil mostró que la mitad del tiempo de GPU de la capa (18.4 de 36.6 ms con 16 384 piezas) era la vuelta de
+`w_sufijo[largo]`: un `index_add_` atómico de millones de números sobre 5 direcciones, que la GPU serializa; la
+vuelta de `u_racha[i]` (16 direcciones) sumaba otros 2.9 ms. `_Tomar` hace esa vuelta con una reducción por
+entrada, sin atómicas y siempre con el mismo resultado.
