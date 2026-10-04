@@ -508,6 +508,8 @@ def modelo_50m():
                         torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
                         opt.step()
                         opt.zero_grad(set_to_none=True)
+                if nombre.endswith('_compilado'):
+                    print(f"  (compilando {nombre} para {L} x {lote}: la primera vez tarda unos minutos)", flush=True)
                 seg = medir(paso, repeticiones=3, calentamiento=5 if grafo or nombre.endswith('_compilado') else 2)
                 fila[nombre + '_piezas_s'] = piezas / seg
                 fila[nombre + '_gpu_ocupada'] = ocupacion(paso, seg)
@@ -616,7 +618,7 @@ def compilar_transformer(modelo):
     """Lo mismo que asrn.compilar_partes para el Transformer de referencia: torch.compile en cada bloque, para
     comparar en igualdad (compilar tambien lo acelera a el)."""
     for b in modelo.bloques:
-        b.forward = torch.compile(b.forward)
+        b.forward = torch.compile(b.forward, dynamic=False)
     return modelo
 
 
