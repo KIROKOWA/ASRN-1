@@ -53,7 +53,9 @@ Es código de investigación. Separamos lo medido de lo que no se ha medido.
   millones entrena a ~162 mil piezas por segundo con cualquier largo de texto, 4.6 veces más que al principio.
   **Es más rápido que el Transformer desde 16 mil piezas** (1.18 veces con 16 mil, 1.68 con 32 mil) y más lento con
   textos cortos (1.24 veces con 4 mil, 1.41 con mil). Una capa sola es 20 veces más rápida que FlashAttention con 262
-  mil piezas (A100 de 80 GB).
+  mil piezas (A100 de 80 GB). Compilando por partes (`compilar='partes'`, PyTorch 2.14) entrena a ~183 mil piezas por
+  segundo; el Transformer compilado también gana, así que la comparación queda igual: ASRN 1.20 y 1.76 veces más
+  rápido con 16 y 32 mil piezas, 1.26 y 1.45 veces más lento con 4 mil y mil.
 
 **Sin probar todavía:** varias GPUs, modelos grandes, comparación a igual tiempo de cómputo y contra otras
 arquitecturas lineales (Mamba, RWKV), Long Range Arena y las curvas de escalado.

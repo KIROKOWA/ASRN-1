@@ -53,7 +53,9 @@ This is research code. We separate what has been measured from what has not.
 - Speed (after the speed work with Triton kernels, [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md)): a 50M model trains
   at ~162k tokens/s at any sequence length, 4.6× its starting speed. **It is faster than the Transformer from 16k
   tokens** (1.18× at 16k, 1.68× at 32k) and slower on short sequences (1.24× at 4k, 1.41× at 1k). A single layer is
-  20× faster than FlashAttention at 262k tokens (A100 80 GB).
+  20× faster than FlashAttention at 262k tokens (A100 80 GB). Compiled by parts
+  (`compilar='partes'`, PyTorch 2.14) it trains at ~183k tokens/s; the compiled Transformer gains too, so the
+  comparison holds: ASRN 1.20× and 1.76× faster at 16k and 32k, 1.26× and 1.45× slower at 4k and 1k.
 
 **Not yet tested:** multi-GPU training, large models, compute-matched comparisons and comparisons against other
 linear-time architectures (Mamba, RWKV), Long Range Arena, and scaling curves.
