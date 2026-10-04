@@ -350,21 +350,29 @@ if triton is not None:
 
     @triton.jit
     def _casilleros_vuelta(PHI, QC, KC, V, PF, BT_, LA, ORDEN, IDS, W, GAMMA, DO,
-                           DPHI, DQC, DKC, DV, DB, DLA, PARTES, L, T, P, CF, D, NB,
+                           GPHI_Q, GQC, GB_Q, GPHI_K, GKC, GV, GLA, GB_K, PARTES, L, T, BT, P, CF, D, NB,
                            escala_phi, escala_c, C: tl.constexpr, PP: tl.constexpr, CFP: tl.constexpr,
-                           BD: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr,
-                           A32: tl.constexpr):
+                           BD: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr, A32: tl.constexpr):
         """La vuelta del mismo bloque, recalculando los puntajes (como FlashAttention: nada guardado de la ida).
-        DO (B, L, D): gradiente de la salida sumada sobre las tablas, el mismo para todas. Los gradientes de las
-        filas (DPHI, DQC, DKC, DV, DB, DLA, en 32 bits y orden del texto) se suman con atomicas: cada fila recibe
-        pocas (~3 por tabla). Lo de gamma y w_sufijo, que son pocos numeros, va a PARTES (un renglon por
-        programa) y se suma despues, sin atomicas."""
+        DO (B, L, D): gradiente de la salida sumada sobre las tablas, el mismo para todas.
+
+        Sin atomicas: cada contribucion tiene su propio lugar y se suma despues, en orden. Cada posicion es pregunta
+        una vez por tabla: G*_Q (B*T, L, .). Cada llave aparece en dos ventanas de su tabla: como bloque actual
+        (lugar 1, la escribe el programa de su bloque) y como bloque anterior (lugar 0, la escribe el programa del
+        bloque siguiente; si no hay siguiente, el ultimo programa escribe ceros): G*_K (2, B*T, L, .). Lo de gamma y
+        w_sufijo va a PARTES, un renglon por programa."""
         r = tl.program_id(0)
         j = tl.program_id(1)
         (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos,
          tau) = _cas_puntajes(PHI, QC, KC, PF, BT_, LA, ORDEN, IDS, W, GAMMA, r, j, L, T, P, CF, escala_phi,
                               escala_c, C, PP, CFP, K, IEEE, A32)
         att, hay, m = _cas_softmax(sc, valido)
+        kpos = filk - (r // T).to(tl.int64) * L
+        ik = tl.arange(0, 2 * C)
+        lugar_k = ((ik >= C).to(tl.int64) * BT + r) * L + kpos         # (2C,) fila de cada llave en G*_K
+        cero_k = (r.to(tl.int64)) * L + kpos                             # su fila en el lugar 0
+        ultimo = km & (ik >= C) & (j == NB - 1)                          # llaves sin bloque siguiente
+        lugar_q = r.to(tl.int64) * L + qpos
         dc = tl.arange(0, BD)
         dp = tl.zeros([C, 2 * C], tl.float32)
         for d0 in range(0, D, BD):
@@ -374,25 +382,35 @@ if triton is not None:
             do = do.to(v.dtype)
             dp += _punto(do, tl.trans(v), IEEE, A32)
             dv = _punto(tl.trans(att.to(v.dtype)), do, IEEE, A32)
-            tl.atomic_add(DV + filk[:, None] * D + d0 + dc[None, :], dv, mask=km[:, None] & dm[None, :])
+            tl.store(GV + lugar_k[:, None] * D + d0 + dc[None, :], dv.to(GV.dtype.element_ty),
+                     mask=km[:, None] & dm[None, :])
+            tl.store(GV + cero_k[:, None] * D + d0 + dc[None, :], tl.zeros([2 * C, BD], GV.dtype.element_ty),
+                     mask=ultimo[:, None] & dm[None, :])
         ds = att * (dp - tl.sum(att * dp, 1)[:, None])        # gradiente del puntaje (0 donde no es valido)
         dsp = ds.to(phi_q.dtype)
         dsc = ds.to(qc.dtype)
-        dphi_q = _punto(dsp, phi_k, IEEE, A32)
-        dphi_k = _punto(tl.trans(dsp), phi_q, IEEE, A32)
-        dqc = _punto(dsc, kc, IEEE, A32)
-        dkc = _punto(tl.trans(dsc), qc, IEEE, A32)
         pc = tl.arange(0, PP)
-        tl.atomic_add(DPHI + filq[:, None] * P + pc[None, :], dphi_q * escala_phi, mask=qm[:, None] & (pc < P)[None, :])
-        tl.atomic_add(DPHI + filk[:, None] * P + pc[None, :], dphi_k * escala_phi, mask=km[:, None] & (pc < P)[None, :])
         cc = tl.arange(0, CFP)
-        tl.atomic_add(DQC + filq[:, None] * CF + cc[None, :], dqc * escala_c, mask=qm[:, None] & (cc < CF)[None, :])
-        tl.atomic_add(DKC + filk[:, None] * CF + cc[None, :], dkc * escala_c, mask=km[:, None] & (cc < CF)[None, :])
+        pm, cm = (pc < P)[None, :], (cc < CF)[None, :]
+        tl.store(GPHI_Q + lugar_q[:, None] * P + pc[None, :],
+                 (_punto(dsp, phi_k, IEEE, A32) * escala_phi).to(GPHI_Q.dtype.element_ty), mask=qm[:, None] & pm)
+        tl.store(GPHI_K + lugar_k[:, None] * P + pc[None, :],
+                 (_punto(tl.trans(dsp), phi_q, IEEE, A32) * escala_phi).to(GPHI_K.dtype.element_ty),
+                 mask=km[:, None] & pm)
+        tl.store(GQC + lugar_q[:, None] * CF + cc[None, :],
+                 (_punto(dsc, kc, IEEE, A32) * escala_c).to(GQC.dtype.element_ty), mask=qm[:, None] & cm)
+        tl.store(GKC + lugar_k[:, None] * CF + cc[None, :],
+                 (_punto(tl.trans(dsc), qc, IEEE, A32) * escala_c).to(GKC.dtype.element_ty), mask=km[:, None] & cm)
         col = tl.sum(ds, 0)                                  # (2C,) por llave
-        fila = tl.sum(ds, 1)                                 # (C,) por pregunta
-        tl.atomic_add(DLA + filk, col, mask=km)
-        tl.atomic_add(DB + filk, tasa * col, mask=km)
-        tl.atomic_add(DB + filq, -tasa * fila, mask=qm)
+        tl.store(GLA + lugar_k, col, mask=km)
+        tl.store(GB_K + lugar_k, tasa * col, mask=km)
+        tl.store(GB_Q + lugar_q, -tasa * tl.sum(ds, 1), mask=qm)
+        tl.store(GPHI_K + cero_k[:, None] * P + pc[None, :], tl.zeros([2 * C, PP], GPHI_K.dtype.element_ty),
+                 mask=ultimo[:, None] & pm)
+        tl.store(GKC + cero_k[:, None] * CF + cc[None, :], tl.zeros([2 * C, CFP], GKC.dtype.element_ty),
+                 mask=ultimo[:, None] & cm)
+        tl.store(GLA + cero_k, tl.zeros([2 * C], tl.float32), mask=ultimo)
+        tl.store(GB_K + cero_k, tl.zeros([2 * C], tl.float32), mask=ultimo)
         renglon = PARTES + (r.to(tl.int64) * NB + j) * (K + 2)
         tl.store(renglon, tl.sum(tl.sum(ds * (bk[None, :] - bq[:, None]), 1), 0))     # d tasa
         for c in tl.static_range(K + 1):
@@ -434,16 +452,27 @@ class _CasillerosTriton(torch.autograd.Function):
     def backward(ctx, dsalida, _dsen):
         phi, Qc, Kc, V, Pf, Bt, la, orden, ids_o, w, gamma = ctx.saved_tensors
         B, L, P, D, CF, K, T, C, NB, escala_phi, escala_c, cfg, tipos = ctx.datos
-        f32 = dict(dtype=torch.float32, device=V.device)
-        DPHI, DQC, DKC = torch.zeros((B, L, P), **f32), torch.zeros((B, L, CF), **f32), torch.zeros((B, L, CF), **f32)
-        DV, DB, DLA = torch.zeros((B, L, D), **f32), torch.zeros((B, L), **f32), torch.zeros((B, L), **f32)
-        PARTES = torch.empty((B * T, NB, K + 2), **f32)
-        _casilleros_vuelta[(B * T, NB)](phi, Qc, Kc, V, Pf, Bt, la, orden, ids_o, w, gamma,
-                                        dsalida.contiguous(), DPHI, DQC, DKC, DV, DB, DLA, PARTES, L, T, P, CF, D,
-                                        NB, escala_phi, escala_c, **cfg)
+        BT, dv = B * T, V.device
+        f32 = dict(dtype=torch.float32, device=dv)
+        G = dict(GPHI_Q=torch.empty((BT, L, P), dtype=phi.dtype, device=dv),
+                 GQC=torch.empty((BT, L, CF), dtype=Qc.dtype, device=dv),
+                 GB_Q=torch.empty((BT, L), **f32),
+                 GPHI_K=torch.empty((2, BT, L, P), dtype=phi.dtype, device=dv),
+                 GKC=torch.empty((2, BT, L, CF), dtype=Kc.dtype, device=dv),
+                 GV=torch.empty((2, BT, L, D), dtype=V.dtype, device=dv),
+                 GLA=torch.empty((2, BT, L), **f32), GB_K=torch.empty((2, BT, L), **f32))
+        PARTES = torch.empty((BT, NB, K + 2), **f32)
+        _casilleros_vuelta[(BT, NB)](phi, Qc, Kc, V, Pf, Bt, la, orden, ids_o, w, gamma, dsalida.contiguous(),
+                                     *G.values(), PARTES, L, T, BT, P, CF, D, NB, escala_phi, escala_c, **cfg)
+
+        def sumar(q, k):                # tablas (y los dos lugares de cada llave) -> (B, L, ...), en 32 bits
+            total = k.view(2, B, T, *k.shape[2:]).sum((0, 2), dtype=torch.float32)
+            return total if q is None else total + q.view(B, T, *q.shape[1:]).sum(1, dtype=torch.float32)
         partes = PARTES.view(B, T, NB, K + 2).sum((0, 2))   # (T, K+2)
         tp, tq, tk, tv, tb, tl_ = tipos
-        return (DPHI.to(tp), DV.to(tv), DQC.to(tq), DKC.to(tk), DB.to(tb), DLA.to(tl_), partes[:, 1:].sum(0),
+        return (sumar(G['GPHI_Q'], G['GPHI_K']).to(tp), sumar(None, G['GV']).to(tv),
+                G['GQC'].view(B, T, L, CF).sum(1, dtype=torch.float32).to(tq), sumar(None, G['GKC']).to(tk),
+                sumar(G['GB_Q'], G['GB_K']).to(tb), sumar(None, G['GLA']).to(tl_), partes[:, 1:].sum(0),
                 partes[:, 0] / C, None, None, None, None, None, None, None)
 
 

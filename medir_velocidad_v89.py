@@ -260,9 +260,11 @@ def ida_y_vuelta_capa(capa, x, E, h):
 def mismas_cuentas():
     """Sin Triton, la ida de ahora es la de antes bit a bit. Con Triton, el escaneo suma en otro orden: la diferencia
     debe ser de redondeo. Los gradientes se comparan con el ruido de la version anterior consigo misma: en la GPU sus
-    sumas atomicas no siguen siempre el mismo orden, asi que dos corridas iguales ya difieren."""
+    sumas atomicas no siguen siempre el mismo orden, asi que dos corridas iguales ya difieren. En bf16, ademas, antes
+    y ahora se comparan con la cuenta en 32 bits (la "verdad"): ahora no debe quedar mas lejos que antes."""
     d, L = (512, 4096) if GPU else (64, 300)
     filas = []
+    verdad = None
     for bf16 in ([False, True] if GPU else [False]):
         x, E, h = entradas_capa(d, L)
         salidas, grads = [], []
@@ -281,6 +283,8 @@ def mismas_cuentas():
                     for n in g1 if g1[n] is not None}
             n = max(difs, key=difs.get)
             return difs[n], n
+        if not bf16:
+            verdad = grads[0]
         ruido, n_ruido = peor(grads[0], grads[1])
         dif, n_dif = peor(grads[0], grads[3])
         igual = torch.equal(salidas[0], salidas[2])
@@ -292,6 +296,15 @@ def mismas_cuentas():
         print(f"  {'bf16' if bf16 else 'fp32'}: sin Triton, salida igual bit a bit: {'si' if igual else 'NO'}; "
               f"con Triton, salida dif relativa max {dif_ida:.1e}; gradientes: dif relativa max {dif:.1e} ({n_dif}); "
               f"ruido de antes consigo misma {ruido:.1e} ({n_ruido})")
+        if bf16 and verdad is not None:
+            def lejos(g):                   # error relativo contra fp32, con un piso para gradientes casi nulos
+                return {n: ((g[n] - verdad[n]).abs().max() / (verdad[n].abs().max() + 1e-3)).item()
+                        for n in verdad if verdad[n] is not None}
+            e_antes, e_ahora = lejos(grads[0]), lejos(grads[3])
+            n_a, n_b = max(e_antes, key=e_antes.get), max(e_ahora, key=e_ahora.get)
+            filas[-1].update({'antes_contra_fp32': e_antes[n_a], 'antes_contra_fp32_parametro': n_a,
+                              'ahora_contra_fp32': e_ahora[n_b], 'ahora_contra_fp32_parametro': n_b})
+            print(f"        contra fp32 (la verdad): antes {e_antes[n_a]:.1e} ({n_a}), ahora {e_ahora[n_b]:.1e} ({n_b})")
     resultado['mismas_cuentas'] = filas
 
 
