@@ -461,14 +461,16 @@ def una_capa():
 
 def modelo_50m():
     """Piezas por segundo de un paso de entrenamiento entero (ida, vuelta, recorte y AdamW), con 32 768 piezas por paso:
-    ASRN antes, ahora y ahora con CUDA Graph, y el Transformer de referencia sin y con CUDA Graph, todo en esta sesion.
+    ASRN antes, ahora y compilado por partes, y el Transformer de referencia sin y con torch.compile, todo en esta
+    sesion (compilar necesita PyTorch >= 2.14; con una version anterior esas columnas no aparecen).
     'GPU ocupada': la fraccion del paso en que la GPU trabaja (baja = espera a Python)."""
     V = 32768 if GPU else 500
     cfg = asrn.ConfigASRN.para_parametros('50m', V=V) if GPU else asrn.ConfigASRN(V=V, d=32, n_capas=3)
     piezas = 32768 if GPU else 512
     largos = ([1024, 4096] if RAPIDO else [1024, 4096, 16384, 32768]) if GPU else [128]
     cabezas = 9 if GPU else 4
-    variantes = ['antes', 'ahora', 'ahora_grafo', 'transformer', 'transformer_grafo']
+    variantes = ['antes', 'ahora'] + (['ahora_compilado'] if PUEDE_COMPILAR else []) + ['transformer'] + (
+        ['transformer_compilado'] if PUEDE_COMPILAR else [])
     filas = []
     print(f"  {'largo x lote':>14} " + ' '.join(f'{v:>18}' for v in variantes) + "   (piezas/s; GPU ocupada)")
     for L in largos:
@@ -480,10 +482,14 @@ def modelo_50m():
             grafo = nombre.endswith('_grafo') and GPU
             if nombre.startswith('transformer'):
                 m = transformer_parecido(asrn.crear_desde_config(cfg).num_parametros(), V, cfg.d, cabezas).to(disp)
+                if nombre.endswith('_compilado'):
+                    compilar_transformer(m)
             else:
                 m = asrn.crear_desde_config(cfg, semilla=0).to(disp)
                 if nombre == 'antes':
                     a_antes(m)
+                elif nombre.endswith('_compilado'):
+                    asrn.compilar_partes(m)
             m.train()
             try:
                 if grafo:
@@ -502,7 +508,7 @@ def modelo_50m():
                         torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
                         opt.step()
                         opt.zero_grad(set_to_none=True)
-                seg = medir(paso, repeticiones=3, calentamiento=5 if grafo else 2)
+                seg = medir(paso, repeticiones=3, calentamiento=5 if grafo or nombre.endswith('_compilado') else 2)
                 fila[nombre + '_piezas_s'] = piezas / seg
                 fila[nombre + '_gpu_ocupada'] = ocupacion(paso, seg)
             except Exception as e:      # si no se puede grabar, se anota por que y se sigue
@@ -606,18 +612,15 @@ def donde_se_va_el_tiempo():
 # 5. El paso de entrenamiento entero, por partes (con el lote completo: el caso de entrenar de verdad)
 # ----------------------------------------------------------------------------------------------------------------
 
-_PARTES_COMPILABLES = ('_phi', '_valores', '_contexto', '_repeticion', '_combinar')
-
-
-def compilar_partes(modelo):
-    """torch.compile solo en las partes chicas de cada capa ASRN (hash, valores, reloj, Hawkes y racha, puerta): junta
-    sus operaciones y conversiones de tipo en pocos kernels. La atencion por casilleros sigue con su kernel Triton.
-    Necesita PyTorch >= 2.14 (antes, Inductor falla con este modelo)."""
-    for capa in modelo.modules():
-        if isinstance(capa, asrn.CapaASRN):
-            for nombre in _PARTES_COMPILABLES:
-                setattr(capa, nombre, torch.compile(getattr(capa, nombre), dynamic=False))
+def compilar_transformer(modelo):
+    """Lo mismo que asrn.compilar_partes para el Transformer de referencia: torch.compile en cada bloque, para
+    comparar en igualdad (compilar tambien lo acelera a el)."""
+    for b in modelo.bloques:
+        b.forward = torch.compile(b.forward)
     return modelo
+
+
+PUEDE_COMPILAR = torch.__version__ >= asrn._TORCH_COMPILE_MINIMO
 
 
 def _tiempo_ida_vuelta(f, entradas):
@@ -707,12 +710,18 @@ def paso_por_partes():
         ht = h.detach().requires_grad_()
         ms[f'Transformer: {len(tr.bloques)} bloques (atencion + densa)'] = (
             len(tr.bloques) * 1000 * _tiempo_ida_vuelta(tr.bloques[0], [ht]))
+        if PUEDE_COMPILAR:
+            try:
+                compilar_transformer(tr)
+                ms['Transformer compilado: paso entero'] = 1000 * medir(paso_t, repeticiones=3, calentamiento=3)
+            except Exception as e:
+                fila['compilar_transformer_error'] = f'{type(e).__name__}: {e}'[:400]
         del tr, opt_t
         # ASRN con las partes chicas compiladas
-        if torch.__version__ >= asrn._TORCH_COMPILE_MINIMO:
+        if PUEDE_COMPILAR:
             try:
-                compilar_partes(m)
-                ms['ASRN con partes compiladas: paso entero'] = 1000 * medir(paso, repeticiones=3, calentamiento=3)
+                asrn.compilar_partes(m)
+                ms['ASRN compilado por partes: paso entero'] = 1000 * medir(paso, repeticiones=3, calentamiento=3)
             except Exception as e:
                 fila['compilar_error'] = f'{type(e).__name__}: {e}'[:400]
         else:
@@ -725,7 +734,7 @@ def paso_por_partes():
         print(f"\n  {L} x {lote} piezas por paso:")
         for nombre, t in ms.items():
             print(f"    {nombre:52} {t:8.1f} ms" + (f"  ({100 * t / total:4.0f}%)" if 'Transformer' not in nombre
-                                                    and 'compiladas' not in nombre and nombre != 'paso entero' else ''))
+                                                    and 'compilado' not in nombre and nombre != 'paso entero' else ''))
         if 'compilar_error' in fila:
             print(f"    (sin partes compiladas: {fila['compilar_error']})")
         if 'kernels_que_mas_tardan' in fila:

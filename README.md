@@ -30,7 +30,7 @@ The full model stacks causal local blocks (short convolution + MLP) with ASRN la
 
 This is research code. We separate what has been measured from what has not.
 
-**Confirmed by automated tests (59 tests, CPU):**
+**Confirmed by automated tests (60 tests, CPU):**
 - Same function as previous versions: models saved by v85 and v87 load and produce identical outputs.
 - Gradient checkpointing (`'asrn'` / `'todo'` levels): identical loss and gradients; saved activation memory 631 MB → 175 MB → 94 MB on a d=256, 8-layer test model at L=1024.
 - Meta-device construction + `materializar()`: bit-identical to normal construction with the same seed, without ever holding the full model in one process.
@@ -91,9 +91,11 @@ pip install -r requirements.txt      # torch>=2.9 and numpy
 ```
 
 Needs PyTorch 2.9 or newer and NumPy (saving a sharded FSDP run uses it). All tests pass with PyTorch 2.14 and with
-2.9 (where the `torch.compile` test is skipped); with 2.6–2.8 the FSDP tests fail. `torch.compile` (`compilar=True`,
-`--compilar`) is optional: on CPU it only works from PyTorch 2.14 (2.6–2.13 fail or crash while compiling this model);
-on GPU it is untested.
+2.9 (where the `torch.compile` test is skipped); with 2.6–2.8 the FSDP tests fail. `torch.compile` is optional and
+needs PyTorch 2.14 (2.6–2.13 fail or crash with this model). Fastest on GPU is compiling by parts
+(`compilar='partes'`, `--compilar`, or `asrn.compilar_partes(model)`): the local blocks and the small parts of each
+layer, keeping the layer's Triton kernels; on an A100, doing that only for the layers cut the training step by 15%.
+`compilar=True` (`--compilar todo`) compiles the whole model and stops using the Triton kernels.
 
 ## Quick start
 
@@ -132,7 +134,7 @@ validation loss) holds only the weights: load it with `cargar()`.
 ## Tests
 
 ```bash
-python test_asrn_v89.py            # all 59 (2 to 4 minutes on CPU)
+python test_asrn_v89.py            # all 60 (2 to 4 minutes on CPU)
 python test_asrn_v89.py fsdp       # only tests whose name contains "fsdp"
 python verificar_gpu_v89.py        # 7 GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile,
                                    #   GPU = CPU, causality, step-by-step generation

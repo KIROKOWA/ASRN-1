@@ -1,7 +1,7 @@
 # ASRN 1.0 (v89): tiempo propio, intensidad de Hawkes y respuesta no monótona para una recurrencia dispersa de memoria O(N)
 
-*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (59: 30 de v87, 10 de v88, 5 de v89, 10 de la
-revisión antes de publicar, sección 9, y 4 de la sección 11); verificación en GPU: `verificar_gpu_v89.py` y el
+*Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (60: 30 de v87, 10 de v88, 5 de v89, 10 de la
+revisión antes de publicar, sección 9, y 5 de la sección 11); verificación en GPU: `verificar_gpu_v89.py` y el
 cuaderno `pruebas_gpu_a100.ipynb`; velocidad: `medir_velocidad_v89.py` y `docs/RENDIMIENTO.md`; experimento:
 `experimento_cita_v87.py`. Necesita PyTorch 2.9 o más nuevo y NumPy.*
 
@@ -442,3 +442,8 @@ camino se corrigió `_respuesta_racha`: un NaN ya no se convierte en un índice 
 Medido: con CUDA Graph una capa sola con 1 024 piezas baja de 11.4 a 1.6 ms (FlashAttention 1.5 ms), pero al entrenar
 con 32 768 piezas por paso la GPU ya está ocupada el 95–98% del tiempo con ASRN (99.6% con el Transformer): el límite
 en entrenamiento es el trabajo de la GPU, no Python. El siguiente paso es el cambio de diseño.
+
+El paso entero por partes (A100, PyTorch 2.14, 1 024 × 32): vocabulario y pérdida 24%, bloques locales 31%, capas ASRN
+61% (medidas solas), y las conversiones de tipo son el 21% del trabajo de la GPU. `torch.compile` en las partes chicas
+de las capas (sin tocar los kernels Triton) bajó el paso de 224 a 191 ms. `compilar_partes` agrega los bloques locales
+y es una opción de `entrenar()` (`compilar='partes'`, `--compilar`).
