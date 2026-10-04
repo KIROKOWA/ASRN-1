@@ -416,17 +416,17 @@ def test_conservar_cita_no_cambia_temperatura_1():
     assert torch.equal(a, b)
 
 
-def test_index_add_igual_que_bincount():
-    """La vuelta de w[largo] (index_add_, forma fija para torch.compile) da lo mismo que el conteo de antes."""
+def test_tomar_igual_que_bincount():
+    """La vuelta de w[largo] (una reduccion por entrada, forma fija para torch.compile) da lo mismo que el conteo."""
     g = torch.Generator().manual_seed(0)
     largo = torch.randint(0, 5, (7, 9), generator=g)
     w = torch.randn(5, requires_grad=True)
     peso = torch.randn(7, 9, generator=g)
-    (v89._PesoPorLargo.apply(largo, w) * peso).sum().backward()
+    (v89._Tomar.apply(largo, w) * peso).sum().backward()
     assert torch.allclose(w.grad, torch.bincount(largo.view(-1), weights=peso.view(-1), minlength=5).float(), atol=1e-6)
     chico = largo.to(torch.uint8)                     # lo que da _largo_seguido: un indice, no una mascara
     w2 = w.detach().clone().requires_grad_()
-    out = v89._PesoPorLargo.apply(chico, w2)
+    out = v89._Tomar.apply(chico, w2)
     (out * peso).sum().backward()
     assert torch.equal(out, w[largo]) and torch.equal(w2.grad, w.grad)
 
