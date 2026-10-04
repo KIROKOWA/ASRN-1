@@ -208,14 +208,26 @@ de derecha a izquierda y además escribe dL/da_i = l_i S_{i−1}. De ~290 operac
 - La prueba `test_escaneo_triton_igual_que_pytorch` corre el mismo kernel en CPU con el intérprete de Triton
   (`TRITON_INTERPRET=1`): ida y vuelta, con varios bloques y acarreo.
 
-**Pendiente de medir en la A100.**
+**Medido** en la corrida completa del cuaderno en una A100 de 80 GB (`resultados_gpu/corrida_2/`), con todo lo de
+arriba:
+
+| Modelo de 50 M | Primera corrida | Ahora | Transformer (misma GPU) |
+|---|---|---|---|
+| 1 024 × 32 | 35 136 piezas/s | 63 107 (1.8×) | 230 907 |
+| 4 096 × 8 | 44 033 | 97 627 (2.2×) | 201 759 |
+| 16 384 × 2 | 44 503 | 100 918 (2.3×) | 137 567 |
+| 32 768 × 1 | 44 410 | **100 658 (2.3×)** | 96 542 |
+
+Con 32 mil piezas, ASRN ya entrena igual de rápido que el Transformer. La capa sola: 15.0 ms con 1 024 piezas (antes
+23.5) y empata con FlashAttention desde ~32 mil. Las cuentas siguen dando lo mismo: WikiText-103 da la misma
+perplejidad que en la primera corrida (57.2 contra 56.8) y las 56 pruebas que corren en esa versión de PyTorch pasan.
 ## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
 |---|---|---|
 | 1 (hecho) | Los 4 arreglos de la sección 3 + `medir_velocidad_v89.py` | Igual bit a bit; 1.05–1.21× en la A100 |
 | 1b (hecho) | Vuelta de `w[i]` sin sumas atómicas (`_Tomar`) | Capa 1.2–2.8×, modelo 1.6–2.0× en la A100 |
-| 1c | Kernel Triton del escaneo (sección 5b): ~290 operaciones → ~6 | Nueva corrida de `medir_velocidad_a100.ipynb` |
+| 1c (hecho) | Kernel Triton del escaneo (sección 5b): ~290 operaciones → ~6 | Modelo 1.8–2.3× más rápido que al inicio; empata al Transformer con 32 mil piezas |
 | 2 | Kernel Triton de la **ida** de la atención por casilleros | Contra `_acumular` (en CPU con `TRITON_INTERPRET=1`, en la A100 de verdad); primero para evaluar y escribir |
 | 3 | Kernel de la **vuelta** (recalcula los puntajes como FlashAttention, sin guardarlos) | Gradientes contra la referencia; entrenar igual que antes |
 | 5 | Opcional, decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |
