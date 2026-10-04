@@ -171,20 +171,51 @@ Arreglo (`_Tomar`): la ida sigue siendo `w[i]`. La vuelta suma el gradiente de c
 sumas atómicas no siguen siempre el mismo orden, así que dos corridas iguales podían dar gradientes un poco distintos
 (probablemente la diferencia de 4% en bf16 que vio la medición; el script ahora mide ese ruido aparte).
 
-Con eso, el tiempo de GPU de la capa con 16 384 piezas debería bajar de ~37 a ~15 ms. A confirmar con una nueva
-corrida.
+**Medido en la A100** (segunda corrida, contra la versión anterior a todos estos cambios):
 
-**Lo que viene después.** Sin esas atómicas, con textos cortos la capa queda limitada por cuántos kernels lanza
-(862 con 1 024 piezas, de los que el escaneo de Hawkes y racha es la mitad: 8.4 de 19.5 ms) y, con textos largos o
-lotes grandes, por los bytes de la atención por casilleros.
+| | Antes | Ahora | Transformer (FlashAttention) |
+|---|---|---|---|
+| Una capa, 1 024 piezas | 23.0 ms | 19.1 ms (1.20×) | 1.5 ms |
+| Una capa, 16 384 piezas | 50.7 ms | 26.6 ms (1.91×) | 7.9 ms |
+| Una capa, 65 536 piezas | 145.5 ms | 53.9 ms (2.70×) | 95.6 ms |
+| Una capa, 262 144 piezas | 564.7 ms | 201.8 ms (2.80×) | 1 448.7 ms |
+| Modelo de 50 M, 1 024 × 32 | 35 811 piezas/s | 57 568 (1.61×) | 207 118 |
+| Modelo de 50 M, 4 096 × 8 | 43 755 piezas/s | 87 701 (2.00×) | 184 380 |
+| Modelo de 50 M, 16 384 × 2 | 44 386 piezas/s | 89 402 (2.01×) | 128 774 |
 
+(Los números del Transformer son de la corrida de `resultados_gpu/`, en la misma clase de GPU.)
+
+- La capa ya es más rápida que FlashAttention desde unas 40 mil piezas (antes, desde unas 100 mil), y 7 veces más
+  rápida con 262 144.
+- Con 16 384 piezas el modelo entero quedó a 1.4 veces del Transformer (antes, 2.9).
+- El ruido de la versión anterior consigo misma en bf16 fue 3.1% (en `afin_contexto.2.bias`) y la diferencia con la
+  nueva, 5.6% en el mismo parámetro: del mismo orden. Es el redondeo de sumas en bf16, no un error.
+
+## 5b. El primer kernel Triton: el escaneo
+
+Con las atómicas fuera, la GPU trabaja 15.7 de los 32 ms de la capa con 16 384 piezas (3.3 de 21 ms con 1 024): el
+resto del tiempo espera a que Python le mande los kernels, ~1 070 por ida y vuelta. La parte que más lanza es el
+escaneo de Hawkes y racha (8.5 ms con 1 024 piezas, 15 ms con 16 384), con ~300 operaciones chicas por capa.
+
+`_escaneo_kernel` (Triton) hace el escaneo entero en un kernel: un programa por fila, en bloques de 1 024 elementos
+con `tl.associative_scan` en la SRAM y un acarreo entre bloques. La vuelta es otro kernel del mismo código que corre
+de derecha a izquierda y además escribe dL/da_i = l_i S_{i−1}. De ~290 operaciones por capa quedan ~6.
+
+- Se usa en GPU cuando Triton está instalado (viene con PyTorch en Linux). Sin GPU o sin Triton, o dentro de
+  `torch.compile`, se usa el escaneo de PyTorch. `ASRN_TRITON=0` lo apaga.
+- Suma en otro orden que el árbol de PyTorch: la salida difiere en el redondeo (≤ 10⁻⁶ relativo). Ya no es igual bit
+  a bit; `medir_velocidad_v89.py` mide la diferencia y confirma que sin Triton sigue siendo igual bit a bit.
+- La prueba `test_escaneo_triton_igual_que_pytorch` corre el mismo kernel en CPU con el intérprete de Triton
+  (`TRITON_INTERPRET=1`): ida y vuelta, con varios bloques y acarreo.
+
+**Pendiente de medir en la A100.**
 ## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
 |---|---|---|
 | 1 (hecho) | Los 4 arreglos de la sección 3 + `medir_velocidad_v89.py` | Igual bit a bit; 1.05–1.21× en la A100 |
-| 1b | Vuelta de `w[i]` sin sumas atómicas (`_Tomar`) | Nueva corrida de `medir_velocidad_a100.ipynb` |
+| 1b (hecho) | Vuelta de `w[i]` sin sumas atómicas (`_Tomar`) | Capa 1.2–2.8×, modelo 1.6–2.0× en la A100 |
+| 1c | Kernel Triton del escaneo (sección 5b): ~290 operaciones → ~6 | Nueva corrida de `medir_velocidad_a100.ipynb` |
 | 2 | Kernel Triton de la **ida** de la atención por casilleros | Contra `_acumular` (en CPU con `TRITON_INTERPRET=1`, en la A100 de verdad); primero para evaluar y escribir |
 | 3 | Kernel de la **vuelta** (recalcula los puntajes como FlashAttention, sin guardarlos) | Gradientes contra la referencia; entrenar igual que antes |
-| 4 | Kernel del escaneo (`tl.associative_scan`): ~300 operaciones → 2 | Quita el costo fijo con textos cortos |
 | 5 | Opcional, decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |

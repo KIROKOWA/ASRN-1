@@ -74,6 +74,12 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torch.utils.checkpoint
 
+try:
+    import triton
+    import triton.language as tl
+except ImportError:                                 # sin Triton todo funciona igual, con PyTorch puro
+    triton = None
+
 dev = 'cuda' if torch.cuda.is_available() else 'cpu'
 
 _PROHIBIDO = -1e9
@@ -166,12 +172,75 @@ def _anteriores(sig, n, desde=1):
 
 
 def escaneo(a, b):
-    """S_i = a_i * S_{i-1} + b_i sobre la ultima dimension (ver _escaneo_ida). Con gradiente, la vuelta es otro
-    escaneo, de derecha a izquierda (_Escaneo): la ida da los mismos numeros y la vuelta usa ~3 veces menos
-    operaciones que derivar el arbol par-impar paso a paso (en GPU, cada operacion es un lanzamiento)."""
+    """S_i = a_i * S_{i-1} + b_i sobre la ultima dimension. Con gradiente, la vuelta es otro escaneo, de derecha a
+    izquierda (_Escaneo). En GPU con Triton, la ida y la vuelta son un kernel cada una (_escaneo_triton); si no, el
+    arbol par-impar de PyTorch (_escaneo_ida), ~140 operaciones por escaneo con 1 024 piezas."""
     if torch.is_grad_enabled() and (a.requires_grad or b.requires_grad):
         return _Escaneo.apply(*torch.broadcast_tensors(a, b))
+    if _usar_triton(a):
+        return _escaneo_triton(*torch.broadcast_tensors(a, b))
     return _escaneo_ida(a, b)
+
+
+def _usar_triton(x):
+    """Triton en GPU (o en CPU con su interprete, TRITON_INTERPRET=1, para probarlo), en 16 o 32 bits y fuera de
+    torch.compile (que arma sus propios kernels). ASRN_TRITON=0 lo apaga."""
+    return (triton is not None and os.environ.get('ASRN_TRITON', '1') != '0'
+            and (x.is_cuda or os.environ.get('TRITON_INTERPRET') == '1')
+            and x.dtype in (torch.float32, torch.bfloat16, torch.float16)
+            and not torch.compiler.is_compiling())
+
+
+if triton is not None:
+    @triton.jit
+    def _componer(a1, b1, a2, b2):
+        """Dos pasos seguidos de S -> a S + b son un solo paso: (a1, b1) y luego (a2, b2) = (a1 a2, a2 b1 + b2)."""
+        return a1 * a2, a2 * b1 + b2
+
+    @triton.jit
+    def _escaneo_kernel(A, B, S, SI, GA, N, VUELTA: tl.constexpr, BLOQUE: tl.constexpr):
+        """Una fila por programa, en bloques de BLOQUE elementos con lo acumulado del bloque anterior (acarreo);
+        dentro del bloque, tl.associative_scan en la SRAM. Las cuentas en 32 bits.
+          ida (VUELTA=False):  S_i = A_i S_{i-1} + B_i, con A = a y B = b
+          vuelta (VUELTA=True): de derecha a izquierda, l_i = a_{i+1} l_{i+1} + g_i (B = g): escribe dL/db = l en S
+                                y dL/da_i = l_i S_{i-1} en GA (SI = S de la ida)"""
+        base = tl.program_id(0).to(tl.int64) * N
+        pos = tl.arange(0, BLOQUE)
+        acarreo = tl.sum(tl.zeros([BLOQUE], tl.float32), 0)
+        for inicio in range(0, N, BLOQUE):
+            m = inicio + pos < N
+            if VUELTA:
+                p = N - 1 - (inicio + pos)
+                x = tl.load(A + base + p + 1, mask=m & (p + 1 < N), other=0.0).to(tl.float32)
+                x = tl.where(m, x, 1.0)
+                s_previo = tl.load(SI + base + p - 1, mask=m & (p >= 1), other=0.0).to(tl.float32)
+            else:
+                p = inicio + pos
+                x = tl.load(A + base + p, mask=m, other=1.0).to(tl.float32)
+            y = tl.load(B + base + p, mask=m, other=0.0).to(tl.float32)
+            pa, pb = tl.associative_scan((x, y), 0, _componer)
+            s = pa * acarreo + pb
+            if VUELTA:
+                tl.store(GA + base + p, s * s_previo, mask=m)
+            tl.store(S + base + p, s, mask=m)
+            acarreo = tl.sum(tl.where(pos == BLOQUE - 1, s, 0.0), 0)
+
+
+def _escaneo_triton(a, b, vuelta=False, S_ida=None):
+    """Ida: S. Vuelta (b = g, S_ida = S de la ida): (dL/da, dL/db). Todo (..., N), del tipo de a."""
+    N = a.shape[-1]
+    forma, tipo = a.shape, a.dtype
+    a2, b2 = a.reshape(-1, N).contiguous(), b.reshape(-1, N).contiguous()
+    filas = a2.shape[0]
+    S = torch.empty((filas, N), dtype=torch.float32, device=a.device)
+    SI = S_ida.reshape(-1, N).contiguous() if vuelta else S
+    GA = torch.empty_like(S) if vuelta else S
+    bloque = min(1024, triton.next_power_of_2(max(N, 16)))
+    if filas and N:
+        _escaneo_kernel[(filas,)](a2, b2, S, SI, GA, N, VUELTA=vuelta, BLOQUE=bloque)
+    if vuelta:
+        return GA.view(forma).to(tipo), S.view(forma).to(tipo)
+    return S.view(forma).to(tipo)
 
 
 class _Escaneo(torch.autograd.Function):
@@ -180,7 +249,7 @@ class _Escaneo(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, a, b):
-        S = _escaneo_ida(a, b)
+        S = _escaneo_triton(a, b) if _usar_triton(a) else _escaneo_ida(a, b)
         S = S.clone() if S is b else S
         ctx.save_for_backward(a, S)
         return S
@@ -188,6 +257,9 @@ class _Escaneo(torch.autograd.Function):
     @staticmethod
     def backward(ctx, g):
         a, S = ctx.saved_tensors
+        if _usar_triton(a):
+            ga, gb = _escaneo_triton(a, g, vuelta=True, S_ida=S)
+            return (ga if ctx.needs_input_grad[0] else None), (gb if ctx.needs_input_grad[1] else None)
         lam = _escaneo_ida(F.pad(a[..., 1:], (0, 1)).flip(-1), g.flip(-1)).flip(-1)
         ga = lam * F.pad(S[..., :-1], (1, 0)) if ctx.needs_input_grad[0] else None
         return ga, (lam if ctx.needs_input_grad[1] else None)

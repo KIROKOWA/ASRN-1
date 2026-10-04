@@ -311,6 +311,42 @@ def test_escaneo_igual_que_la_recurrencia():
     assert torch.autograd.gradcheck(v89.escaneo, (a, b))
 
 
+_PRUEBA_TRITON = r"""
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import torch, asrn_v89 as v89
+assert v89._usar_triton(torch.zeros(1))
+g = torch.Generator().manual_seed(0)
+for N in (1, 2, 5, 300, 2500):                           # 2500: varios bloques de 1024 con acarreo
+    a = torch.rand(3, 4, N, generator=g); b = torch.randn(3, 4, N, generator=g); a[..., ::7] = 0
+    ar, br = a.double().requires_grad_(), b.double().requires_grad_()
+    at, bt = a.clone().requires_grad_(), b.clone().requires_grad_()
+    w = torch.randn(3, 4, N, generator=g)
+    (v89._escaneo_ida(ar, br) * w.double()).sum().backward()
+    st = v89.escaneo(at, bt)
+    (st * w).sum().backward()
+    ga = ar.grad if ar.grad is not None else torch.zeros_like(ar)
+    assert torch.allclose(st.double(), v89._escaneo_ida(a.double(), b.double()), atol=1e-5), N
+    assert torch.allclose(at.grad.double(), ga, atol=1e-5) and torch.allclose(bt.grad.double(), br.grad, atol=1e-5), N
+with torch.no_grad():
+    assert torch.allclose(v89.escaneo(a, b).double(), v89._escaneo_ida(a.double(), b.double()), atol=1e-5)
+print('ok')
+"""
+
+
+def test_escaneo_triton_igual_que_pytorch():
+    """El kernel Triton del escaneo (ida y vuelta) da lo mismo que el arbol de PyTorch. Corre en CPU con el
+    interprete de Triton (TRITON_INTERPRET=1), que ejecuta el mismo kernel que la GPU."""
+    import subprocess
+    try:
+        import triton  # noqa: F401
+    except ImportError:
+        raise Saltada('Triton no esta instalado')
+    r = subprocess.run([sys.executable, '-c', _PRUEBA_TRITON, os.path.dirname(os.path.abspath(v89.__file__))],
+                       capture_output=True, text=True, env={**os.environ, 'TRITON_INTERPRET': '1'}, timeout=600)
+    assert r.returncode == 0 and r.stdout.strip().endswith('ok'), r.stderr[-3000:]
+
+
 def test_escaneo_memoria_lineal():
     por_elemento = []
     for N in (1024, 16384):

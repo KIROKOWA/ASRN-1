@@ -30,7 +30,7 @@ The full model stacks causal local blocks (short convolution + MLP) with ASRN la
 
 This is research code. We separate what has been measured from what has not.
 
-**Confirmed by automated tests (56 tests, CPU):**
+**Confirmed by automated tests (57 tests, CPU):**
 - Same function as previous versions: models saved by v85 and v87 load and produce identical outputs.
 - Gradient checkpointing (`'asrn'` / `'todo'` levels): identical loss and gradients; saved activation memory 631 MB → 175 MB → 94 MB on a d=256, 8-layer test model at L=1024.
 - Meta-device construction + `materializar()`: bit-identical to normal construction with the same seed, without ever holding the full model in one process.
@@ -129,7 +129,7 @@ validation loss) holds only the weights: load it with `cargar()`.
 ## Tests
 
 ```bash
-python test_asrn_v89.py            # all 56 (2 to 4 minutes on CPU)
+python test_asrn_v89.py            # all 57 (2 to 4 minutes on CPU)
 python test_asrn_v89.py fsdp       # only tests whose name contains "fsdp"
 python verificar_gpu_v89.py        # 7 GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile,
                                    #   GPU = CPU, causality, step-by-step generation
