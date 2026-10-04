@@ -126,8 +126,9 @@ python verificar_gpu_v89.py        # 7 GPU checks: bf16, checkpoint memory, FSDP
 
 **On a GPU (Google Colab, A100):** open `pruebas_gpu_a100.ipynb` in Colab and choose *Runtime → Run all*. It runs
 the tests and the GPU checks, measures memory and time against attention (FlashAttention and the naive N×N version),
-trains ASRN and a Transformer of the same size on a long-range copy task and on WikiText-103, and saves every number
-and plot in `resultados_gpu.zip`.
+trains ASRN and a Transformer of the same size on a long-range copy task and on WikiText-103 (two learning rates per
+model; the best one repeated with 3 seeds, reported as mean ± standard deviation), and saves every number and plot in
+`resultados_gpu.zip`.
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/pruebas_gpu_a100.ipynb)
 
