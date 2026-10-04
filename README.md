@@ -42,7 +42,7 @@ This is research code. We separate what has been measured from what has not.
 - Synthetic quotation task: the copy gate learns by itself to stop at the maximum quotation length in the data; the longest copied run drops from 63 to 10–11 tokens with default sampling and no inference-time knobs.
 - −44% saved activation memory per ASRN layer versus v85, same math.
 
-**Not yet tested:** GPU validation of this version (script included: `verificar_gpu_v89.py`), multi-GPU training, Long Range Arena, a speed/memory comparison of this version against a Transformer, and scaling curves. Earlier versions of the layer measured favorable speed against a Transformer at long context, but those numbers will be re-measured with this version before being reported.
+**Not yet tested:** GPU validation of this version (ready to run: the `pruebas_gpu_a100.ipynb` notebook and `verificar_gpu_v89.py`), multi-GPU training, Long Range Arena, a speed/memory comparison of this version against a Transformer, and scaling curves. Earlier versions of the layer measured favorable speed against a Transformer at long context, but those numbers will be re-measured with this version before being reported.
 
 ## Any model size
 
@@ -120,8 +120,16 @@ validation loss) holds only the weights: load it with `cargar()`.
 ```bash
 python test_asrn_v89.py            # all 55 (2 to 4 minutes on CPU)
 python test_asrn_v89.py fsdp       # only tests whose name contains "fsdp"
-python verificar_gpu_v89.py        # GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile
+python verificar_gpu_v89.py        # 7 GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile,
+                                   #   GPU = CPU, causality, step-by-step generation
 ```
+
+**On a GPU (Google Colab, A100):** open `pruebas_gpu_a100.ipynb` in Colab and choose *Runtime → Run all*. It runs
+the tests and the GPU checks, measures memory and time against attention (FlashAttention and the naive N×N version),
+trains ASRN and a Transformer of the same size on a long-range copy task and on WikiText-103, and saves every number
+and plot in `resultados_gpu.zip`.
+
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/pruebas_gpu_a100.ipynb)
 
 ## Files
 
@@ -130,6 +138,7 @@ python verificar_gpu_v89.py        # GPU checks: bf16, checkpoint memory, FSDP w
 | `asrn_v89.py` | The layer, the model, configuration, training, generation, FSDP, CLI |
 | `test_asrn_v89.py` | Test suite |
 | `verificar_gpu_v89.py` | GPU verification script |
+| `pruebas_gpu_a100.ipynb` | GPU notebook for Google Colab: checks, benchmarks against a Transformer, copy task, WikiText-103 |
 | `ARQUITECTURA.md`, `docs/` | How it works: diagrams and every formula of the layer |
 | `ASRN_v89_Whitepaper.md` | Technical report: math, memory analysis, experiments, limitations |
 | `experimento_cita_v87.py` | Synthetic quotation experiment |

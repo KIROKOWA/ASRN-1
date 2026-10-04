@@ -1,8 +1,8 @@
 # ASRN 1.0 (v89): tiempo propio, intensidad de Hawkes y respuesta no monótona para una recurrencia dispersa de memoria O(N)
 
 *Registro técnico. Código: `asrn_v89.py`; pruebas: `test_asrn_v89.py` (55: 30 de v87, 10 de v88, 5 de v89 y 10 de la
-revisión antes de publicar, sección 9); verificación en GPU: `verificar_gpu_v89.py`; experimento:
-`experimento_cita_v87.py`. Necesita PyTorch 2.9 o más nuevo y NumPy.*
+revisión antes de publicar, sección 9); verificación en GPU: `verificar_gpu_v89.py` y el cuaderno
+`pruebas_gpu_a100.ipynb`; experimento: `experimento_cita_v87.py`. Necesita PyTorch 2.9 o más nuevo y NumPy.*
 
 *Qué cambió en v89 y por qué: cualquier persona puede pedir el tamaño de modelo que quiera
 (`ConfigASRN.para_parametros('50m', V=...)` o `--parametros 50m`) en vez de elegir de una lista; la lista de tallas

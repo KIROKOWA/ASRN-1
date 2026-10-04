@@ -40,7 +40,7 @@ Es código de investigación. Separamos lo medido de lo que no se ha medido.
 - Tarea sintética de citas: la puerta aprende sola a cortar en el largo máximo de cita de los datos. La racha copiada más larga baja de 63 a 10–11 piezas con el muestreo por defecto, sin perillas al escribir.
 - −44% de memoria guardada por capa ASRN frente a v85, con la misma matemática.
 
-**Sin probar todavía:** esta versión en GPU (el script está incluido: `verificar_gpu_v89.py`), varias GPUs, Long Range Arena, la comparación de velocidad y memoria de esta versión contra Transformer, y las curvas de escalado. Versiones anteriores de la capa midieron buena velocidad contra Transformer con contexto largo; esos números se repetirán con esta versión antes de reportarlos.
+**Sin probar todavía:** esta versión en GPU (listo para correr: el cuaderno `pruebas_gpu_a100.ipynb` y `verificar_gpu_v89.py`), varias GPUs, Long Range Arena, la comparación de velocidad y memoria de esta versión contra Transformer, y las curvas de escalado. Versiones anteriores de la capa midieron buena velocidad contra Transformer con contexto largo; esos números se repetirán con esta versión antes de reportarlos.
 
 ## El tamaño que quieras
 
@@ -118,8 +118,16 @@ pérdida de validación) trae solo los pesos: se abre con `cargar()`.
 ```bash
 python test_asrn_v89.py            # las 55 (de 2 a 4 minutos en CPU)
 python test_asrn_v89.py fsdp       # solo las que tienen "fsdp" en el nombre
-python verificar_gpu_v89.py        # GPU: bf16, memoria del checkpoint, FSDP con NCCL, torch.compile
+python verificar_gpu_v89.py        # 7 comprobaciones en GPU: bf16, memoria del checkpoint, FSDP con NCCL,
+                                   #   torch.compile, GPU = CPU, causalidad, escribir paso a paso
 ```
+
+**En una GPU (Google Colab, A100):** abre `pruebas_gpu_a100.ipynb` en Colab y elige *Entorno de ejecución → Ejecutar
+todas*. Corre las pruebas y las comprobaciones de GPU, mide memoria y tiempo frente a la atención (con FlashAttention y
+la ingenua de N×N), entrena ASRN y un Transformer del mismo tamaño en una tarea de copia a larga distancia y en
+WikiText-103, y guarda todos los números y gráficas en `resultados_gpu.zip`.
+
+[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/pruebas_gpu_a100.ipynb)
 
 ## Archivos
 
@@ -128,6 +136,7 @@ python verificar_gpu_v89.py        # GPU: bf16, memoria del checkpoint, FSDP con
 | `asrn_v89.py` | La capa, el modelo, la configuración, entrenar, escribir, FSDP y la línea de comandos |
 | `test_asrn_v89.py` | Pruebas |
 | `verificar_gpu_v89.py` | Verificación en GPU |
+| `pruebas_gpu_a100.ipynb` | Cuaderno para Google Colab: comprobaciones en GPU, comparación con un Transformer, copia a larga distancia y WikiText-103 |
 | `ARQUITECTURA.md`, `docs/` | Cómo funciona: diagramas y todas las fórmulas de la capa |
 | `ASRN_v89_Whitepaper.md` | Reporte técnico: matemática, análisis de memoria, experimentos, limitaciones |
 | `experimento_cita_v87.py` | Experimento sintético de citas |

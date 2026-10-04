@@ -11,7 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Verificacion de ASRN 1.0 (v89) en GPU (por ejemplo, Google Colab). Correr con: python verificar_gpu_v89.py [--rapido]
+"""Verificacion de ASRN 1.0 (v89) en GPU (por ejemplo, Google Colab). Correr con:
+    python verificar_gpu_v89.py [--rapido] [--json resultados.json]
 
 Lo que las pruebas en CPU (test_asrn_v89.py) no pueden comprobar:
   1. bf16 en GPU: entrena una talla real ('30m') unos pasos sin NaN y la perdida baja
@@ -19,7 +20,14 @@ Lo que las pruebas en CPU (test_asrn_v89.py) no pueden comprobar:
   3. FSDP con NCCL (el backend de GPU) en 1 proceso: repartido = sin repartir, entrena, guarda y carga
      (con 1 GPU; repartir entre VARIAS GPUs necesita una maquina con varias y todavia no se ha probado)
   4. torch.compile en GPU: mismas cuentas que sin compilar (pendiente desde v87)
-Al final imprime un resumen PASA / FALLA. Sin GPU corre en CPU con tamanos chicos (solo para revisar el script)."""
+  5. GPU = CPU: el mismo modelo da la misma salida y el mismo gradiente en los dos (32 bits)
+  6. causalidad en GPU: cambiar las piezas futuras no cambia ninguna salida anterior
+  7. escribir paso a paso en GPU da lo mismo que procesar el texto entero
+Al final imprime un resumen PASA / FALLA (y lo guarda en --json, si se pide). Sin GPU corre en CPU con tamanos chicos
+(solo para revisar el script)."""
+import contextlib
+import copy
+import json
 import os
 import sys
 import tempfile
@@ -52,6 +60,37 @@ def prueba(nombre):
                 traceback.print_exc()
         return correr
     return deco
+
+
+def _texto_rep(B, L, V, semilla=0):
+    """Piezas al azar con un trozo repetido: casilleros llenos, sufijos exactos y 'vistos'."""
+    g = torch.Generator().manual_seed(semilla)
+    x = torch.randint(0, V, (B, L), generator=g)
+    x[:, L // 2:L // 2 + L // 4] = x[:, :L // 4]
+    return x
+
+
+def _activar(modelo, semilla=0):
+    """Saca de cero los parametros que arrancan sin efecto (confirmacion, sufijo, vistos, reloj, Hawkes, racha), para
+    que todas las partes de la capa cuenten en la comparacion."""
+    g = torch.Generator().manual_seed(semilla)
+    with torch.no_grad():
+        for c in modelo.largos:
+            for n, p in c.named_parameters():
+                if n in ('cq.weight', 'w_sufijo', 'w_vistos', 'g_conf.weight') or n in asrn._NUEVOS_V87:
+                    p.add_(torch.randn(p.shape, generator=g).to(p.device) * 0.3)
+    return modelo
+
+
+@contextlib.contextmanager
+def _sin_tf32():
+    """Cuentas de 32 bits completas: la GPU (A100) usa TF32 por defecto en las convoluciones, que redondea mas."""
+    antes = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = False
+    try:
+        yield
+    finally:
+        torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32 = antes
 
 
 def texto(n, V, semilla=0):
@@ -158,11 +197,70 @@ def p4():
     return f"logits dif {dif:.1e}, gradientes dif {peor:.1e}"
 
 
+@prueba("5. GPU = CPU: misma salida y mismo gradiente (32 bits)")
+def p5():
+    cfg = asrn.ConfigASRN(V=300, d=64, n_capas=4, chunk=16, n_bits=6)
+    m_cpu = _activar(asrn.crear_desde_config(cfg, semilla=1))
+    m_gpu = copy.deepcopy(m_cpu).to(disp)
+    x = _texto_rep(2, 400, cfg.V)
+    with _sin_tf32():
+        lc, lg = m_cpu(x), m_gpu(x.to(disp))
+        lc.square().mean().backward()
+        lg.square().mean().backward()
+    # un casillero es el signo de un numero: si uno cae justo en 0, CPU y GPU pueden redondearlo distinto y esa
+    # posicion copia de otro lado. Por eso se pide que coincida el 99% de las posiciones, no todas
+    dif = (lg.detach().cpu() - lc.detach()).abs().amax(-1)
+    iguales = (dif < 1e-3).float().mean().item()
+    gc = torch.cat([p.grad.flatten() for p in m_cpu.parameters() if p.grad is not None])
+    gg = torch.cat([p.grad.flatten().cpu() for p in m_gpu.parameters() if p.grad is not None])
+    rel = ((gg - gc).norm() / gc.norm()).item()
+    assert iguales >= 0.99, f"solo {100 * iguales:.1f}% de las posiciones coinciden"
+    assert rel < 1e-3, f"gradiente distinto: {rel:.1e}"
+    return (f"{100 * iguales:.1f}% de las posiciones iguales (dif max {dif.max():.1e}); gradiente: dif relativa "
+            f"{rel:.1e}" + ("" if GPU else " (sin GPU: compara CPU con CPU)"))
+
+
+@prueba("6. Causalidad en GPU: el futuro no cambia el pasado")
+def p6():
+    cfg = asrn.ConfigASRN(V=50, d=64, n_capas=4, chunk=8, n_bits=4)
+    m = _activar(asrn.crear_desde_config(cfg, semilla=2), 1).to(disp).eval()
+    x = _texto_rep(2, 513, cfg.V).to(disp)
+    g = torch.Generator().manual_seed(0)
+    peor = 0.0
+    with torch.no_grad(), _sin_tf32():
+        base = m(x)
+        for t in (0, 100, 255, 400, 511):
+            y = x.clone()
+            y[:, t + 1:] = torch.randint(0, cfg.V, (2, x.shape[1] - t - 1), generator=g).to(disp)
+            peor = max(peor, (m(y)[:, :t + 1] - base[:, :t + 1]).abs().max().item())
+    assert peor < 1e-4, peor
+    return f"dif max en el pasado {peor:.1e} (5 cortes, largo 513)"
+
+
+@prueba("7. Escribir paso a paso = texto entero en GPU")
+def p7():
+    cfg = asrn.ConfigASRN(V=60, d=64, n_capas=3, chunk=8, n_bits=4)
+    m = _activar(asrn.crear_desde_config(cfg, semilla=3), 2).to(disp).eval()
+    x0 = _texto_rep(2, 60, cfg.V)
+    with _sin_tf32():
+        sec, pasos = asrn.escribir(m, x0, n_nuevos=80, memoria_de_lo_ajeno=False, top_k=0, conservar_cita=False)
+        with torch.no_grad():
+            entero = m(sec[:, :-1].to(disp))[:, x0.shape[1] - 1:].cpu()
+    dif = (entero - pasos).abs().amax(-1)
+    iguales = (dif < 1e-3).float().mean().item()
+    assert iguales >= 0.99, f"solo {100 * iguales:.1f}% de los pasos coinciden (dif max {dif.max():.1e})"
+    return f"{100 * iguales:.1f}% de los 80 pasos iguales (dif max {dif.max():.1e})"
+
+
 if __name__ == '__main__':
     print(f"torch {torch.__version__} | {torch.cuda.get_device_name(0) if GPU else 'SIN GPU (solo revisa el script)'}")
-    for p in (p1, p2, p3, p4):
+    for p in (p1, p2, p3, p4, p5, p6, p7):
         p()
     print("\n=== RESUMEN ===")
     for nombre, ok, detalle in resultados:
         print(f"{'PASA ' if ok else 'FALLA'}  {nombre}: {detalle}")
+    if '--json' in sys.argv:
+        with open(sys.argv[sys.argv.index('--json') + 1], 'w') as f:
+            json.dump([{'prueba': n, 'resultado': 'PASA' if ok else 'FALLA', 'detalle': str(d or '')}
+                       for n, ok, d in resultados], f, indent=1, ensure_ascii=False)
     sys.exit(0 if all(ok for _, ok, _ in resultados) else 1)
