@@ -1377,6 +1377,32 @@ def pesos_completos(modelo):
     return {k: v.detach().cpu() for k, v in base.state_dict().items()}
 
 
+_PARTES_COMPILABLES = ('_phi', '_valores', '_contexto', '_repeticion', '_combinar')
+
+
+def compilar_partes(modelo):
+    """torch.compile por partes: cada bloque local y, en cada capa ASRN, sus partes chicas (hash, valores, reloj y
+    confirmacion, Hawkes y racha, puerta). Junta sus operaciones y conversiones de tipo en pocos kernels; la
+    atencion por casilleros y el escaneo siguen con sus kernels Triton (compilar el modelo entero los cambiaria por
+    las versiones de PyTorch). Mismas cuentas salvo el redondeo. Necesita PyTorch >= 2.14 (antes, Inductor falla
+    con este modelo). Devuelve el mismo modelo; llamarla dos veces no hace nada."""
+    base = _base(modelo)
+    if torch.__version__ < _TORCH_COMPILE_MINIMO:
+        raise RuntimeError(f"compilar_partes necesita PyTorch {_TORCH_COMPILE_MINIMO} o mas nuevo (hay "
+                           f"{torch.__version__}): antes, torch.compile falla con este modelo")
+    for m in base.modules():
+        if getattr(m, '_partes_compiladas', False):
+            continue
+        if isinstance(m, BloqueLocal):
+            m.forward = torch.compile(m.forward)
+            m._partes_compiladas = True
+        elif isinstance(m, CapaASRN):
+            for nombre in _PARTES_COMPILABLES:
+                setattr(m, nombre, torch.compile(getattr(m, nombre)))
+            m._partes_compiladas = True
+    return modelo
+
+
 def _base(modelo):
     """El modelo de verdad aunque venga envuelto por torch.compile."""
     return getattr(modelo, '_orig_mod', modelo)
@@ -1969,7 +1995,9 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
 
     Por paso: `acumular` lotes de `lote` ventanas de `largo` piezas. lr: calentamiento lineal (por defecto 2% de los
     pasos, maximo 2000) y coseno hasta lr_min (por defecto lr/10). precision: 'auto' (bf16 en GPU que lo soporta, fp16
-    con escalado si no, fp32 en CPU), 'fp32', 'bf16' o 'fp16'. Un paso con perdida NaN/inf se salta (mas de
+    con escalado si no, fp32 en CPU), 'fp32', 'bf16' o 'fp16'. compilar: False, 'partes' (compilar_partes: lo mas
+    rapido en GPU, necesita PyTorch >= 2.14) o True (el modelo entero; deja de usar los kernels Triton). Un paso con
+    perdida NaN/inf se salta (mas de
     `max_saltos` seguidos detiene todo). validacion: tensor 1D aparte, evaluado cada `evaluar_cada` pasos.
     guardar_en='modelo.pt': guarda cada `guardar_cada` pasos y al final (archivo que carga cargar() y que sirve para
     reanudar=), y el mejor en validacion en 'modelo.mejor.pt'. Ctrl+C guarda y termina. Devuelve el historial.
@@ -2042,7 +2070,14 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
     if compilar and torch.__version__ < _TORCH_COMPILE_MINIMO:
         registro(f"aviso: con PyTorch {torch.__version__}, torch.compile falla con este modelo (en CPU de "
                  f"2.6 a 2.13, y en una A100 con 2.11; en CPU funciona desde {_TORCH_COMPILE_MINIMO})")
-    adelante = torch.compile(base) if compilar else base
+    if compilar == 'partes':
+        if torch.__version__ >= _TORCH_COMPILE_MINIMO:
+            compilar_partes(base)
+        else:
+            registro("aviso: se sigue sin compilar")
+        adelante = base
+    else:
+        adelante = torch.compile(base) if compilar else base
     registro(f"ASRN 1.0 (v89): {base.num_parametros():,} parametros | {datos.numel():,} piezas | precision "
              f"{precision} | {lote * acumular * largo * n_proc:,} piezas por paso | {disp}"
              + (f" | repartido en {n_proc} procesos" if repartido else ""))
@@ -2175,7 +2210,8 @@ def _principal(args=None):
     a.add_argument('--calentamiento', type=int)
     a.add_argument('--decaimiento', type=float, default=0.1)
     a.add_argument('--precision', default='auto', choices=['auto', 'fp32', 'bf16', 'fp16'])
-    a.add_argument('--compilar', action='store_true')
+    a.add_argument('--compilar', nargs='?', const='partes', default=None, choices=['partes', 'todo'],
+                   help="torch.compile: 'partes' (sin valor; lo mas rapido en GPU) o 'todo' (el modelo entero)")
     a.add_argument('--evaluar_cada', type=int, default=500)
     a.add_argument('--guardar', default='modelo.pt')
     a.add_argument('--guardar_cada', type=int, default=1000)
@@ -2257,7 +2293,8 @@ def _principal(args=None):
     try:
         return entrenar(modelo, datos, validacion=val, largo=o.largo, lote=o.lote, pasos=o.pasos, lr=o.lr,
                         calentamiento=o.calentamiento, decaimiento=o.decaimiento, acumular=o.acumular,
-                        precision=o.precision, compilar=o.compilar, evaluar_cada=o.evaluar_cada,
+                        precision=o.precision, compilar={'partes': 'partes', 'todo': True}.get(o.compilar, False),
+                        evaluar_cada=o.evaluar_cada,
                         guardar_en=o.guardar, guardar_cada=o.guardar_cada, reanudar=o.reanudar, semilla=o.semilla)
     finally:
         if o.fsdp and dist.is_initialized():

@@ -28,7 +28,7 @@ El modelo completo apila bloques locales causales (convolución corta + capa den
 
 Es código de investigación. Separamos lo medido de lo que no se ha medido.
 
-**Confirmado con pruebas automáticas (59 pruebas, CPU):**
+**Confirmado con pruebas automáticas (60 pruebas, CPU):**
 - Misma función que las versiones anteriores: los modelos guardados con v85 y v87 cargan y dan exactamente la misma salida.
 - Checkpointing por niveles (`'asrn'` / `'todo'`): misma pérdida y mismos gradientes. La memoria guardada pasa de 631 MB a 175 MB y a 94 MB en un modelo de prueba (d=256, 8 capas, L=1024).
 - Creación en `meta` + `materializar()`: idéntico bit a bit a la creación normal con la misma semilla, sin tener nunca el modelo entero en un solo proceso.
@@ -92,8 +92,11 @@ pip install -r requirements.txt      # torch>=2.9 y numpy
 
 Necesita PyTorch 2.9 o más nuevo y NumPy (lo usa el guardado con el modelo repartido). Todas las pruebas pasan con
 PyTorch 2.14 y con 2.9 (donde la prueba de `torch.compile` se salta); con 2.6 a 2.8 fallan las de FSDP.
-`torch.compile` (`compilar=True`, `--compilar`) es opcional: en CPU solo funciona desde PyTorch 2.14 (de 2.6 a 2.13
-falla o se cae al compilar este modelo); en GPU no se ha probado.
+`torch.compile` es opcional y necesita PyTorch 2.14 (de 2.6 a 2.13 falla o se cae con este modelo). Lo más rápido
+en GPU es compilar por partes (`compilar='partes'`, `--compilar`, o `asrn.compilar_partes(modelo)`): los bloques
+locales y las partes chicas de cada capa, dejando los kernels Triton de la capa; en una A100 eso solo, en las capas,
+bajó el paso de entrenamiento 15%. `compilar=True` (`--compilar todo`) compila el modelo entero y deja de usar los
+kernels Triton.
 
 ## Uso rápido
 
@@ -132,7 +135,7 @@ pérdida de validación) trae solo los pesos: se abre con `cargar()`.
 ## Pruebas
 
 ```bash
-python test_asrn_v89.py            # las 59 (de 2 a 4 minutos en CPU)
+python test_asrn_v89.py            # las 60 (de 2 a 4 minutos en CPU)
 python test_asrn_v89.py fsdp       # solo las que tienen "fsdp" en el nombre
 python verificar_gpu_v89.py        # 7 comprobaciones en GPU: bf16, memoria del checkpoint, FSDP con NCCL,
                                    #   torch.compile, GPU = CPU, causalidad, escribir paso a paso

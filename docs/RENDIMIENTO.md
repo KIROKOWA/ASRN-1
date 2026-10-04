@@ -333,6 +333,30 @@ de un paso se adelanten mientras la GPU termina el anterior).
   conversiones de tipo (bf16 ↔ fp32, `aten::copy_`), ~21%; el resto se reparte entre las proyecciones, sumas y
   operaciones chicas del reloj, la puerta y Hawkes. Ya no hay un solo cuello de botella.
 
+## 5e. Sin cambiar el modelo: el paso entero y `torch.compile`
+
+Medido en la A100 de 40 GB con PyTorch 2.14 (`medir_velocidad_a100.ipynb`, parte 5), un paso de entrenamiento del
+modelo de 50 M con 1 024 × 32 piezas:
+
+| Parte (medida sola) | ms | del paso |
+|---|---|---|
+| Paso entero | 224 | 100% |
+| Vocabulario, salida y pérdida (igual en el Transformer) | 55 | 24% |
+| 9 bloques locales | 70 | 31% |
+| 8 capas ASRN | 138 | 61% |
+| Recorte y AdamW | 4 | 2% |
+| Transformer: paso entero | 158 | |
+
+(Medidas por separado suman más que el paso entero: cada una paga sus propias conversiones.) Entre todos los kernels,
+**las conversiones de tipo (`aten::copy_`, 1 020 llamadas) son el 21% del trabajo de la GPU**.
+
+- **`torch.compile` en las partes chicas de las capas ASRN** (hash, valores, reloj, Hawkes y racha, puerta): el paso
+  bajó de 224 a 191 ms (−15%), de ~147 mil a ~172 mil piezas por segundo. La atención por casilleros sigue con su
+  kernel Triton.
+- **Siguiente:** `asrn.compilar_partes(modelo)` (o `entrenar(..., compilar='partes')`, `--compilar`) compila además
+  los **bloques locales** (31% del paso, que no estaban compilados). Para comparar en igualdad, el Transformer de
+  referencia también se mide compilado. **A medir.**
+
 ## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
@@ -344,4 +368,5 @@ de un paso se adelanten mientras la GPU termina el anterior).
 | 3b (hecho) | Vuelta sin atómicas | Modelo ~146 mil piezas/s; más rápido que el Transformer desde 16 mil piezas |
 | — | Corrida completa del cuaderno con todo (`resultados_gpu/corrida_3/`) | Aprende igual (WikiText 57.0 contra 63.4); ~162 mil piezas/s; WikiText en 4.0 minutos (antes 12.7) |
 | 4 (hecho) | CUDA Graphs: el paso entero grabado (`PasoGrafado`, sección 5d) | Capa sola 7× con textos cortos; en entrenamiento no alcanza (la GPU ya está 95–98% ocupada) |
+| 5 | `torch.compile` por partes (`compilar_partes`, sección 5e) | Solo las capas: −15% del paso; con los bloques locales y contra el Transformer compilado, a medir |
 | 5 | Opcional, decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |

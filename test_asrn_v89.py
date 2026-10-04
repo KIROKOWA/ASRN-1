@@ -769,6 +769,29 @@ def test_torch_compile_un_solo_grafo_y_mismas_cuentas():
 # ASRN 1.0 (v89)
 # ================================================================================================================
 
+def test_compilar_partes_mismas_cuentas():
+    """compilar_partes (bloques locales y partes chicas de cada capa ASRN) da las mismas salidas y gradientes que sin
+    compilar, salvo el redondeo, y llamarla dos veces no compila de nuevo."""
+    if torch.__version__ < v89._TORCH_COMPILE_MINIMO:
+        raise Saltada(f'torch.compile necesita PyTorch {v89._TORCH_COMPILE_MINIMO} (hay {torch.__version__})')
+    ref = v89.crear_modelo(60, d=32, n_capas=3, semilla=0)
+    _mover_lo_nuevo(ref.largos)
+    comp = v89.crear_modelo(60, d=32, n_capas=3)
+    comp.load_state_dict(ref.state_dict())
+    v89.compilar_partes(comp)
+    forward = comp.bloques[0].forward
+    v89.compilar_partes(comp)
+    assert comp.bloques[0].forward is forward
+    x = _texto_con_repeticiones(2, 96, 60)
+    a, b = ref(x), comp(x)
+    assert torch.allclose(a, b, atol=1e-5), (a - b).abs().max()
+    a.square().mean().backward()
+    b.square().mean().backward()
+    for (n, p), q in zip(ref.named_parameters(), comp.parameters()):
+        if p.grad is not None:
+            assert torch.allclose(p.grad, q.grad, atol=1e-5, rtol=1e-3), n
+
+
 def test_config_valida_y_explica_errores():
     malas = [dict(V=1), dict(V=2 ** 24 + 1), dict(V=50, n_capas=1), dict(V=50, tablas_contexto=8),
              dict(V=50, tablas_contexto=0), dict(V=50, n_bits=31), dict(V=50, dropout=1.0), dict(V=50, d=0),
