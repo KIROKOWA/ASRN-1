@@ -28,7 +28,7 @@ El modelo completo apila bloques locales causales (convolución corta + capa den
 
 Es código de investigación. Separamos lo medido de lo que no se ha medido.
 
-**Confirmado con pruebas automáticas (58 pruebas, CPU):**
+**Confirmado con pruebas automáticas (59 pruebas, CPU):**
 - Misma función que las versiones anteriores: los modelos guardados con v85 y v87 cargan y dan exactamente la misma salida.
 - Checkpointing por niveles (`'asrn'` / `'todo'`): misma pérdida y mismos gradientes. La memoria guardada pasa de 631 MB a 175 MB y a 94 MB en un modelo de prueba (d=256, 8 capas, L=1024).
 - Creación en `meta` + `materializar()`: idéntico bit a bit a la creación normal con la misma semilla, sin tener nunca el modelo entero en un solo proceso.
@@ -42,18 +42,18 @@ Es código de investigación. Separamos lo medido de lo que no se ha medido.
 
 **Medido en una GPU A100 (detalle completo en [`resultados_gpu/`](resultados_gpu/LEEME.md)):**
 - En GPU da lo mismo que en CPU, respeta la causalidad, entrena en bf16 y FSDP con NCCL da lo mismo repartido.
-- Copiar desde lejos (2 corridas, 6 semillas): ASRN acierta 99.9% y, con textos 4 veces más largos de los que vio,
-  99.8% ± 0.3 y 95.5% ± 7.7. Con 16 veces varía mucho entre semillas (de 30% a 99.8%). El Transformer del mismo
-  tamaño no acierta nada con textos más largos.
-- WikiText-103 con los mismos datos (30 millones de piezas, ~44 millones de parámetros), en las 2 corridas:
-  perplejidad 56.8 y 57.2 de ASRN contra 63.8 y 63.4 del Transformer; con textos 4 veces más largos, ~53 contra
-  ~121–128. **Pero ASRN tarda 2.6 veces más** (7.4 contra 2.8 minutos; antes de acelerarlo, 4 veces); a igual tiempo
-  de cómputo no se ha medido.
+- Copiar desde lejos (3 corridas, 9 semillas): ASRN acierta 99.9–100% y, con textos 4 veces más largos de los que
+  vio, 99.8% ± 0.3, 95.5% ± 7.7 y 99.9% ± 0.2. Con 16 veces varía entre semillas (de 30% a 99.8%; 90.9% ± 9.4 en la
+  última corrida). El Transformer del mismo tamaño no acierta nada con textos más largos.
+- WikiText-103 con los mismos datos (30 millones de piezas, ~44 millones de parámetros), en las 3 corridas:
+  perplejidad 56.8, 57.2 y 57.0 de ASRN contra 63.8, 63.4 y 63.4 del Transformer; con textos 4 veces más largos, ~53
+  contra ~121–128. ASRN tarda **1.45 veces más** (4.0 contra 2.8 minutos; antes de acelerarlo, 12.7 minutos); a
+  igual tiempo de cómputo no se ha medido.
 - Velocidad (después de acelerarlo con kernels Triton, [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md)): un modelo de 50
-  millones entrena a ~146 mil piezas por segundo con cualquier largo de texto, 3.3 a 4.2 veces más que al principio.
-  **Es más rápido que el Transformer desde 16 mil piezas** (1.13 veces con 16 mil, 1.58 con 32 mil) y más lento con
-  textos cortos (1.25 veces con 4 mil, 1.4 con mil). Una capa sola es 17 veces más rápida que FlashAttention con 262
-  mil piezas (A100 de 40 GB).
+  millones entrena a ~162 mil piezas por segundo con cualquier largo de texto, 4.6 veces más que al principio.
+  **Es más rápido que el Transformer desde 16 mil piezas** (1.18 veces con 16 mil, 1.68 con 32 mil) y más lento con
+  textos cortos (1.24 veces con 4 mil, 1.41 con mil). Una capa sola es 20 veces más rápida que FlashAttention con 262
+  mil piezas (A100 de 80 GB).
 
 **Sin probar todavía:** varias GPUs, modelos grandes, comparación a igual tiempo de cómputo y contra otras
 arquitecturas lineales (Mamba, RWKV), Long Range Arena y las curvas de escalado.
@@ -132,7 +132,7 @@ pérdida de validación) trae solo los pesos: se abre con `cargar()`.
 ## Pruebas
 
 ```bash
-python test_asrn_v89.py            # las 58 (de 2 a 4 minutos en CPU)
+python test_asrn_v89.py            # las 59 (de 2 a 4 minutos en CPU)
 python test_asrn_v89.py fsdp       # solo las que tienen "fsdp" en el nombre
 python verificar_gpu_v89.py        # 7 comprobaciones en GPU: bf16, memoria del checkpoint, FSDP con NCCL,
                                    #   torch.compile, GPU = CPU, causalidad, escribir paso a paso

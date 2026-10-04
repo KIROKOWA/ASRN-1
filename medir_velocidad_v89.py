@@ -19,6 +19,8 @@
   3. Modelo de ~50 millones (32 768 piezas por paso, bf16): piezas por segundo, antes y ahora
   4. Donde se va el tiempo: cada parte de la capa por separado, cuantos kernels (programas de GPU) lanza una ida y
      vuelta, si la CPU tiene que esperar a la GPU (sincronizaciones) y los kernels que mas tardan
+Con CUDA Graph (asrn.PasoGrafado): el paso entero grabado, sin que Python lance kernel por kernel. Se mide tambien
+para el Transformer de referencia (el mismo de pruebas_gpu_a100.ipynb), para comparar en igualdad.
 Sin GPU corre en CPU con tamanos chicos (solo para revisar el script; sus numeros no sirven)."""
 import contextlib
 import json
@@ -29,6 +31,7 @@ import time
 import warnings
 
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -214,6 +217,99 @@ def medir(paso, repeticiones=5, calentamiento=2):
     return statistics.median(tiempos)
 
 
+def grabar(f, tensores_con_gradiente=(), calentar=3):
+    """f() grabada como CUDA Graph: la llama `calentar` veces sin grabar (en otra cola), la graba y devuelve la
+    funcion que la repite. Antes de grabar pone en None los gradientes de `tensores_con_gradiente`: dentro del grafo
+    la vuelta los asigna en vez de sumarlos."""
+    cola = torch.cuda.Stream()
+    cola.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(cola):
+        for _ in range(calentar):
+            f()
+    torch.cuda.current_stream().wait_stream(cola)
+    for t in tensores_con_gradiente:
+        t.grad = None
+    grafo = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(grafo):
+        f()
+    return grafo.replay
+
+
+def ocupacion(paso, segundos):
+    """Fraccion del paso en que la GPU esta trabajando: tiempo de sus kernels (una llamada, con el perfilador) entre
+    el tiempo del paso. Cerca de 1: el limite es la GPU. Bajo: la GPU espera a Python."""
+    if not GPU:
+        return float('nan')
+    from torch.profiler import ProfilerActivity, profile
+    with profile(activities=[ProfilerActivity.CUDA]) as prof:
+        paso()
+        sincronizar()
+    kernels = sum((getattr(e, 'device_time', None) or getattr(e, 'cuda_time', 0) or 0) for e in prof.events()
+                  if e.device_type == torch.autograd.DeviceType.CUDA)
+    return kernels / 1e6 / segundos
+
+
+def _rope_tablas(L, dh, disp_, base=10000.0):
+    inv = 1.0 / base ** (torch.arange(0, dh, 2, device=disp_, dtype=torch.float32) / dh)
+    ang = torch.outer(torch.arange(L, device=disp_, dtype=torch.float32), inv)
+    return ang.cos()[None, None], ang.sin()[None, None]
+
+
+def _rope(x, cos, sin):
+    x1, x2 = x[..., 0::2].float(), x[..., 1::2].float()
+    return torch.stack([x1 * cos - x2 * sin, x1 * sin + x2 * cos], -1).flatten(-2).type_as(x)
+
+
+class BloqueTransformer(nn.Module):
+    """El mismo bloque que el Transformer de pruebas_gpu_a100.ipynb: pre-norma, atencion causal con RoPE
+    (F.scaled_dot_product_attention: FlashAttention en A100) y capa densa de 4d."""
+
+    def __init__(self, d, cabezas):
+        super().__init__()
+        self.cabezas = cabezas
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.qkv, self.proy = nn.Linear(d, 3 * d, bias=False), nn.Linear(d, d, bias=False)
+        self.ff = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+
+    def forward(self, h):
+        B, L, d = h.shape
+        q, k, v = self.qkv(self.ln1(h)).view(B, L, 3, self.cabezas, d // self.cabezas).permute(2, 0, 3, 1, 4)
+        cos, sin = _rope_tablas(L, d // self.cabezas, h.device)
+        y = F.scaled_dot_product_attention(_rope(q, cos, sin), _rope(k, cos, sin), v, is_causal=True)
+        h = h + self.proy(y.transpose(1, 2).reshape(B, L, d))
+        return h + self.ff(self.ln2(h))
+
+
+class Transformer(nn.Module):
+    def __init__(self, V, d, n_capas, cabezas):
+        super().__init__()
+        self.emb = nn.Embedding(V, d)
+        self.bloques = nn.ModuleList([BloqueTransformer(d, cabezas) for _ in range(n_capas)])
+        self.ln_f = nn.LayerNorm(d)
+        self.head = nn.Linear(d, V, bias=False)
+        self.head.weight = self.emb.weight
+        for n, p in self.named_parameters():
+            if p.dim() >= 2:
+                residual = n.endswith(('proy.weight', 'ff.2.weight'))
+                nn.init.normal_(p, std=0.02 / (2 * n_capas) ** 0.5 if residual else 0.02)
+            elif n.endswith('bias'):
+                nn.init.zeros_(p)
+
+    def forward(self, x):
+        h = self.emb(x)
+        for b in self.bloques:
+            h = b(h)
+        return self.head(self.ln_f(h))
+
+
+def transformer_parecido(parametros, V, d, cabezas):
+    """El Transformer de ancho d con el numero de capas que mas se acerca a `parametros` (como el del cuaderno)."""
+    with torch.device('meta'):
+        por_capa = sum(p.numel() for p in BloqueTransformer(d, cabezas).parameters())
+    torch.manual_seed(0)
+    return Transformer(V, d, max(1, round((parametros - V * d - 2 * d) / por_capa)), cabezas)
+
+
 def texto_con_repeticiones(B, L, V, semilla=0):
     g = torch.Generator().manual_seed(semilla)
     x = torch.randint(0, V, (B, L), generator=g)
@@ -316,8 +412,8 @@ def una_capa():
     d = 512 if GPU else 64
     largos = ([1024, 4096, 16384] if RAPIDO else [1024, 4096, 16384, 65536, 262144]) if GPU else [256, 1024]
     filas = []
-    print(f"  {'largo':>8} {'antes':>10} {'sin Triton':>11} {'solo escaneo':>13} {'ahora':>10} {'mas rapido':>11}   "
-          f"memoria antes / ahora")
+    print(f"  {'largo':>8} {'antes':>10} {'sin Triton':>11} {'solo escaneo':>13} {'ahora':>10} {'con grafo':>10} "
+          f"{'mas rapido':>11}   memoria antes / ahora")
     for L in largos:
         x, E, h = entradas_capa(d, L)
         fila = {'largo': L}
@@ -331,10 +427,27 @@ def una_capa():
                 fila[nombre + '_ms'] = 1000 * medir(lambda: ida_y_vuelta_capa(capa, x, E, h))
             fila[nombre + '_gb'] = torch.cuda.max_memory_allocated() / 1e9 if GPU else float('nan')
             del capa
-        fila['veces'] = fila['antes_ms'] / fila['ahora_ms']
+        fila['grafo_ms'] = float('nan')
+        if GPU:                         # la misma ida y vuelta de 'ahora', grabada como CUDA Graph
+            capa = capa_movida(d)
+            Eg, hg = E.detach().clone().requires_grad_(), h.detach().clone().requires_grad_()
+
+            def f():
+                with torch.autocast('cuda', dtype=torch.bfloat16, cache_enabled=False):
+                    y = capa(Eg, hg, x)
+                y.float().square().mean().backward()
+            try:
+                fila['grafo_ms'] = 1000 * medir(grabar(f, [Eg, hg, *capa.parameters()]))
+            except Exception as e:      # si no se puede grabar, se anota por que y se sigue
+                fila['grafo_error'] = f'{type(e).__name__}: {e}'[:400]
+                print(f"  (CUDA Graph de la capa fallo: {fila['grafo_error']})")
+            del capa, f
+            torch.cuda.empty_cache()
+        fila['veces'] = fila['antes_ms'] / min(fila['ahora_ms'], fila['grafo_ms'] if fila['grafo_ms'] == fila['grafo_ms']
+                                               else float('inf'))
         filas.append(fila)
         print(f"  {L:>8} {fila['antes_ms']:8.1f}ms {fila['sin_triton_ms']:9.1f}ms {fila['solo_escaneo_ms']:11.1f}ms "
-              f"{fila['ahora_ms']:8.1f}ms "
+              f"{fila['ahora_ms']:8.1f}ms {fila['grafo_ms']:8.1f}ms "
               f"{fila['veces']:10.2f}x   {fila['antes_gb']:.2f} / {fila['ahora_gb']:.2f} GB")
     resultado['capa'] = {'d': d, 'lote': 1, 'filas': filas}
 
@@ -344,40 +457,62 @@ def una_capa():
 # ----------------------------------------------------------------------------------------------------------------
 
 def modelo_50m():
+    """Piezas por segundo de un paso de entrenamiento entero (ida, vuelta, recorte y AdamW), con 32 768 piezas por paso:
+    ASRN antes, ahora y ahora con CUDA Graph, y el Transformer de referencia sin y con CUDA Graph, todo en esta sesion.
+    'GPU ocupada': la fraccion del paso en que la GPU trabaja (baja = espera a Python)."""
     V = 32768 if GPU else 500
     cfg = asrn.ConfigASRN.para_parametros('50m', V=V) if GPU else asrn.ConfigASRN(V=V, d=32, n_capas=3)
     piezas = 32768 if GPU else 512
     largos = ([1024, 4096] if RAPIDO else [1024, 4096, 16384, 32768]) if GPU else [128]
+    cabezas = 9 if GPU else 4
+    variantes = ['antes', 'ahora', 'ahora_grafo', 'transformer', 'transformer_grafo']
     filas = []
-    print(f"  {'largo x lote':>14} {'antes':>14} {'solo escaneo':>14} {'ahora':>14} {'mas rapido':>11}")
+    print(f"  {'largo x lote':>14} " + ' '.join(f'{v:>18}' for v in variantes) + "   (piezas/s; GPU ocupada)")
     for L in largos:
         lote = piezas // L
         x = texto_con_repeticiones(lote, L + 1, V).to(disp)
+        entrada, salida = x[:, :-1].contiguous(), x[:, 1:].contiguous()
         fila = {'largo': L, 'lote': lote}
-        for nombre, modo in (('antes', contextlib.nullcontext()), ('solo_escaneo', solo_escaneo()),
-                             ('ahora', contextlib.nullcontext())):
-            m = asrn.crear_desde_config(cfg, semilla=0).to(disp).train()
-            if nombre == 'antes':
-                a_antes(m)
-            opt = asrn.crear_optimizador(m, 3e-4)
+        for nombre in variantes:
+            grafo = nombre.endswith('_grafo') and GPU
+            if nombre.startswith('transformer'):
+                m = transformer_parecido(asrn.crear_desde_config(cfg).num_parametros(), V, cfg.d, cabezas).to(disp)
+            else:
+                m = asrn.crear_desde_config(cfg, semilla=0).to(disp)
+                if nombre == 'antes':
+                    a_antes(m)
+            m.train()
+            try:
+                if grafo:
+                    opt = asrn.crear_optimizador(m, 3e-4, capturable=True)
+                    paso_g = asrn.PasoGrafado(m, opt, lote, L, precision='bf16', recorte=1.0)
 
-            def paso():
-                with autocast():
-                    lg = m(x[:, :-1])
-                F.cross_entropy(lg.float().reshape(-1, V), x[:, 1:].reshape(-1)).backward()
-                torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
-                opt.step()
-                opt.zero_grad(set_to_none=True)
-            with modo:
-                fila[nombre + '_piezas_s'] = piezas / medir(paso, repeticiones=3, calentamiento=2)
-            del m, opt, paso
+                    def paso():
+                        paso_g(entrada, salida)
+                else:
+                    opt = asrn.crear_optimizador(m, 3e-4)
+
+                    def paso():
+                        with autocast():
+                            lg = m(entrada)
+                        F.cross_entropy(lg.float().reshape(-1, V), salida.reshape(-1)).backward()
+                        torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
+                        opt.step()
+                        opt.zero_grad(set_to_none=True)
+                seg = medir(paso, repeticiones=3, calentamiento=5 if grafo else 2)
+                fila[nombre + '_piezas_s'] = piezas / seg
+                fila[nombre + '_gpu_ocupada'] = ocupacion(paso, seg)
+            except Exception as e:      # si no se puede grabar, se anota por que y se sigue
+                fila[nombre + '_piezas_s'] = fila[nombre + '_gpu_ocupada'] = float('nan')
+                fila[nombre + '_error'] = f'{type(e).__name__}: {e}'[:400]
+                print(f"  ({nombre} fallo: {fila[nombre + '_error']})")
+            del m, opt
+            paso = paso_g = None
             if GPU:
                 torch.cuda.empty_cache()
-        fila['veces'] = fila['ahora_piezas_s'] / fila['antes_piezas_s']
         filas.append(fila)
-        print(f"  {f'{L} x {lote}':>14} {fila['antes_piezas_s']:10,.0f} p/s {fila['solo_escaneo_piezas_s']:10,.0f} p/s "
-              f"{fila['ahora_piezas_s']:10,.0f} p/s "
-              f"{fila['veces']:10.2f}x")
+        print(f"  {f'{L} x {lote}':>14} " + ' '.join(
+            f"{fila[v + '_piezas_s']:9,.0f} ({100 * fila[v + '_gpu_ocupada']:3.0f}%)" for v in variantes))
     resultado['modelo'] = {'parametros': asrn.crear_desde_config(cfg).num_parametros(), 'piezas_por_paso': piezas,
                            'filas': filas}
 
