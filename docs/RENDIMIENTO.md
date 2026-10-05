@@ -498,6 +498,27 @@ gradientes contra 32 bits subía hasta 20 veces. Se dejó como estaba.
 **Falta medirlo en la GPU** (\`medir_velocidad_a100.ipynb\`). Compilado por partes, Inductor ya juntaba parte de estas
 conversiones, así que ahí la ganancia será menor que sin compilar.
 
+## 5i. Mejorar los bloques locales (calidad, no velocidad)
+
+Contra Mamba-2 y RWKV-7 (\`resultados_gpu/corrida_5/\`), RWKV-7 predice mejor WikiText (47.9 contra 56.5). La capa
+ASRN copia como ningún otro modelo; lo débil está en los bloques locales que van entre capas ASRN. En el modelo de
+44 M, cada bloque tiene 2.1 M de parámetros y **la mitad es una convolución densa (d × d × 4) que solo ve 4 piezas**;
+la capa densa tiene un ancho interno de 2d (el Transformer y RWKV usan 4d).
+
+Variantes en \`BloqueLocal\` (opciones de \`ConfigASRN\`; la receta final no cambia), cada una con **los mismos
+parámetros** (\`ConfigASRN.con_mismos_parametros\` ajusta el ancho de la capa densa):
+
+| Variante | Mezcla de piezas | Capa densa (d = 512) |
+|---|---|---|
+| ASRN (receta) | convolución densa, 4 piezas | GELU, ancho 1 024 |
+| canal | convolución por canal, 4 piezas | GELU, ancho 2 048 |
+| canal + puerta | convolución por canal | con puerta, ancho 1 360 |
+| memoria | por canal + memoria con olvido por canal (escalas de 1 a 1 024 piezas, con el escaneo de ASRN) | GELU, ancho 1 280 |
+| memoria + puerta | igual | con puerta, ancho 848 |
+
+Se miden con \`pruebas_gpu_a100.ipynb\` y \`BLOQUES = True\` (unos 40 minutos): velocidad, copia y WikiText con una
+semilla y la tasa de ASRN (3e-3). La que gane se confirma con 3 semillas.
+
 ## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
@@ -513,4 +534,5 @@ conversiones, así que ahí la ganancia será menor que sin compilar.
 | 6 (hecho) | Diseño sin código nuevo: una capa ASRN cada dos bloques (`largo_cada=2`), con los mismos parámetros (sección 5f) | Misma calidad (WikiText 57.06 contra 56.97; copia igual) y 16–18% más rápido: ~171 mil piezas/s sin compilar |
 | 6b (hecho) | "Cada 2" compilado por partes (sección 5f) | 214 908 piezas/s con 1 024: no llega a la meta de 215 mil (Transformer compilado: 271 307) |
 | 7 (hecho) | Cada tabla copia solo su parte del vector (`partir_valores`, sección 5g) | +2% (218 788 piezas/s con 1 024): no vale cambiar el modelo; queda como opción experimental |
+| 9 | Bloques locales mejores (sección 5i) | \`pruebas_gpu_a100.ipynb\` con \`BLOQUES = True\` |
 | 8 | Menos conversiones de tipo (sección 5h) | −43% de números convertidos por capa (contado en CPU); velocidad en GPU: `medir_velocidad_a100.ipynb` |

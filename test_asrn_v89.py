@@ -253,6 +253,51 @@ def test_rivales_lineales_nucleos_y_causalidad():
         assert abs(c.num_parametros() - 3e5) / 3e5 < 0.15, (tipo, c.num_parametros())
 
 
+def test_variantes_del_bloque_local():
+    """mezcla ('conv', 'canal', 'memoria') y ff_puerta: la formula de parametros es exacta, son causales, aprenden,
+    guardan y cargan; la memoria es su recurrencia m_t = f_t m_{t-1} + (1 - f_t) u_t; con_mismos_parametros queda a
+    menos de 1% del presupuesto."""
+    g = torch.Generator().manual_seed(0)
+    base = v89.ConfigASRN(V=300, d=64, n_capas=3)
+    for mezcla in v89._MEZCLAS:
+        for puerta in (False, True):
+            c = base.con(mezcla=mezcla, ff_puerta=puerta)
+            m = v89.crear_desde_config(c, semilla=0)
+            assert c.contar_parametros() == v89._contar_formula(c) == m.num_parametros(), (mezcla, puerta)
+            x = torch.randint(0, 300, (2, 50), generator=g)
+            y = m(x)
+            y.square().mean().backward()
+            assert all(torch.isfinite(p.grad).all() for p in m.parameters() if p.grad is not None)
+            with torch.no_grad():
+                x2 = x.clone()
+                x2[:, 30:] = (x2[:, 30:] + 1) % 300
+                assert (m(x2)[:, :30] - y[:, :30]).abs().max() < 1e-5, (mezcla, puerta)
+            with tempfile.TemporaryDirectory() as t:
+                f = os.path.join(t, 'm.pt')
+                v89.guardar(m, f)
+                m2 = v89.cargar(f, 'cpu')
+                c2 = v89.ConfigASRN.desde_modelo(m2)
+                assert torch.equal(m.eval()(x), m2(x)) and (c2.mezcla, c2.ff_puerta) == (mezcla, puerta)
+            v = base.con_mismos_parametros(mezcla=mezcla, ff_puerta=puerta)
+            assert abs(v.contar_parametros() - base.contar_parametros()) < 0.01 * base.contar_parametros()
+    b = v89.BloqueLocal(16, mezcla='memoria')
+    z = torch.randn(2, 20, 16, generator=g)
+    u, f = b.mem(z).chunk(2, dim=-1)
+    f = torch.sigmoid(f)
+    mem, salida = torch.zeros(2, 16), []
+    for t in range(20):
+        mem = f[:, t] * mem + (1 - f[:, t]) * u[:, t]
+        salida.append(mem)
+    assert (b._memoria(z) - b.mem_o(torch.stack(salida, 1))).abs().max() < 1e-5
+    for mal in (dict(mezcla='otra'), dict(ff_puerta=1)):
+        try:
+            base.con(**mal)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(mal)
+
+
 def test_lo_nuevo_cambia_la_salida_y_aprende():
     """Fuera del valor neutro, lo nuevo cambia la salida; en el valor neutro ya recibe gradiente (puede aprender)."""
     viejo, m = _par(chunk=8, n_bits=3)

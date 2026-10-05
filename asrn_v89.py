@@ -933,22 +933,63 @@ class CapaASRN(nn.Module):
 # El modelo de lenguaje
 # ----------------------------------------------------------------------------------------------------------------
 
-class BloqueLocal(nn.Module):
-    """Contexto local causal: convolucion sobre las k-1 palabras anteriores y la actual, mas una capa densa."""
+class _FFPuerta(nn.Module):
+    """Capa densa con puerta: (a * silu(g)) con a, g = entrada(h), y salida. ff = ancho de a (y de g)."""
 
-    def __init__(self, d, k=4, ff=128, dropout=0.0):
+    def __init__(self, d, ff):
         super().__init__()
-        self.k = k
-        self.ln1 = nn.LayerNorm(d)
-        self.conv = nn.Conv1d(d, d, k)
-        self.ln2 = nn.LayerNorm(d)
-        self.ff = nn.Sequential(nn.Linear(d, ff), nn.GELU(), nn.Linear(ff, d))
-        self.drop = nn.Dropout(dropout)
+        self.entrada = nn.Linear(d, 2 * ff)
+        self.salida = nn.Linear(ff, d)
 
     def forward(self, h):
-        z = self.ln1(h).transpose(1, 2)
-        z = self.conv(F.pad(z, (self.k - 1, 0))).transpose(1, 2)
-        h = h + self.drop(F.gelu(z))
+        a, g = self.entrada(h).chunk(2, dim=-1)
+        return self.salida(a * F.silu(g))
+
+
+_MEZCLAS = ('conv', 'canal', 'memoria')
+
+
+class BloqueLocal(nn.Module):
+    """Contexto local causal: convolucion sobre las k-1 palabras anteriores y la actual, mas una capa densa.
+
+    Variantes (las de por omision son la receta final; las otras se estan midiendo, docs/RENDIMIENTO.md):
+      mezcla='conv'     convolucion densa (d x d x k): la mitad de los parametros del bloque, para ver k piezas
+      mezcla='canal'    convolucion por canal (d x k): casi gratis; el presupuesto liberado va a la capa densa
+      mezcla='memoria'  'canal' mas una memoria con olvido por canal: m_t = f_t m_{t-1} + (1 - f_t) u_t, con u y f
+                        (en (0, 1), depende de la pieza) desde el estado. Cada canal arranca con su propia escala
+                        de tiempo, de 1 a 1 024 piezas en un espectro geometrico (como las tasas de Hawkes de la capa
+                        ASRN), asi el bloque ve mas alla de k piezas. Usa el mismo escaneo que la capa ASRN.
+      ff_puerta=True    capa densa con puerta (_FFPuerta) en vez de GELU"""
+
+    def __init__(self, d, k=4, ff=128, dropout=0.0, mezcla='conv', ff_puerta=False):
+        super().__init__()
+        assert mezcla in _MEZCLAS, mezcla
+        self.k, self.mezcla = k, mezcla
+        self.ln1 = nn.LayerNorm(d)
+        self.conv = nn.Conv1d(d, d, k, groups=1 if mezcla == 'conv' else d)
+        if mezcla == 'memoria':
+            self.mem = nn.Linear(d, 2 * d)                    # u y el olvido f
+            self.mem_o = nn.Linear(d, d, bias=False)
+            tau = torch.logspace(0, math.log10(1024), d)      # escalas de tiempo, de 1 a 1 024 piezas
+            with torch.no_grad():
+                self.mem.bias[d:] = torch.log(tau - 1 + 1e-3) # sigmoid(b) = 1 - 1/tau (aprox.)
+        self.ln2 = nn.LayerNorm(d)
+        self.ff = _FFPuerta(d, ff) if ff_puerta else nn.Sequential(nn.Linear(d, ff), nn.GELU(), nn.Linear(ff, d))
+        self.drop = nn.Dropout(dropout)
+
+    def _memoria(self, z):
+        """(B, L, d) -> (B, L, d): la memoria con olvido de cada canal, en 32 bits."""
+        u, f = self.mem(z).float().chunk(2, dim=-1)
+        f = torch.sigmoid(f)
+        m = escaneo(f.transpose(1, 2).contiguous(), ((1 - f) * u).transpose(1, 2).contiguous())
+        return self.mem_o(m.transpose(1, 2).to(z.dtype))
+
+    def forward(self, h):
+        z = self.ln1(h)
+        c = F.gelu(self.conv(F.pad(z.transpose(1, 2), (self.k - 1, 0))).transpose(1, 2))
+        if self.mezcla == 'memoria':
+            c = c + self._memoria(z)
+        h = h + self.drop(c)
         return h + self.drop(self.ff(self.ln2(h)))
 
 
@@ -975,7 +1016,9 @@ def _escalar_profundo(modulo, n_capas):
     f = 1.0 / (2 * n_capas) ** 0.5
     if isinstance(modulo, BloqueLocal):
         modulo.conv.weight.mul_(f)
-        modulo.ff[2].weight.mul_(f)
+        (modulo.ff.salida if isinstance(modulo.ff, _FFPuerta) else modulo.ff[2]).weight.mul_(f)
+        if modulo.mezcla == 'memoria':
+            modulo.mem_o.weight.mul_(f)
     else:
         modulo.o.weight.mul_(f)
 
@@ -988,12 +1031,12 @@ class ModeloASRN(nn.Module):
     'todo' tambien los bloques locales, 'no' (o False) nada. dropout: solo al entrenar (0 = receta original)."""
 
     def __init__(self, V, d=64, n_capas=2, largo_cada=1, ff=None, k=4, init_profundo=None, checkpoint=False,
-                 dropout=0.0, **opciones_capa):
+                 dropout=0.0, mezcla='conv', ff_puerta=False, **opciones_capa):
         super().__init__()
         assert n_capas >= 2 and largo_cada >= 1
         assert V <= 2 ** 24, "las firmas por numero de pieza son exactas hasta 2**24 piezas"
         self.config = dict(V=V, d=d, n_capas=n_capas, largo_cada=largo_cada, ff=ff or 2 * d, k=k, dropout=dropout,
-                           opciones_capa=dict(opciones_capa))
+                           mezcla=mezcla, ff_puerta=bool(ff_puerta), opciones_capa=dict(opciones_capa))
         self.n_capas, self.checkpoint = n_capas, checkpoint
         self.init_profundo = n_capas >= 8 if init_profundo is None else bool(init_profundo)
         self.pos_largo = [i for i in range(n_capas - 1) if i % largo_cada == 0]
@@ -1002,7 +1045,8 @@ class ModeloASRN(nn.Module):
         self.ln_f = nn.LayerNorm(d)
         self.head = nn.Linear(d, V, bias=False)
         self.head.weight = self.emb.weight
-        self.bloques = nn.ModuleList([BloqueLocal(d, k, ff or 2 * d, dropout) for _ in range(n_capas)])
+        self.bloques = nn.ModuleList([BloqueLocal(d, k, ff or 2 * d, dropout, mezcla, ff_puerta)
+                                      for _ in range(n_capas)])
         self.largos = nn.ModuleList([CapaASRN(d, dropout=dropout, **opciones_capa) for _ in self.pos_largo])
         if self.init_profundo:
             with torch.no_grad():
@@ -1067,7 +1111,8 @@ class ConfigASRN:
 
     Modelo: V (vocabulario), d (ancho), n_capas (bloques locales; hay una capa ASRN despues de cada `largo_cada`
     bloques, sin contar el ultimo), ff (capa densa del bloque; None = 2d), k (ventana de la convolucion local),
-    dropout, init_profundo (None = si n_capas >= 8), checkpoint ('no', 'asrn' o 'todo').
+    dropout, init_profundo (None = si n_capas >= 8), checkpoint ('no', 'asrn' o 'todo'), mezcla y ff_puerta (variantes
+    del bloque local, ver BloqueLocal).
     Capa ASRN: n_tablas, n_bits, afin_oculto, chunk, tablas_contexto, confirmar, sufijo, vistos, nodos_racha, racha_max,
     partir_valores (ver CapaASRN)."""
     V: int
@@ -1079,6 +1124,8 @@ class ConfigASRN:
     dropout: float = 0.0
     init_profundo: bool = None
     checkpoint: str = 'no'
+    mezcla: str = 'conv'
+    ff_puerta: bool = False
     n_tablas: int = 8
     n_bits: int = 14
     afin_oculto: int = 128
@@ -1124,6 +1171,10 @@ class ConfigASRN:
                 falla(f"{n} debe ser >= 1")
         if self.nodos_racha < 2:
             falla("nodos_racha debe ser >= 2")
+        if self.mezcla not in _MEZCLAS:
+            falla(f"mezcla={self.mezcla!r}: una de {', '.join(_MEZCLAS)} (ver BloqueLocal)")
+        if not isinstance(self.ff_puerta, bool):
+            falla(f"ff_puerta debe ser True o False (llego {self.ff_puerta!r})")
         if not isinstance(self.partir_valores, bool):
             falla(f"partir_valores debe ser True o False (llego {self.partir_valores!r})")
         if self.partir_valores and self.d % self.n_tablas:
@@ -1134,6 +1185,15 @@ class ConfigASRN:
     def con(self, **cambios):
         """Copia con algunos valores cambiados (y revisada): TALLAS['125m'].con(V=8000)."""
         return dataclasses.replace(self, **cambios)
+
+    def con_mismos_parametros(self, **cambios):
+        """Copia con `cambios` y el ancho de la capa densa (ff, multiplo de 8) que deja el total de parametros lo
+        mas cerca posible del de esta configuracion: para comparar variantes del bloque con el mismo presupuesto
+        (p. ej. cfg.con_mismos_parametros(mezcla='canal', ff_puerta=True))."""
+        objetivo = _contar_formula(self)
+        base = dataclasses.replace(self, **cambios)
+        return min((dataclasses.replace(base, ff=f) for f in range(8, 16 * base.d + 1, 8)),
+                   key=lambda c: abs(_contar_formula(c) - objetivo))
 
     def opciones_capa(self):
         return {n: getattr(self, n) for n in _OPCIONES_CAPA}
@@ -1159,7 +1219,8 @@ class ConfigASRN:
         """Desde el diccionario 'config' que guardan guardar() y entrenar() (sin cargar los pesos)."""
         ff = None if c['ff'] == 2 * c['d'] else c['ff']
         return cls(V=c['V'], d=c['d'], n_capas=c['n_capas'], largo_cada=c['largo_cada'], ff=ff, k=c['k'],
-                   dropout=c.get('dropout', 0.0), **extra, **{**ConfigASRN(V=2).opciones_capa(), **c['opciones_capa']})
+                   dropout=c.get('dropout', 0.0), mezcla=c.get('mezcla', 'conv'),
+                   ff_puerta=c.get('ff_puerta', False), **extra, **{**ConfigASRN(V=2).opciones_capa(), **c['opciones_capa']})
 
     @classmethod
     def para_parametros(cls, objetivo, V, **fijos):
@@ -1181,7 +1242,8 @@ class ConfigASRN:
         de entrada y la salida son la misma matriz: se cuenta una vez)."""
         with torch.device('meta'):
             m = ModeloASRN(self.V, self.d, self.n_capas, self.largo_cada, self.ff, self.k,
-                           init_profundo=False, dropout=self.dropout, **self.opciones_capa())
+                           init_profundo=False, dropout=self.dropout, mezcla=self.mezcla, ff_puerta=self.ff_puerta,
+                           **self.opciones_capa())
         total = m.num_parametros()
         if not desglose:
             return total
@@ -1238,7 +1300,10 @@ def _contar_formula(cfg):
     """El mismo numero que cfg.contar_parametros(), con una formula (sin armar el modelo): para buscar entre miles de
     formas al instante. La prueba test_formula_de_parametros_exacta la compara con el conteo real."""
     d, V, ff, k = cfg.d, cfg.V, cfg.ff or 2 * cfg.d, cfg.k
-    bloque = 2 * d + (k * d * d + d) + 2 * d + (d * ff + ff + ff * d + d)
+    conv = k * d * d + d if cfg.mezcla == 'conv' else k * d + d
+    memoria = (d * 2 * d + 2 * d) + d * d if cfg.mezcla == 'memoria' else 0
+    densa = (d * 2 * ff + 2 * ff) + (ff * d + d) if cfg.ff_puerta else (d * ff + ff + ff * d + d)
+    bloque = 2 * d + conv + memoria + 2 * d + densa
     T, Tc, nb, m = cfg.n_tablas, cfg.tablas_contexto, cfg.n_bits, max(8, cfg.afin_oculto // 2)
     capa = ((d * m + m) + (m * (T - Tc) * nb + (T - Tc) * nb)            # hash de palabra sola
             + (2 * d * m + m) + (m * Tc * nb + Tc * nb)                   # hash de contexto
@@ -1312,7 +1377,7 @@ def crear_desde_config(cfg, semilla=None, dispositivo=None):
         cfg = TALLAS[cfg]
     cfg.validar()
     kw = dict(ff=cfg.ff, k=cfg.k, init_profundo=cfg.init_profundo, checkpoint=cfg.checkpoint, dropout=cfg.dropout,
-              **cfg.opciones_capa())
+              mezcla=cfg.mezcla, ff_puerta=cfg.ff_puerta, **cfg.opciones_capa())
     if dispositivo is not None and torch.device(dispositivo).type == 'meta':
         with torch.device('meta'):
             return ModeloASRN(cfg.V, cfg.d, cfg.n_capas, cfg.largo_cada, **kw)
@@ -1368,7 +1433,8 @@ def inicializar(modelo, semilla=0):
             del emb
             nn.Linear(d, V, bias=False)                   # la salida consume azar aunque luego se ata a emb
             for blq in base.bloques:
-                nuevo = BloqueLocal(d, c['k'], c['ff'], c['dropout'])
+                nuevo = BloqueLocal(d, c['k'], c['ff'], c['dropout'], c.get('mezcla', 'conv'),
+                                    c.get('ff_puerta', False))
                 if base.init_profundo:
                     with torch.no_grad():
                         _escalar_profundo(nuevo, n)
@@ -1804,7 +1870,8 @@ def cargar(archivo, dispositivo=None, confiar=False):
         raise ValueError(f"{archivo}: no es un modelo guardado con guardar() o entrenar() de ASRN")
     c = dict(r['config'])
     m = ModeloASRN(c['V'], c['d'], c['n_capas'], c['largo_cada'], c['ff'], c['k'], init_profundo=False,
-                   dropout=c.get('dropout', 0.0), **c['opciones_capa'])
+                   dropout=c.get('dropout', 0.0), mezcla=c.get('mezcla', 'conv'), ff_puerta=c.get('ff_puerta', False),
+                   **c['opciones_capa'])
     _cargar_pesos(m, r['pesos'])
     return m.to(dispositivo or dev).eval()
 
@@ -2289,6 +2356,8 @@ def _principal(args=None):
     a.add_argument('--largo_cada', type=int)
     a.add_argument('--partir_valores', action='store_true', default=None,
                    help='cada tabla copia solo su parte del vector (mas rapido; no es la receta final)')
+    a.add_argument('--mezcla', choices=_MEZCLAS, help="bloque local: 'conv' (receta final), 'canal' o 'memoria'")
+    a.add_argument('--ff_puerta', action='store_true', default=None, help='bloque local: capa densa con puerta')
     a.add_argument('--dropout', type=float)
     a.add_argument('--checkpoint', nargs='?', const='asrn', default='no', choices=['no', 'asrn', 'todo'],
                    help="menos memoria, algo mas lento: 'asrn' (solo con --checkpoint) o 'todo'")
@@ -2340,7 +2409,8 @@ def _principal(args=None):
         if o.reanudar:
             ignoradas = [n for n, v in (('--V', o.V), ('--parametros', o.parametros), ('--talla', o.talla),
                                         ('--ancho', o.d), ('--capas', o.capas), ('--largo_cada', o.largo_cada),
-                                        ('--partir_valores', o.partir_valores), ('--dropout', o.dropout))
+                                        ('--partir_valores', o.partir_valores), ('--mezcla', o.mezcla),
+                                        ('--ff_puerta', o.ff_puerta), ('--dropout', o.dropout))
                          if v is not None]
             if ignoradas:
                 aviso(f"aviso: al reanudar, el modelo sale del archivo; se ignoran {', '.join(ignoradas)}")
@@ -2354,15 +2424,17 @@ def _principal(args=None):
                 a.error('--V es obligatorio (o --talla, o --reanudar)')
             if o.parametros:
                 fijos = {k: v for k, v in dict(d=o.d, n_capas=o.capas, largo_cada=o.largo_cada,
-                                               partir_valores=o.partir_valores).items() if v is not None}
+                                               partir_valores=o.partir_valores, mezcla=o.mezcla,
+                                               ff_puerta=o.ff_puerta).items() if v is not None}
                 cfg = ConfigASRN.para_parametros(o.parametros, o.V, **fijos)
-                o.d = o.capas = o.largo_cada = o.partir_valores = None
+                o.d = o.capas = o.largo_cada = o.partir_valores = o.mezcla = o.ff_puerta = None
                 aviso(f"configuracion para {o.parametros}: d={cfg.d}, capas={cfg.n_capas}, "
                       f"{cfg.contar_parametros():,} parametros")
             else:
                 cfg = TALLAS[o.talla] if o.talla else ConfigASRN(V=o.V, d=256, n_capas=8)
             cambios = {k: v for k, v in dict(V=o.V, d=o.d, n_capas=o.capas, largo_cada=o.largo_cada,
-                                             partir_valores=o.partir_valores, dropout=o.dropout, checkpoint=o.checkpoint).items() if v is not None}
+                                             partir_valores=o.partir_valores, mezcla=o.mezcla, ff_puerta=o.ff_puerta,
+                                             dropout=o.dropout, checkpoint=o.checkpoint).items() if v is not None}
             cfg = cfg.con(**cambios)
 
         datos = leer_piezas(o.datos)
