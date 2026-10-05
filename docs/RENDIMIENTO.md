@@ -473,40 +473,40 @@ memoria (−32%).
 
 ## 5h. Menos conversiones de tipo
 
-En el paso de entrenamiento sin compilar, \`aten::copy_\` (sobre todo pasar de 32 a 16 bits y de vuelta) era el 21% del
-trabajo de la GPU. Con autocast, cada multiplicación convierte su entrada a 16 bits por su cuenta: la misma \`E\` se
+En el paso de entrenamiento sin compilar, `aten::copy_` (sobre todo pasar de 32 a 16 bits y de vuelta) era el 21% del
+trabajo de la GPU. Con autocast, cada multiplicación convierte su entrada a 16 bits por su cuenta: la misma `E` se
 convertía tres veces por capa, el estado normalizado otras tres, y cada conversión tiene otra en la vuelta.
 
 Cambios, con las mismas cuentas:
 
-- **\`_phi_y_valores\`**: la primera capa del hash de palabra y los valores leen \`E\` en una sola multiplicación (cada
-  número sale con el mismo redondeo, solo en otra columna). \`v(E_{t+1})\` es \`v(E)\` desplazado una pieza. \`E\` se
-  convierte a 16 bits una vez, y \`[palabra, anterior]\` para el hash de contexto se arma con \`E\` ya convertida
+- **`_phi_y_valores`**: la primera capa del hash de palabra y los valores leen `E` en una sola multiplicación (cada
+  número sale con el mismo redondeo, solo en otra columna). `v(E_{t+1})` es `v(E)` desplazado una pieza. `E` se
+  convierte a 16 bits una vez, y `[palabra, anterior]` para el hash de contexto se arma con `E` ya convertida
   (convertir y juntar da los mismos bits que juntar y convertir).
-- **\`_contexto\`**: \`cq\`, \`ck\` y el reloj en una sola multiplicación, con el estado normalizado convertido una vez.
-- **La puerta \`g(h)\`** (un número por pieza) se calcula en 32 bits: así \`h\` no se copia entera a 16 bits ni su
+- **`_contexto`**: `cq`, `ck` y el reloj en una sola multiplicación, con el estado normalizado convertido una vez.
+- **La puerta `g(h)`** (un número por pieza) se calcula en 32 bits: así `h` no se copia entera a 16 bits ni su
   gradiente de vuelta. Es más precisa que antes.
 
 Contado en CPU (una capa, d = 576, ida y vuelta en bf16): de 15 954 a **9 032 números convertidos por pieza (−43%)** y
 de 81 a 56 conversiones. Las salidas son las de antes salvo el redondeo (en 32 bits, ~1e-7; los modelos de v85 y v87
 cargan con esa diferencia).
 
-Un intento descartado: partir el hash de contexto en \`W_a E_t + W_b E_{t-1}\` (un producto de \`E\` desplazado) ahorraba
+Un intento descartado: partir el hash de contexto en `W_a E_t + W_b E_{t-1}` (un producto de `E` desplazado) ahorraba
 un poco más, pero redondea cada mitad por separado; en bf16, cerca de cero, eso cambiaba casilleros y el error de los
 gradientes contra 32 bits subía hasta 20 veces. Se dejó como estaba.
 
-**Falta medirlo en la GPU** (\`medir_velocidad_a100.ipynb\`). Compilado por partes, Inductor ya juntaba parte de estas
+**Falta medirlo en la GPU** (`medir_velocidad_a100.ipynb`). Compilado por partes, Inductor ya juntaba parte de estas
 conversiones, así que ahí la ganancia será menor que sin compilar.
 
 ## 5i. Mejorar los bloques locales (calidad, no velocidad)
 
-Contra Mamba-2 y RWKV-7 (\`resultados_gpu/corrida_5/\`), RWKV-7 predice mejor WikiText (47.9 contra 56.5). La capa
+Contra Mamba-2 y RWKV-7 (`resultados_gpu/corrida_5/`), RWKV-7 predice mejor WikiText (47.9 contra 56.5). La capa
 ASRN copia como ningún otro modelo; lo débil está en los bloques locales que van entre capas ASRN. En el modelo de
 44 M, cada bloque tiene 2.1 M de parámetros y **la mitad es una convolución densa (d × d × 4) que solo ve 4 piezas**;
 la capa densa tiene un ancho interno de 2d (el Transformer y RWKV usan 4d).
 
-Variantes en \`BloqueLocal\` (opciones de \`ConfigASRN\`; la receta final no cambia), cada una con **los mismos
-parámetros** (\`ConfigASRN.con_mismos_parametros\` ajusta el ancho de la capa densa):
+Variantes en `BloqueLocal` (opciones de `ConfigASRN`; la receta final no cambia), cada una con **los mismos
+parámetros** (`ConfigASRN.con_mismos_parametros` ajusta el ancho de la capa densa):
 
 | Variante | Mezcla de piezas | Capa densa (d = 512) |
 |---|---|---|
@@ -516,8 +516,31 @@ parámetros** (\`ConfigASRN.con_mismos_parametros\` ajusta el ancho de la capa d
 | memoria | por canal + memoria con olvido por canal (escalas de 1 a 1 024 piezas, con el escaneo de ASRN) | GELU, ancho 1 280 |
 | memoria + puerta | igual | con puerta, ancho 848 |
 
-Se miden con \`pruebas_gpu_a100.ipynb\` y \`BLOQUES = True\` (unos 40 minutos): velocidad, copia y WikiText con una
+Se miden con `pruebas_gpu_a100.ipynb` y `BLOQUES = True` (unos 40 minutos): velocidad, copia y WikiText con una
 semilla y la tasa de ASRN (3e-3). La que gane se confirma con 3 semillas.
+
+**Primera medición** (`resultados_gpu/bloques_1/`, A100 de 80 GB, PyTorch 2.11, una semilla, tasa 3e-3):
+
+| Variante | WikiText 1 024 | WikiText 4 096 | Copia 1 024 / 4 096 / 16 384 | Piezas/s (50 M, 1 024) |
+|---|---|---|---|---|
+| ASRN (receta) | 56.24 | 52.32 | 100% / 100% / 99.2% | 175 145 |
+| canal | 56.03 | 52.02 | 100% / 99.6% / 76.9% | 172 663 |
+| canal + puerta | 58.74 | 54.65 | 99.9% / 86.8% / 23.8% | 165 334 |
+| **memoria** | **53.06** | **49.21** | 100% / **35.4%** / **2.7%** | 145 478 |
+| memoria + puerta | 53.96 | 50.06 | 100% / 62.6% / 20.4% | 142 371 |
+
+(RWKV-7 en la quinta corrida: 47.87. ASRN da 56.24, igual que la semilla 0 de la quinta corrida: la medición se
+repite.)
+
+- **La memoria con olvido mejora la perplejidad 5.7%** (56.2 → 53.1), también con textos 4 veces más largos.
+- **Pero rompe la copia con textos más largos que los de entrenamiento** (35% con 4 096 y 3% con 16 384, contra
+  100% y 99%); con 1 024 copia perfecto. Causa probable: sus escalas de tiempo llegan a 1 024 piezas, el largo de
+  entrenamiento, y con textos más largos el estado de la memoria toma valores que nunca vio. Es una sola semilla.
+- Convolución por canal con la capa densa más ancha: igual que la receta. La capa densa con puerta empeora.
+- La memoria cuesta 17% de velocidad.
+
+Siguiente prueba: memoria con escalas de tiempo más cortas, para que su estado sea el mismo a cualquier largo y la
+memoria larga quede a cargo de la capa ASRN.
 
 ## 6. Plan
 
@@ -534,5 +557,5 @@ semilla y la tasa de ASRN (3e-3). La que gane se confirma con 3 semillas.
 | 6 (hecho) | Diseño sin código nuevo: una capa ASRN cada dos bloques (`largo_cada=2`), con los mismos parámetros (sección 5f) | Misma calidad (WikiText 57.06 contra 56.97; copia igual) y 16–18% más rápido: ~171 mil piezas/s sin compilar |
 | 6b (hecho) | "Cada 2" compilado por partes (sección 5f) | 214 908 piezas/s con 1 024: no llega a la meta de 215 mil (Transformer compilado: 271 307) |
 | 7 (hecho) | Cada tabla copia solo su parte del vector (`partir_valores`, sección 5g) | +2% (218 788 piezas/s con 1 024): no vale cambiar el modelo; queda como opción experimental |
-| 9 | Bloques locales mejores (sección 5i) | \`pruebas_gpu_a100.ipynb\` con \`BLOQUES = True\` |
+| 9 | Bloques locales mejores (sección 5i) | `pruebas_gpu_a100.ipynb` con `BLOQUES = True` |
 | 8 | Menos conversiones de tipo (sección 5h) | −43% de números convertidos por capa (contado en CPU); velocidad en GPU: `medir_velocidad_a100.ipynb` |

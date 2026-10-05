@@ -11,8 +11,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Pruebas de ASRN 1.0 (v89). Correr con: python test_asrn_v89.py [parte_del_nombre ...]  (usa asrn_v85.py y
-asrn_v87.py, que estan en versiones_anteriores/)
+"""Pruebas de ASRN 1.0 (v89). Correr desde la carpeta del repositorio con:
+    python pruebas/test_asrn_v89.py [parte_del_nombre ...]
+(usa asrn_v85.py y asrn_v87.py, que estan en pruebas/versiones_anteriores/, y experimentos/rivales_lineales.py)
 
 Incluye todas las pruebas de v87 (corridas contra v89), las nuevas de ASRN 1.0 (configuracion, tallas, inicializar
 en meta, checkpoint por niveles y FSDP con 2 procesos en CPU) y las de la revision antes de publicar (casos limite,
@@ -32,7 +33,9 @@ import tempfile
 import torch
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
-for _ruta in (_AQUI, os.path.join(_AQUI, 'versiones_anteriores')):      # v89 y las versiones con que se compara
+_RAIZ = os.path.dirname(_AQUI)
+for _ruta in (_RAIZ, os.path.join(_AQUI, 'versiones_anteriores'), os.path.join(_RAIZ, 'experimentos')):
+    # v89 (en la raiz), las versiones con que se compara y los rivales de costo lineal
     if _ruta not in sys.path:
         sys.path.insert(0, _ruta)
 
@@ -60,7 +63,7 @@ def _par(V=60, d=32, n_capas=3, semilla=1, **kw):
     """El mismo modelo en v85 y en v89 (mismos pesos; los nuevos de v89 en su valor inicial)."""
     viejo = v85.crear_modelo(V=V, d=d, n_capas=n_capas, semilla=semilla, **kw)
     _abrir(viejo.largos)
-    nuevo = v89.ModeloASRN(V, d, n_capas, **kw)
+    nuevo = v89.ModeloASRN(V, d, n_capas, **{'largo_cada': 1, **kw})    # v85 pone una capa ASRN tras cada bloque
     v89._cargar_pesos(nuevo, viejo.state_dict())
     return viejo, nuevo
 
@@ -172,46 +175,6 @@ def test_escribir_paso_a_paso_igual_que_entero():
         assert (entero - pasos).abs().max() < TOL, (mover, (entero - pasos).abs().max())
 
 
-def test_partir_valores_escribir_causal_y_config():
-    """partir_valores (cada tabla copia solo su parte del vector): escribir paso a paso da lo mismo que el texto
-    entero, el futuro no cambia el pasado, cambia la salida respecto a la receta final con los mismos pesos, guarda
-    y carga, y la configuracion pide d multiplo de n_tablas."""
-    V = 60
-    for kw in (dict(chunk=8, n_bits=3), {}):
-        m = v89.crear_modelo(V, d=32, n_capas=3, semilla=0, partir_valores=True, **kw)
-        _abrir(m.largos)
-        _mover_lo_nuevo(m.largos)
-        m.eval()
-        x0 = _texto_con_repeticiones(2, 40, V)
-        sec, pasos = v89.escribir(m, x0, n_nuevos=60, memoria_de_lo_ajeno=False, top_k=0)
-        with torch.no_grad():
-            entero = m(sec[:, :-1])[:, 40 - 1:]
-            assert (entero - pasos).abs().max() < TOL, (kw, (entero - pasos).abs().max())
-            x = sec[:, :80]
-            base = m(x)
-            for t in (0, 30, 60):
-                y = x.clone()
-                y[:, t + 1:] = torch.randint(0, V, (2, 80 - t - 1), generator=torch.Generator().manual_seed(t))
-                assert (m(y)[:, :t + 1] - base[:, :t + 1]).abs().max() < 1e-5, (kw, t)
-            entera = v89.crear_modelo(V, d=32, n_capas=3, semilla=0, **kw)
-            entera.load_state_dict(m.state_dict())           # los mismos parametros: solo cambia que se copia
-            entera.eval()
-            assert (entera(x) - base).abs().max() > 1e-4
-    cfg = v89.ConfigASRN(V=V, d=32, n_capas=3, partir_valores=True)
-    assert cfg.contar_parametros() == v89.ConfigASRN(V=V, d=32, n_capas=3).contar_parametros()
-    assert v89.ConfigASRN.desde_modelo(v89.crear_desde_config(cfg)).partir_valores
-    assert not v89.ConfigASRN.desde_dict({k: v for k, v in cfg.a_dict().items() if k != 'partir_valores'}).partir_valores
-    for mal in (dict(d=36), dict(partir_valores=1)):
-        try:
-            v89.ConfigASRN(V=V, n_capas=3, **{'d': 32, 'partir_valores': True, **mal})
-        except ValueError as e:
-            assert 'partir_valores' in str(e)
-        else:
-            raise AssertionError(mal)
-    c = v89.ConfigASRN.para_parametros('50m', V=32768, partir_valores=True)
-    assert c.partir_valores and c.d % c.n_tablas == 0
-
-
 def test_rivales_lineales_nucleos_y_causalidad():
     """Mamba-2 y RWKV-7 (rivales_lineales.py, los rivales de las pruebas en GPU): la recurrencia paso a paso de cada
     uno da lo mismo que su definicion escrita de otra forma; los modelos son causales, aprenden (gradientes finitos en
@@ -254,42 +217,43 @@ def test_rivales_lineales_nucleos_y_causalidad():
 
 
 def test_variantes_del_bloque_local():
-    """mezcla ('conv', 'canal', 'memoria') y ff_puerta: la formula de parametros es exacta, son causales, aprenden,
-    guardan y cargan; la memoria es su recurrencia m_t = f_t m_{t-1} + (1 - f_t) u_t; con_mismos_parametros queda a
-    menos de 1% del presupuesto."""
+    """mezcla ('conv', 'memoria'): la formula de parametros es exacta, son causales, aprenden, guardan y cargan; la
+    memoria es su recurrencia m_t = f_t m_{t-1} + (1 - f_t) u_t con f <= 1 - 1/memoria_max; con_mismos_parametros
+    queda a menos de 1% del presupuesto."""
     g = torch.Generator().manual_seed(0)
     base = v89.ConfigASRN(V=300, d=64, n_capas=3)
     for mezcla in v89._MEZCLAS:
-        for puerta in (False, True):
-            c = base.con(mezcla=mezcla, ff_puerta=puerta)
-            m = v89.crear_desde_config(c, semilla=0)
-            assert c.contar_parametros() == v89._contar_formula(c) == m.num_parametros(), (mezcla, puerta)
-            x = torch.randint(0, 300, (2, 50), generator=g)
-            y = m(x)
-            y.square().mean().backward()
-            assert all(torch.isfinite(p.grad).all() for p in m.parameters() if p.grad is not None)
-            with torch.no_grad():
-                x2 = x.clone()
-                x2[:, 30:] = (x2[:, 30:] + 1) % 300
-                assert (m(x2)[:, :30] - y[:, :30]).abs().max() < 1e-5, (mezcla, puerta)
-            with tempfile.TemporaryDirectory() as t:
-                f = os.path.join(t, 'm.pt')
-                v89.guardar(m, f)
-                m2 = v89.cargar(f, 'cpu')
-                c2 = v89.ConfigASRN.desde_modelo(m2)
-                assert torch.equal(m.eval()(x), m2(x)) and (c2.mezcla, c2.ff_puerta) == (mezcla, puerta)
-            v = base.con_mismos_parametros(mezcla=mezcla, ff_puerta=puerta)
-            assert abs(v.contar_parametros() - base.contar_parametros()) < 0.01 * base.contar_parametros()
-    b = v89.BloqueLocal(16, mezcla='memoria')
+        c = base.con(mezcla=mezcla)
+        m = v89.crear_desde_config(c, semilla=0)
+        assert c.contar_parametros() == v89._contar_formula(c) == m.num_parametros(), mezcla
+        x = torch.randint(0, 300, (2, 50), generator=g)
+        y = m(x)
+        y.square().mean().backward()
+        assert all(torch.isfinite(p.grad).all() for p in m.parameters() if p.grad is not None)
+        with torch.no_grad():
+            x2 = x.clone()
+            x2[:, 30:] = (x2[:, 30:] + 1) % 300
+            assert (m(x2)[:, :30] - y[:, :30]).abs().max() < 1e-5, mezcla
+        with tempfile.TemporaryDirectory() as t:
+            f = os.path.join(t, 'm.pt')
+            v89.guardar(m, f)
+            m2 = v89.cargar(f, 'cpu')
+            c2 = v89.ConfigASRN.desde_modelo(m2)
+            assert torch.equal(m.eval()(x), m2(x)) and c2.mezcla == mezcla
+        v = base.con_mismos_parametros(mezcla=mezcla)
+        assert abs(v.contar_parametros() - base.contar_parametros()) < 0.01 * base.contar_parametros()
+    b = v89.BloqueLocal(16, mezcla='memoria', memoria_max=8)
     z = torch.randn(2, 20, 16, generator=g)
     u, f = b.mem(z).chunk(2, dim=-1)
-    f = torch.sigmoid(f)
+    f = torch.sigmoid(f) * (1 - 1 / 8)                   # el olvido no pasa de 1 - 1/memoria_max
     mem, salida = torch.zeros(2, 16), []
     for t in range(20):
         mem = f[:, t] * mem + (1 - f[:, t]) * u[:, t]
         salida.append(mem)
     assert (b._memoria(z) - b.mem_o(torch.stack(salida, 1))).abs().max() < 1e-5
-    for mal in (dict(mezcla='otra'), dict(ff_puerta=1)):
+    c = base.con(mezcla='memoria', memoria_max=16)
+    assert v89.ConfigASRN.desde_modelo(v89.crear_desde_config(c)).memoria_max == 16
+    for mal in (dict(mezcla='otra'), dict(mezcla='canal'), dict(memoria_max=1)):
         try:
             base.con(**mal)
         except ValueError:
@@ -520,10 +484,6 @@ caso(32, dict(chunk=16, n_bits=4), 1, 1)
 caso(96, dict(n_bits=14), 2, 150)                  # la configuracion de siempre: phi de 112, d no multiplo de 64
 caso(48, dict(chunk=32, n_bits=6, confirmar=20, sufijo=6), 2, 200)
 caso(64, dict(), 2, 160, bf16=True)
-caso(32, dict(chunk=16, n_bits=4, partir_valores=True), 2, 90)     # cada tabla copia su parte (4 numeros)
-caso(96, dict(n_bits=14, partir_valores=True), 2, 150)             # 12 numeros por tabla
-caso(576, dict(partir_valores=True), 1, 70)                        # el ancho del modelo de 50 M: 72 por tabla
-caso(64, dict(partir_valores=True), 2, 160, bf16=True)
 print('ok')
 """
 
@@ -802,7 +762,7 @@ def test_guardar_cargar():
 
 def test_misma_semilla_mismo_arranque_que_v85():
     a = v85.crear_modelo(60, d=32, n_capas=3, semilla=7).state_dict()
-    b = v89.crear_modelo(60, d=32, n_capas=3, semilla=7).state_dict()
+    b = v89.crear_modelo(60, d=32, n_capas=3, largo_cada=1, semilla=7).state_dict()
     for k in a:
         assert torch.equal(a[k], b[k]), k
 
