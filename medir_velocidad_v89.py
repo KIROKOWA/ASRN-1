@@ -14,7 +14,8 @@
 """Velocidad de la capa ASRN en GPU: antes y ahora, en la misma maquina y la misma sesion. Correr con:
     python medir_velocidad_v89.py [--rapido] [--json velocidad.json]
 
-  1. Mismas cuentas: la version anterior (copiada abajo) y la de ahora dan la misma salida en la GPU, bit a bit
+  1. Mismas cuentas: la version anterior (copiada abajo) y la de ahora dan la misma salida en la GPU (salvo el
+     redondeo)
   2. Una capa (d = 512, lote 1): tiempo de ida y vuelta segun el largo, antes y ahora
   3. Modelo de ~50 millones (32 768 piezas por paso, bf16): piezas por segundo, antes y ahora
   4. Donde se va el tiempo: cada parte de la capa por separado, cuantos kernels (programas de GPU) lanza una ida y
@@ -39,6 +40,7 @@ import torch.nn.functional as F
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import asrn_v89 as asrn
+import rivales_lineales as rivales
 
 RAPIDO = '--rapido' in sys.argv
 GPU = torch.cuda.is_available()
@@ -357,8 +359,8 @@ def ida_y_vuelta_capa(capa, x, E, h):
 # ----------------------------------------------------------------------------------------------------------------
 
 def mismas_cuentas():
-    """Sin Triton, la ida de ahora es la de antes bit a bit. Con Triton, el escaneo suma en otro orden: la diferencia
-    debe ser de redondeo. Los gradientes se comparan con el ruido de la version anterior consigo misma: en la GPU sus
+    """Sin Triton, la ida de ahora es la de antes salvo el redondeo (algunas multiplicaciones se juntan en una y suman
+    en otro orden). Con Triton, el escaneo tambien suma en otro orden: la diferencia debe ser de redondeo. Los gradientes se comparan con el ruido de la version anterior consigo misma: en la GPU sus
     sumas atomicas no siguen siempre el mismo orden, asi que dos corridas iguales ya difieren. En bf16, ademas, antes
     y ahora se comparan con la cuenta en 32 bits (la "verdad"): ahora no debe quedar mas lejos que antes."""
     d, L = (512, 4096) if GPU else (64, 300)
@@ -386,13 +388,13 @@ def mismas_cuentas():
             verdad = grads[0]
         ruido, n_ruido = peor(grads[0], grads[1])
         dif, n_dif = peor(grads[0], grads[3])
-        igual = torch.equal(salidas[0], salidas[2])
+        sin_tri = ((salidas[0].float() - salidas[2].float()).abs().max() / salidas[0].float().abs().max()).item()
         dif_ida = ((salidas[0].float() - salidas[3].float()).abs().max() / salidas[0].float().abs().max()).item()
-        filas.append({'precision': 'bf16' if bf16 else 'fp32', 'sin_triton_igual_bit_a_bit': igual,
+        filas.append({'precision': 'bf16' if bf16 else 'fp32', 'sin_triton_dif_relativa_max': sin_tri,
                       'salida_dif_relativa_max': dif_ida,
                       'gradiente_dif_relativa_max': dif, 'gradiente_peor_parametro': n_dif,
                       'ruido_de_antes_consigo_misma': ruido, 'ruido_peor_parametro': n_ruido})
-        print(f"  {'bf16' if bf16 else 'fp32'}: sin Triton, salida igual bit a bit: {'si' if igual else 'NO'}; "
+        print(f"  {'bf16' if bf16 else 'fp32'}: sin Triton, salida dif relativa max {sin_tri:.1e}; "
               f"con Triton, salida dif relativa max {dif_ida:.1e}; gradientes: dif relativa max {dif:.1e} ({n_dif}); "
               f"ruido de antes consigo misma {ruido:.1e} ({n_ruido})")
         if bf16 and verdad is not None:
@@ -463,8 +465,9 @@ def una_capa():
 def modelo_50m():
     """Piezas por segundo de un paso de entrenamiento entero (ida, vuelta, recorte y AdamW), con 32 768 piezas por paso:
     ASRN antes, ahora y compilado por partes, 'cada2' (una capa ASRN cada dos bloques, mismos parametros) y
-    'partido' (cada2 y cada tabla copia solo su parte del vector) sin y con compilar, y el Transformer de referencia
-    sin y con torch.compile, todo en esta sesion (compilar necesita PyTorch >= 2.14; con una version anterior esas columnas no aparecen).
+    'partido' (cada2 y cada tabla copia solo su parte del vector) sin y con compilar, el Transformer de referencia
+    y Mamba-2 y RWKV-7 (rivales_lineales.py, mismo ancho y casi los mismos parametros), sin y con torch.compile, todo en
+    esta sesion (compilar necesita PyTorch >= 2.14; con una version anterior esas columnas no aparecen).
     'GPU ocupada': la fraccion del paso en que la GPU trabaja (baja = espera a Python)."""
     V = 32768 if GPU else 500
     cfg = asrn.ConfigASRN.para_parametros('50m', V=V) if GPU else asrn.ConfigASRN(V=V, d=32, n_capas=3)
@@ -481,6 +484,8 @@ def modelo_50m():
         ['cada2_compilado'] if PUEDE_COMPILAR else []) + ['partido'] + (
         ['partido_compilado'] if PUEDE_COMPILAR else []) + ['transformer'] + (
         ['transformer_compilado'] if PUEDE_COMPILAR else [])
+    for tipo in ('mamba2', 'rwkv7'):            # los otros modelos de costo lineal (rivales_lineales.py)
+        variantes += [tipo] + ([tipo + '_compilado'] if PUEDE_COMPILAR else [])
     filas = []
     print(f"  {'largo x lote':>14} " + ' '.join(f'{v:>18}' for v in variantes) + "   (piezas/s; GPU ocupada)")
     for L in largos:
@@ -494,6 +499,11 @@ def modelo_50m():
                 m = transformer_parecido(asrn.crear_desde_config(cfg).num_parametros(), V, cfg.d, cabezas).to(disp)
                 if nombre.endswith('_compilado'):
                     compilar_transformer(m)
+            elif nombre.startswith(('mamba2', 'rwkv7')):
+                m = rivales.rival_parecido(nombre.split('_')[0], asrn.crear_desde_config(cfg).num_parametros(), V,
+                                           cfg.d).to(disp)
+                if nombre.endswith('_compilado'):
+                    compilar_transformer(m)             # torch.compile en cada bloque (los kernels Triton quedan)
             else:
                 m = asrn.crear_desde_config(configs.get(nombre.split('_')[0], cfg), semilla=0).to(disp)
                 if nombre == 'antes':
@@ -540,6 +550,8 @@ def modelo_50m():
                            'partido': {'parametros': asrn.crear_desde_config(cfg_p).num_parametros(),
                                        'd': cfg_p.d, 'por_tabla': cfg_p.d // cfg_p.n_tablas},
                            'filas': filas}
+    resultado['modelo']['rivales'] = {t: rivales.rival_parecido(t, asrn.crear_desde_config(cfg).num_parametros(), V,
+                                                                 cfg.d).num_parametros() for t in ('mamba2', 'rwkv7')}
     # Contra el Transformer (compilado si se puede), con cada largo: 'partido' frente a 'cada2'
     sufijo = '_compilado' if PUEDE_COMPILAR else ''
     comparacion = []
@@ -550,6 +562,10 @@ def modelo_50m():
                             'partido_contra_cada2': pa / c2, 'partido_contra_transformer': pa / tr})
         print(f"  {f['largo']:>6} piezas: partido{sufijo} {pa:9,.0f} | cada2{sufijo} {c2:9,.0f} ({pa / c2:.2f}x) | "
               f"transformer{sufijo} {tr:9,.0f} (partido = {pa / tr:.2f}x el Transformer)")
+        for tipo in ('mamba2', 'rwkv7'):
+            rv = f.get(tipo + sufijo + '_piezas_s', float('nan'))
+            comparacion[-1][tipo] = rv
+            print(f"  {'':>6}         {tipo}{sufijo} {rv:9,.0f} (cada2 = {c2 / rv:.2f}x {tipo})")
     resultado['modelo']['comparacion'] = comparacion
     if not PUEDE_COMPILAR:
         print('  (sin compilar: usa PyTorch >= 2.14 para la medicion de verdad)')
