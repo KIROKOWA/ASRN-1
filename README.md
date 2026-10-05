@@ -30,7 +30,7 @@ The full model stacks causal local blocks (short convolution + MLP) with ASRN la
 
 This is research code. We separate what has been measured from what has not.
 
-**Confirmed by automated tests (61 tests, CPU):**
+**Confirmed by automated tests (62 tests, CPU):**
 - Same function as previous versions: models saved by v85 and v87 load and produce identical outputs.
 - Gradient checkpointing (`'asrn'` / `'todo'` levels): identical loss and gradients; saved activation memory 631 MB → 175 MB → 94 MB on a d=256, 8-layer test model at L=1024.
 - Meta-device construction + `materializar()`: bit-identical to normal construction with the same seed, without ever holding the full model in one process.
@@ -60,8 +60,9 @@ This is research code. We separate what has been measured from what has not.
   long-range copy holds) and trains 16–18% faster: it is the recommended shape
   ([`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md), section 5f).
 
-**Not yet tested:** multi-GPU training, large models, compute-matched comparisons and comparisons against other
-linear-time architectures (Mamba, RWKV), Long Range Arena, and scaling curves.
+**Not yet tested:** multi-GPU training, large models, compute-matched comparisons, Long Range Arena, and scaling
+curves. The comparison against the other linear-time architectures (Mamba-2 and RWKV-7, `rivales_lineales.py`) is
+ready in both GPU notebooks and has not been run yet.
 
 ## Any model size
 
@@ -165,6 +166,7 @@ speed it up (in Spanish): [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md).
 | `test_asrn_v89.py` | Test suite |
 | `verificar_gpu_v89.py` | GPU verification script |
 | `medir_velocidad_v89.py`, `medir_velocidad_a100.ipynb` | GPU speed: before vs after, and where the time goes |
+| `rivales_lineales.py` | Mamba-2 and RWKV-7 (Triton kernels from flash-linear-attention), the linear-time rivals in the GPU tests |
 | `pruebas_gpu_a100.ipynb` | GPU notebook for Google Colab: checks, benchmarks against a Transformer, copy task, WikiText-103 |
 | `ARQUITECTURA.md`, `docs/` | How it works: diagrams and every formula of the layer; speed in `docs/RENDIMIENTO.md` |
 | `ASRN_v89_Whitepaper.md` | Technical report: math, memory analysis, experiments, limitations |

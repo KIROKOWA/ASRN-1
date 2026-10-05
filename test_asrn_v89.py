@@ -212,6 +212,47 @@ def test_partir_valores_escribir_causal_y_config():
     assert c.partir_valores and c.d % c.n_tablas == 0
 
 
+def test_rivales_lineales_nucleos_y_causalidad():
+    """Mamba-2 y RWKV-7 (rivales_lineales.py, los rivales de las pruebas en GPU): la recurrencia paso a paso de cada
+    uno da lo mismo que su definicion escrita de otra forma; los modelos son causales, aprenden (gradientes finitos en
+    todo) y rival_parecido llega cerca del tamano pedido."""
+    import rivales_lineales as R
+    g = torch.Generator().manual_seed(0)
+    B, L, H, D = 2, 9, 2, 4
+    q, k, v = (torch.randn(B, L, H, D, generator=g) for _ in range(3))
+    gg = -torch.rand(B, L, H, generator=g)
+    # SSD: o_t = suma_{s<=t} (q_t . k_s) exp(G_t - G_s) v_s, con G la suma acumulada de g
+    G = gg.cumsum(1)
+    esperado = torch.zeros(B, L, H, D)
+    for t in range(L):
+        for s_ in range(t + 1):
+            peso = (q[:, t] * k[:, s_]).sum(-1) * (G[:, t] - G[:, s_]).exp()
+            esperado[:, t] += peso[..., None] * v[:, s_]
+    assert (R.nucleo_ssd_lento(q, k, v, gg) - esperado).abs().max() < 1e-4
+    # RWKV-7: S_t = S_{t-1} (diag(exp(w_t)) + a_t b_t^T) + v_t k_t^T, o_t = S_t r_t, con matrices enteras
+    r, w = torch.randn(B, L, H, D, generator=g), -0.6 * torch.rand(B, L, H, D, generator=g)
+    a, b = torch.randn(B, L, H, D, generator=g) * 0.3, torch.randn(B, L, H, D, generator=g) * 0.3
+    S = torch.zeros(B, H, D, D)
+    esperado = torch.zeros(B, L, H, D)
+    for t in range(L):
+        M = torch.diag_embed(w[:, t].exp()) + a[:, t, :, :, None] * b[:, t, :, None, :]
+        S = S @ M + v[:, t, :, :, None] * k[:, t, :, None, :]
+        esperado[:, t] = (S @ r[:, t, :, :, None]).squeeze(-1)
+    assert (R.nucleo_rwkv7_lento(r, w, k, v, a, b) - esperado).abs().max() < 1e-4
+    for tipo in ('mamba2', 'rwkv7'):
+        m = R.ModeloLineal(tipo, 50, 32, 2)
+        x = torch.randint(0, 50, (2, 24), generator=g)
+        y = m(x)
+        y.square().mean().backward()
+        assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in m.parameters()), tipo
+        with torch.no_grad():
+            x2 = x.clone()
+            x2[:, 12:] = (x2[:, 12:] + 1) % 50
+            assert (m(x2)[:, :12] - y[:, :12]).abs().max() < 1e-5, tipo
+        c = R.rival_parecido(tipo, 3e5, 500, 64)
+        assert abs(c.num_parametros() - 3e5) / 3e5 < 0.15, (tipo, c.num_parametros())
+
+
 def test_lo_nuevo_cambia_la_salida_y_aprende():
     """Fuera del valor neutro, lo nuevo cambia la salida; en el valor neutro ya recibe gradiente (puede aprender)."""
     viejo, m = _par(chunk=8, n_bits=3)

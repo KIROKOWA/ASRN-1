@@ -28,7 +28,7 @@ El modelo completo apila bloques locales causales (convolución corta + capa den
 
 Es código de investigación. Separamos lo medido de lo que no se ha medido.
 
-**Confirmado con pruebas automáticas (61 pruebas, CPU):**
+**Confirmado con pruebas automáticas (62 pruebas, CPU):**
 - Misma función que las versiones anteriores: los modelos guardados con v85 y v87 cargan y dan exactamente la misma salida.
 - Checkpointing por niveles (`'asrn'` / `'todo'`): misma pérdida y mismos gradientes. La memoria guardada pasa de 631 MB a 175 MB y a 94 MB en un modelo de prueba (d=256, 8 capas, L=1024).
 - Creación en `meta` + `materializar()`: idéntico bit a bit a la creación normal con la misma semilla, sin tener nunca el modelo entero en un solo proceso.
@@ -61,7 +61,8 @@ Es código de investigación. Separamos lo medido de lo que no se ha medido.
   ([`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md), sección 5f).
 
 **Sin probar todavía:** varias GPUs, modelos grandes, comparación a igual tiempo de cómputo y contra otras
-arquitecturas lineales (Mamba, RWKV), Long Range Arena y las curvas de escalado.
+arquitecturas lineales (Mamba, RWKV), Long Range Arena y las curvas de escalado. La comparación contra Mamba-2 y
+RWKV-7 (`rivales_lineales.py`) ya está lista en los dos cuadernos de GPU; falta correrla.
 
 ## El tamaño que quieras
 
@@ -166,6 +167,7 @@ plan para acelerarlo: [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md).
 | `test_asrn_v89.py` | Pruebas |
 | `verificar_gpu_v89.py` | Verificación en GPU |
 | `medir_velocidad_v89.py`, `medir_velocidad_a100.ipynb` | Velocidad en GPU: antes y ahora, y dónde se va el tiempo |
+| `rivales_lineales.py` | Mamba-2 y RWKV-7 (con los kernels Triton de flash-linear-attention): los rivales de costo lineal en las pruebas de GPU |
 | `pruebas_gpu_a100.ipynb` | Cuaderno para Google Colab: comprobaciones en GPU, comparación con un Transformer, copia a larga distancia y WikiText-103 |
 | `ARQUITECTURA.md`, `docs/` | Cómo funciona: diagramas y todas las fórmulas de la capa; velocidad en `docs/RENDIMIENTO.md` |
 | `ASRN_v89_Whitepaper.md` | Reporte técnico: matemática, análisis de memoria, experimentos, limitaciones |

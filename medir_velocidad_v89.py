@@ -39,6 +39,7 @@ import torch.nn.functional as F
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import asrn_v89 as asrn
+import rivales_lineales as rivales
 
 RAPIDO = '--rapido' in sys.argv
 GPU = torch.cuda.is_available()
@@ -463,8 +464,9 @@ def una_capa():
 def modelo_50m():
     """Piezas por segundo de un paso de entrenamiento entero (ida, vuelta, recorte y AdamW), con 32 768 piezas por paso:
     ASRN antes, ahora y compilado por partes, 'cada2' (una capa ASRN cada dos bloques, mismos parametros) y
-    'partido' (cada2 y cada tabla copia solo su parte del vector) sin y con compilar, y el Transformer de referencia
-    sin y con torch.compile, todo en esta sesion (compilar necesita PyTorch >= 2.14; con una version anterior esas columnas no aparecen).
+    'partido' (cada2 y cada tabla copia solo su parte del vector) sin y con compilar, el Transformer de referencia
+    y Mamba-2 y RWKV-7 (rivales_lineales.py, mismo ancho y casi los mismos parametros), sin y con torch.compile, todo en
+    esta sesion (compilar necesita PyTorch >= 2.14; con una version anterior esas columnas no aparecen).
     'GPU ocupada': la fraccion del paso en que la GPU trabaja (baja = espera a Python)."""
     V = 32768 if GPU else 500
     cfg = asrn.ConfigASRN.para_parametros('50m', V=V) if GPU else asrn.ConfigASRN(V=V, d=32, n_capas=3)
@@ -481,6 +483,8 @@ def modelo_50m():
         ['cada2_compilado'] if PUEDE_COMPILAR else []) + ['partido'] + (
         ['partido_compilado'] if PUEDE_COMPILAR else []) + ['transformer'] + (
         ['transformer_compilado'] if PUEDE_COMPILAR else [])
+    for tipo in ('mamba2', 'rwkv7'):            # los otros modelos de costo lineal (rivales_lineales.py)
+        variantes += [tipo] + ([tipo + '_compilado'] if PUEDE_COMPILAR else [])
     filas = []
     print(f"  {'largo x lote':>14} " + ' '.join(f'{v:>18}' for v in variantes) + "   (piezas/s; GPU ocupada)")
     for L in largos:
@@ -494,6 +498,11 @@ def modelo_50m():
                 m = transformer_parecido(asrn.crear_desde_config(cfg).num_parametros(), V, cfg.d, cabezas).to(disp)
                 if nombre.endswith('_compilado'):
                     compilar_transformer(m)
+            elif nombre.startswith(('mamba2', 'rwkv7')):
+                m = rivales.rival_parecido(nombre.split('_')[0], asrn.crear_desde_config(cfg).num_parametros(), V,
+                                           cfg.d).to(disp)
+                if nombre.endswith('_compilado'):
+                    compilar_transformer(m)             # torch.compile en cada bloque (los kernels Triton quedan)
             else:
                 m = asrn.crear_desde_config(configs.get(nombre.split('_')[0], cfg), semilla=0).to(disp)
                 if nombre == 'antes':
@@ -540,6 +549,8 @@ def modelo_50m():
                            'partido': {'parametros': asrn.crear_desde_config(cfg_p).num_parametros(),
                                        'd': cfg_p.d, 'por_tabla': cfg_p.d // cfg_p.n_tablas},
                            'filas': filas}
+    resultado['modelo']['rivales'] = {t: rivales.rival_parecido(t, asrn.crear_desde_config(cfg).num_parametros(), V,
+                                                                 cfg.d).num_parametros() for t in ('mamba2', 'rwkv7')}
     # Contra el Transformer (compilado si se puede), con cada largo: 'partido' frente a 'cada2'
     sufijo = '_compilado' if PUEDE_COMPILAR else ''
     comparacion = []
@@ -550,6 +561,10 @@ def modelo_50m():
                             'partido_contra_cada2': pa / c2, 'partido_contra_transformer': pa / tr})
         print(f"  {f['largo']:>6} piezas: partido{sufijo} {pa:9,.0f} | cada2{sufijo} {c2:9,.0f} ({pa / c2:.2f}x) | "
               f"transformer{sufijo} {tr:9,.0f} (partido = {pa / tr:.2f}x el Transformer)")
+        for tipo in ('mamba2', 'rwkv7'):
+            rv = f.get(tipo + sufijo + '_piezas_s', float('nan'))
+            comparacion[-1][tipo] = rv
+            print(f"  {'':>6}         {tipo}{sufijo} {rv:9,.0f} (cada2 = {c2 / rv:.2f}x {tipo})")
     resultado['modelo']['comparacion'] = comparacion
     if not PUEDE_COMPILAR:
         print('  (sin compilar: usa PyTorch >= 2.14 para la medicion de verdad)')
