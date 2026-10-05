@@ -448,11 +448,28 @@ promedio de las tablas que encontraron algo. Con `partir_valores=True`, la tabla
   `d` sea múltiplo de `n_tablas`. Por omisión está apagado: los modelos guardados cargan igual.
 - **Comprobado en CPU**: el kernel Triton da lo mismo que PyTorch (ida y vuelta, en fp32 y bf16, también con
   d = 576); escribir paso a paso da lo mismo que el texto entero; el futuro no cambia el pasado.
-- **Estimación, a medir**: la atención por casilleros es ~8.6 ms de cada capa ASRN con 1 024 piezas. Si baja a la
-  mitad, "cada 2 partido" compilado quedaría en unas 230–250 mil piezas por segundo con 1 024: más cerca del
-  Transformer compilado (271 mil), probablemente sin alcanzarlo.
-- **Cambia el modelo**: cada tabla trae menos información. Hay que comprobar que sigue copiando desde lejos y que la
-  perplejidad no empeora (`pruebas_gpu_a100.ipynb` con `PROBAR_PARTIDO`).
+- **Cambia el modelo**: cada tabla trae menos información. La calidad no se midió (ver abajo por qué).
+
+**Medido** (`medir_velocidad_a100.ipynb`, A100 de 40 GB, PyTorch 2.14.1, piezas por segundo):
+
+| Largo × lote | cada 2 compilado | partido compilado | partido / cada 2 | Transformer compilado |
+|---|---|---|---|---|
+| 1 024 × 32 | 214 536 | 218 788 | 1.02 | 271 582 |
+| 4 096 × 8 | 214 550 | 219 339 | 1.02 | 233 917 |
+| 16 384 × 2 | 211 390 | 215 469 | 1.02 | 151 717 |
+| 32 768 × 1 | 212 413 | 213 961 | 1.01 | 103 942 |
+
+Una capa sola (d = 512): con 1 024 piezas, 10.6 → 10.5 ms; con 262 144, 84.6 → 67.1 ms (−21%) y 12.6 → 8.6 GB de
+memoria (−32%).
+
+- **Casi no acelera el entrenamiento: +1–3%.** La estimación (230–250 mil) estaba mal: suponía que copiar los
+  vectores era la mayor parte de los ~8.7 ms de la atención por casilleros, y no lo es. Los kernels Triton de la
+  atención son ~2–3 ms por capa; el resto son las partes de alrededor (el hash `_phi`, ordenar, las piezas
+  anteriores, conversiones de tipo). Partir los valores solo achica los kernels.
+- Con textos muy largos sí ayuda (−21% de tiempo y −32% de memoria por capa con 262 mil piezas), pero ahí ASRN ya
+  es mucho más rápido que la atención.
+- **Decisión:** no vale la pena cambiar el modelo por 2%. `partir_valores` queda como opción experimental (apagada,
+  sin medir su calidad); `PROBAR_PARTIDO` queda apagado en el cuaderno grande.
 
 ## 6. Plan
 
@@ -468,4 +485,4 @@ promedio de las tablas que encontraron algo. Con `partir_valores=True`, la tabla
 | 5 (hecho) | `torch.compile` por partes (`compilar_partes`, sección 5e) | ASRN +26% (~183 mil piezas/s); el Transformer compilado también gana 31%: con 1 024 piezas sigue 1.45× más rápido |
 | 6 (hecho) | Diseño sin código nuevo: una capa ASRN cada dos bloques (`largo_cada=2`), con los mismos parámetros (sección 5f) | Misma calidad (WikiText 57.06 contra 56.97; copia igual) y 16–18% más rápido: ~171 mil piezas/s sin compilar |
 | 6b (hecho) | "Cada 2" compilado por partes (sección 5f) | 214 908 piezas/s con 1 024: no llega a la meta de 215 mil (Transformer compilado: 271 307) |
-| 7 | Cada tabla copia solo su parte del vector (`partir_valores`, sección 5g) | Velocidad: `medir_velocidad_a100.ipynb` (columnas `partida` y `partido_compilado`). Calidad: `pruebas_gpu_a100.ipynb` (`PROBAR_PARTIDO`) |
+| 7 (hecho) | Cada tabla copia solo su parte del vector (`partir_valores`, sección 5g) | +2% (218 788 piezas/s con 1 024): no vale cambiar el modelo; queda como opción experimental |
