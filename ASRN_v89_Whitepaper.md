@@ -452,3 +452,10 @@ Con todo compilado (`compilar_partes`, PyTorch 2.14), ASRN entrena a ~183 mil pi
 Transformer compilado también gana (+31%): ASRN queda 1.20 y 1.76 veces más rápido con 16 384 y 32 768 piezas, y 1.26 y
 1.45 veces más lento con 4 096 y 1 024. Con textos cortos la diferencia es de trabajo por pieza (un bloque local y una
 capa ASRN por nivel, contra un bloque del Transformer), no de programación: lo que queda son decisiones de diseño.
+
+Cuarta corrida completa (A100 de 40 GB, `resultados_gpu/corrida_4/`): con una capa ASRN cada dos bloques
+(`largo_cada=2`, los mismos parámetros repartidos en más bloques locales y la mitad de capas ASRN) el modelo aprende
+igual (WikiText-103: 57.06 ± 0.47 contra 56.97 ± 0.18; copia con 4 y 16 veces el largo: 99.3% y 89.6% contra 99.9% y
+90.9%) y entrena 16–18% más rápido (~171 mil piezas por segundo sin compilar, contra ~146 mil). Con 1 024 piezas queda
+1.20 veces más lento que el Transformer (antes 1.40) y con 16 384 y 32 768, 1.32 y 1.83 veces más rápido. Es la forma
+recomendada; el valor por omisión sigue en 1 para no cambiar las tallas publicadas.

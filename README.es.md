@@ -56,6 +56,9 @@ Es código de investigación. Separamos lo medido de lo que no se ha medido.
   mil piezas (A100 de 80 GB). Compilando por partes (`compilar='partes'`, PyTorch 2.14) entrena a ~183 mil piezas por
   segundo; el Transformer compilado también gana, así que la comparación queda igual: ASRN 1.20 y 1.76 veces más
   rápido con 16 y 32 mil piezas, 1.26 y 1.45 veces más lento con 4 mil y mil.
+- Una capa ASRN cada dos bloques (`largo_cada=2`, mismos parámetros) aprende igual (WikiText 57.06 contra 56.97; la
+  copia a larga distancia se mantiene) y entrena 16–18% más rápido: es la forma recomendada
+  ([`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md), sección 5f).
 
 **Sin probar todavía:** varias GPUs, modelos grandes, comparación a igual tiempo de cómputo y contra otras
 arquitecturas lineales (Mamba, RWKV), Long Range Arena y las curvas de escalado.

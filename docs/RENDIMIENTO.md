@@ -381,6 +381,44 @@ modelo de 50 M con 1 024 × 32 piezas:
   (sección 4), o poner una capa ASRN cada dos bloques (`largo_cada=2`, que ya existe en la configuración). Las dos
   cambian el modelo y hay que comparar su calidad.
 
+## 5f. Una capa ASRN cada dos bloques (`largo_cada=2`)
+
+Cuarta corrida completa de `pruebas_gpu_a100.ipynb` (A100 de 40 GB, PyTorch 2.11 sin compilar, bf16,
+`resultados_gpu/corrida_4/`). "ASRN cada 2" tiene casi los mismos parámetros que ASRN normal, pero más bloques locales
+y la mitad de capas ASRN (modelo de 50 M: 10 bloques y 5 capas ASRN contra 9 y 8). Mismas tasas, semillas y datos.
+
+**Velocidad del modelo de 50 M** (piezas por segundo, misma GPU):
+
+| Largo × lote | ASRN | ASRN cada 2 | Transformer | cada 2 / ASRN | cada 2 / Transformer |
+|---|---|---|---|---|---|
+| 1 024 × 32 | 148 007 | 172 394 | 207 538 | 1.16 | 0.83 |
+| 4 096 × 8 | 145 312 | 171 502 | 184 781 | 1.18 | 0.93 |
+| 16 384 × 2 | 145 969 | 170 410 | 129 159 | 1.17 | **1.32** |
+| 32 768 × 1 | 146 205 | 169 984 | 92 877 | 1.16 | **1.83** |
+
+Memoria: 22.7 GB (ASRN 23.8, Transformer 22.2).
+
+**Calidad** (3 semillas con la mejor tasa, 0.003 en los dos):
+
+| Prueba | ASRN | ASRN cada 2 | Transformer |
+|---|---|---|---|
+| WikiText-103, perplejidad con 1 024 | 56.97 ± 0.18 | 57.06 ± 0.47 | 64.06 ± 0.83 |
+| WikiText-103, perplejidad con 4 096 | 52.99 ± 0.30 | 53.15 ± 0.69 | 125.3 ± 2.6 |
+| WikiText-103, minutos por corrida | 4.34 | **3.86** | 3.06 |
+| Copia con 1 024 | 100% | 100% | 97.8% ± 3.7 |
+| Copia con 4 096 | 99.9% ± 0.2 | 99.3% ± 1.3 | 0.2% |
+| Copia con 16 384 | 90.9% ± 9.4 | 89.6% ± 16.6 | 0.2% |
+| Copia, segundos por corrida | 89 | **68** | 36 |
+
+- **Aprende igual:** la diferencia en WikiText (0.09 de perplejidad) es menor que lo que varía entre semillas, y la
+  copia a larga distancia se mantiene (las dos fallan con la tasa 0.001 y aprenden con 0.003 en las 3 semillas).
+- **Entrena 16–18% más rápido** con cualquier largo, y gasta 1 GB menos. Con textos cortos sigue más lento que el
+  Transformer sin compilar (1.20 veces con 1 024, 1.08 con 4 096), pero la brecha baja a la mitad (antes 1.40 y 1.27
+  en esta misma GPU).
+- **Recomendación:** `largo_cada=2` es la mejor forma de ASRN medida hasta ahora: misma calidad y más velocidad. No se
+  cambia el valor por omisión (1) porque cambiaría las tallas y los números ya publicados; se pide explícito
+  (`largo_cada=2`, `--largo_cada 2`). Falta medirlo compilado (PyTorch 2.14) y en modelos más grandes.
+
 ## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
@@ -393,5 +431,5 @@ modelo de 50 M con 1 024 × 32 piezas:
 | — | Corrida completa del cuaderno con todo (`resultados_gpu/corrida_3/`) | Aprende igual (WikiText 57.0 contra 63.4); ~162 mil piezas/s; WikiText en 4.0 minutos (antes 12.7) |
 | 4 (hecho) | CUDA Graphs: el paso entero grabado (`PasoGrafado`, sección 5d) | Capa sola 7× con textos cortos; en entrenamiento no alcanza (la GPU ya está 95–98% ocupada) |
 | 5 (hecho) | `torch.compile` por partes (`compilar_partes`, sección 5e) | ASRN +26% (~183 mil piezas/s); el Transformer compilado también gana 31%: con 1 024 piezas sigue 1.45× más rápido |
-| 6 | Diseño sin código nuevo: una capa ASRN cada dos bloques (`largo_cada=2`), con los mismos parámetros | `pruebas_gpu_a100.ipynb` (`PROBAR_CADA_2`): velocidad, copia y WikiText contra ASRN normal |
+| 6 (hecho) | Diseño sin código nuevo: una capa ASRN cada dos bloques (`largo_cada=2`), con los mismos parámetros (sección 5f) | Misma calidad (WikiText 57.06 contra 56.97; copia igual) y 16–18% más rápido: ~171 mil piezas/s sin compilar |
 | 5 | Opcional, decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |

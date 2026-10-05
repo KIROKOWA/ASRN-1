@@ -1,8 +1,9 @@
 # Resultados en GPU (A100, octubre 2026)
 
-Tres corridas completas de `pruebas_gpu_a100.ipynb`. La primera (esta carpeta) es la versión antes de acelerarla; la
+Cuatro corridas completas de `pruebas_gpu_a100.ipynb`. La primera (esta carpeta) es la versión antes de acelerarla; la
 segunda (`corrida_2/`), con el kernel Triton del escaneo; la tercera (`corrida_3/`), con los kernels de la atención por
-casilleros (`docs/RENDIMIENTO.md`). Abajo, primero la primera corrida y al final lo que cambió en las otras dos.
+casilleros (`docs/RENDIMIENTO.md`); la cuarta (`corrida_4/`) agrega "ASRN cada 2" (una capa ASRN cada dos bloques).
+Abajo, primero la primera corrida y al final lo que cambió en las otras tres.
 
 Una corrida completa de `pruebas_gpu_a100.ipynb` en Google Colab: NVIDIA A100-SXM4-40GB, PyTorch 2.11.0 (CUDA 13.0),
 Python 3.13, cuentas en bf16. Los números se publican tal como salieron, incluidos los que no favorecen a ASRN.
@@ -148,3 +149,26 @@ gradientes calculados por los kernels nuevos, ASRN aprende igual.
 - **Una capa:** 10.8 ms con 1 024 piezas (FlashAttention 1.5), 13.7 ms con 32 768 (FlashAttention 25.9) y 73 ms con
   262 144 (FlashAttention 1 485): **20 veces más rápida** con textos muy largos. Memoria: 10.8 GB con 262 144 piezas
   (FlashAttention 4.0).
+
+## Cuarta corrida: una capa ASRN cada dos bloques (`corrida_4/`)
+
+A100 de **40 GB**, PyTorch 2.11 (sin compilar), bf16, `asrn_v89.py` sha256 249b32f9af64. Agrega "ASRN cada 2"
+(`largo_cada=2`): casi los mismos parámetros, más bloques locales y la mitad de capas ASRN. Detalle en la sección 5f de
+`docs/RENDIMIENTO.md`.
+
+- **Verificación en GPU:** 6 pasan y `torch.compile` se salta (PyTorch 2.11).
+- **Aprende igual.** WikiText-103: ASRN cada 2 57.06 ± 0.47, ASRN 56.97 ± 0.18, Transformer 64.06 ± 0.83; con textos 4
+  veces más largos, 53.15, 52.99 y 125.3. Copia: 100%, 99.3% ± 1.3 y 89.6% ± 16.6 con 1, 4 y 16 veces el largo (ASRN:
+  100%, 99.9% y 90.9%; Transformer: 97.8%, 0.2% y 0.2%).
+- **Entrena 16–18% más rápido** (piezas por segundo, modelo de 50 M, misma GPU):
+
+| Largo × lote | ASRN | ASRN cada 2 | Transformer |
+|---|---|---|---|
+| 1 024 × 32 | 148 007 | 172 394 | 207 538 |
+| 4 096 × 8 | 145 312 | 171 502 | 184 781 |
+| 16 384 × 2 | 145 969 | **170 410** | 129 159 |
+| 32 768 × 1 | 146 205 | **169 984** | 92 877 |
+
+  Cada corrida de WikiText tardó 3.86 minutos (ASRN 4.34, Transformer 3.06) y cada una de copia 68 segundos (ASRN 89).
+- En esta GPU de 40 GB ASRN normal fue algo más lento que en la de 80 GB de la tercera corrida (148 mil contra 164 mil
+  piezas por segundo); por eso las comparaciones de arriba son siempre dentro de la misma corrida.
