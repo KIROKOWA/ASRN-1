@@ -154,8 +154,9 @@ gradientes calculados por los kernels nuevos, ASRN aprende igual.
 
 A100 de **40 GB**, PyTorch 2.11 (sin compilar), bf16, `asrn_v89.py` sha256 249b32f9af64. Agrega "ASRN cada 2"
 (`largo_cada=2`): casi los mismos parámetros, más bloques locales y la mitad de capas ASRN. Detalle en la sección 5f de
-`docs/RENDIMIENTO.md`.
+`docs/RENDIMIENTO.md`. Están `resultados.json` y `cuaderno_ejecutado_a100.ipynb` (el cuaderno con todas sus salidas).
 
+- **Pruebas:** 58 pasan y 2 se saltan (las de `torch.compile`, que necesitan PyTorch 2.14).
 - **Verificación en GPU:** 6 pasan y `torch.compile` se salta (PyTorch 2.11).
 - **Aprende igual.** WikiText-103: ASRN cada 2 57.06 ± 0.47, ASRN 56.97 ± 0.18, Transformer 64.06 ± 0.83; con textos 4
   veces más largos, 53.15, 52.99 y 125.3. Copia: 100%, 99.3% ± 1.3 y 89.6% ± 16.6 con 1, 4 y 16 veces el largo (ASRN:
