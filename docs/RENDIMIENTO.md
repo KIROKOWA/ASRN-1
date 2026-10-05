@@ -417,7 +417,42 @@ Memoria: 22.7 GB (ASRN 23.8, Transformer 22.2).
   en esta misma GPU).
 - **Recomendación:** `largo_cada=2` es la mejor forma de ASRN medida hasta ahora: misma calidad y más velocidad. No se
   cambia el valor por omisión (1) porque cambiaría las tallas y los números ya publicados; se pide explícito
-  (`largo_cada=2`, `--largo_cada 2`). Falta medirlo compilado (PyTorch 2.14) y en modelos más grandes.
+  (`largo_cada=2`, `--largo_cada 2`). Falta medirlo en modelos más grandes.
+
+**Compilado** (`medir_velocidad_a100.ipynb`, A100 de 40 GB, PyTorch 2.14.1, piezas por segundo):
+
+| Largo × lote | ASRN compilado | cada 2 compilado | Transformer compilado | cada 2 / Transformer |
+|---|---|---|---|---|
+| 1 024 × 32 | 185 880 | 214 908 | 271 307 | 0.79 |
+| 4 096 × 8 | 185 428 | 215 313 | 234 044 | 0.92 |
+| 16 384 × 2 | 182 697 | 213 862 | 151 753 | **1.41** |
+| 32 768 × 1 | 182 857 | 213 485 | 103 826 | **2.06** |
+
+"Cada 2" compilado gana lo mismo que sin compilar (16–17% sobre ASRN compilado), pero se queda en 214 908 piezas
+por segundo con 1 024: justo debajo de la meta de 215 mil (paso 6b). Según lo acordado, se pasa al diseño de las
+tablas (sección 5g).
+
+## 5g. Cada tabla copia solo su parte del vector (`partir_valores`)
+
+Hasta ahora, cada una de las 8 tablas copia el vector entero (576 números en el modelo de 50 M) y la salida es el
+promedio de las tablas que encontraron algo. Con `partir_valores=True`, la tabla τ copia solo los números
+τ·d/8 a (τ+1)·d/8 (72 de 576), como una cabeza de la atención, y la salida son esas 8 partes una al lado de la otra.
+
+- **Mismos parámetros**: no se agrega ni se quita nada; solo cambia qué copia cada tabla. Los puntajes, la máscara,
+  las señales de la puerta, el reloj y la memoria de lo repetido son los mismos.
+- **Menos bytes**: los kernels leen 8 veces menos de `V` y de su gradiente, y ya no hace falta la salida de 8 × L × d
+  por tabla ni sumarla: cada tabla escribe su parte en su lugar. En la vuelta, el gradiente de `V` es de 2 × L × d en
+  vez de 2 × 8 × L × d.
+- **Dónde está**: `CapaASRN(partir_valores=True)`, `ConfigASRN(partir_valores=True)` y `--partir_valores`; en
+  PyTorch (`_acumular`), en los dos kernels Triton (`PARTIR`) y en la escritura paso a paso (`_atender`). Pide que
+  `d` sea múltiplo de `n_tablas`. Por omisión está apagado: los modelos guardados cargan igual.
+- **Comprobado en CPU**: el kernel Triton da lo mismo que PyTorch (ida y vuelta, en fp32 y bf16, también con
+  d = 576); escribir paso a paso da lo mismo que el texto entero; el futuro no cambia el pasado.
+- **Estimación, a medir**: la atención por casilleros es ~8.6 ms de cada capa ASRN con 1 024 piezas. Si baja a la
+  mitad, "cada 2 partido" compilado quedaría en unas 230–250 mil piezas por segundo con 1 024: más cerca del
+  Transformer compilado (271 mil), probablemente sin alcanzarlo.
+- **Cambia el modelo**: cada tabla trae menos información. Hay que comprobar que sigue copiando desde lejos y que la
+  perplejidad no empeora (`pruebas_gpu_a100.ipynb` con `PROBAR_PARTIDO`).
 
 ## 6. Plan
 
@@ -432,5 +467,5 @@ Memoria: 22.7 GB (ASRN 23.8, Transformer 22.2).
 | 4 (hecho) | CUDA Graphs: el paso entero grabado (`PasoGrafado`, sección 5d) | Capa sola 7× con textos cortos; en entrenamiento no alcanza (la GPU ya está 95–98% ocupada) |
 | 5 (hecho) | `torch.compile` por partes (`compilar_partes`, sección 5e) | ASRN +26% (~183 mil piezas/s); el Transformer compilado también gana 31%: con 1 024 piezas sigue 1.45× más rápido |
 | 6 (hecho) | Diseño sin código nuevo: una capa ASRN cada dos bloques (`largo_cada=2`), con los mismos parámetros (sección 5f) | Misma calidad (WikiText 57.06 contra 56.97; copia igual) y 16–18% más rápido: ~171 mil piezas/s sin compilar |
-| 6b | "Cada 2" compilado por partes (`medir_velocidad_a100.ipynb`, columnas `cada2` y `cada2_compilado`) | Meta: 215 mil piezas/s o más con 1 024 piezas; si no llega, se pasa al paso 7 |
-| 7 | Decisión de diseño: que cada tabla copie solo su parte del vector | Re-entrenar y comparar calidad y velocidad |
+| 6b (hecho) | "Cada 2" compilado por partes (sección 5f) | 214 908 piezas/s con 1 024: no llega a la meta de 215 mil (Transformer compilado: 271 307) |
+| 7 | Cada tabla copia solo su parte del vector (`partir_valores`, sección 5g) | Velocidad: `medir_velocidad_a100.ipynb` (columnas `partida` y `partido_compilado`). Calidad: `pruebas_gpu_a100.ipynb` (`PROBAR_PARTIDO`) |

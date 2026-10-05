@@ -172,6 +172,46 @@ def test_escribir_paso_a_paso_igual_que_entero():
         assert (entero - pasos).abs().max() < TOL, (mover, (entero - pasos).abs().max())
 
 
+def test_partir_valores_escribir_causal_y_config():
+    """partir_valores (cada tabla copia solo su parte del vector): escribir paso a paso da lo mismo que el texto
+    entero, el futuro no cambia el pasado, cambia la salida respecto a la receta final con los mismos pesos, guarda
+    y carga, y la configuracion pide d multiplo de n_tablas."""
+    V = 60
+    for kw in (dict(chunk=8, n_bits=3), {}):
+        m = v89.crear_modelo(V, d=32, n_capas=3, semilla=0, partir_valores=True, **kw)
+        _abrir(m.largos)
+        _mover_lo_nuevo(m.largos)
+        m.eval()
+        x0 = _texto_con_repeticiones(2, 40, V)
+        sec, pasos = v89.escribir(m, x0, n_nuevos=60, memoria_de_lo_ajeno=False, top_k=0)
+        with torch.no_grad():
+            entero = m(sec[:, :-1])[:, 40 - 1:]
+            assert (entero - pasos).abs().max() < TOL, (kw, (entero - pasos).abs().max())
+            x = sec[:, :80]
+            base = m(x)
+            for t in (0, 30, 60):
+                y = x.clone()
+                y[:, t + 1:] = torch.randint(0, V, (2, 80 - t - 1), generator=torch.Generator().manual_seed(t))
+                assert (m(y)[:, :t + 1] - base[:, :t + 1]).abs().max() < 1e-5, (kw, t)
+            entera = v89.crear_modelo(V, d=32, n_capas=3, semilla=0, **kw)
+            entera.load_state_dict(m.state_dict())           # los mismos parametros: solo cambia que se copia
+            entera.eval()
+            assert (entera(x) - base).abs().max() > 1e-4
+    cfg = v89.ConfigASRN(V=V, d=32, n_capas=3, partir_valores=True)
+    assert cfg.contar_parametros() == v89.ConfigASRN(V=V, d=32, n_capas=3).contar_parametros()
+    assert v89.ConfigASRN.desde_modelo(v89.crear_desde_config(cfg)).partir_valores
+    assert not v89.ConfigASRN.desde_dict({k: v for k, v in cfg.a_dict().items() if k != 'partir_valores'}).partir_valores
+    for mal in (dict(d=36), dict(partir_valores=1)):
+        try:
+            v89.ConfigASRN(V=V, n_capas=3, **{'d': 32, 'partir_valores': True, **mal})
+        except ValueError as e:
+            assert 'partir_valores' in str(e)
+        else:
+            raise AssertionError(mal)
+    c = v89.ConfigASRN.para_parametros('50m', V=32768, partir_valores=True)
+    assert c.partir_valores and c.d % c.n_tablas == 0
+
+
 def test_lo_nuevo_cambia_la_salida_y_aprende():
     """Fuera del valor neutro, lo nuevo cambia la salida; en el valor neutro ya recibe gradiente (puede aprender)."""
     viejo, m = _par(chunk=8, n_bits=3)
@@ -394,6 +434,10 @@ caso(32, dict(chunk=16, n_bits=4), 1, 1)
 caso(96, dict(n_bits=14), 2, 150)                  # la configuracion de siempre: phi de 112, d no multiplo de 64
 caso(48, dict(chunk=32, n_bits=6, confirmar=20, sufijo=6), 2, 200)
 caso(64, dict(), 2, 160, bf16=True)
+caso(32, dict(chunk=16, n_bits=4, partir_valores=True), 2, 90)     # cada tabla copia su parte (4 numeros)
+caso(96, dict(n_bits=14, partir_valores=True), 2, 150)             # 12 numeros por tabla
+caso(576, dict(partir_valores=True), 1, 70)                        # el ancho del modelo de 50 M: 72 por tabla
+caso(64, dict(partir_valores=True), 2, 160, bf16=True)
 print('ok')
 """
 

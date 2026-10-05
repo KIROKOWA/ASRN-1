@@ -324,12 +324,13 @@ if triton is not None:
         return att, hay, m
 
     @triton.jit
-    def _casilleros_ida(PHI, QC, KC, V, PF, BT_, LA, ORDEN, IDS, W, GAMMA, OUT, SEN, L, T, P, CF, D,
+    def _casilleros_ida(PHI, QC, KC, V, PF, BT_, LA, ORDEN, IDS, W, GAMMA, OUT, SEN, L, T, P, CF, D, DT,
                         escala_phi, escala_c, C: tl.constexpr, PP: tl.constexpr, CFP: tl.constexpr,
                         BD: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr,
-                        A32: tl.constexpr):
+                        A32: tl.constexpr, PARTIR: tl.constexpr):
         """Un programa por (fila r, bloque j): salida de cada pregunta, escrita en su posicion del texto en
-        OUT (B*T, L, D), y las senales (hay, maximo, pico) en SEN (B*T, L, 3)."""
+        OUT (B*T, L, D), y las senales (hay, maximo, pico) en SEN (B*T, L, 3). PARTIR: la tabla copia solo sus DT
+        columnas del vector y las escribe en su lugar de OUT (B, L, D): las tablas no se pisan y no hay que sumar."""
         r = tl.program_id(0)
         j = tl.program_id(1)
         (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos,
@@ -337,12 +338,17 @@ if triton is not None:
                               escala_c, C, PP, CFP, K, IEEE, A32)
         att, hay, m = _cas_softmax(sc, valido)
         salida = r.to(tl.int64) * L + qpos                   # (C,) fila de cada pregunta en OUT
+        if PARTIR:
+            fila_o, col0, ancho = filq, tau * DT, DT
+        else:
+            fila_o, col0, ancho = salida, 0, D
         dc = tl.arange(0, BD)
-        for d0 in range(0, D, BD):
-            dm = d0 + dc < D
-            v = tl.load(V + filk[:, None] * D + d0 + dc[None, :], mask=km[:, None] & dm[None, :], other=0.0)
+        for d0 in range(0, ancho, BD):
+            dm = d0 + dc < ancho
+            col = col0 + d0 + dc
+            v = tl.load(V + filk[:, None] * D + col[None, :], mask=km[:, None] & dm[None, :], other=0.0)
             o = _punto(att.to(v.dtype), v, IEEE, A32)
-            tl.store(OUT + salida[:, None] * D + d0 + dc[None, :], o.to(OUT.dtype.element_ty),
+            tl.store(OUT + fila_o[:, None] * D + col[None, :], o.to(OUT.dtype.element_ty),
                      mask=qm[:, None] & dm[None, :])
         tl.store(SEN + salida * 3, hay.to(tl.float32), mask=qm)
         tl.store(SEN + salida * 3 + 1, m, mask=qm)
@@ -350,9 +356,10 @@ if triton is not None:
 
     @triton.jit
     def _casilleros_vuelta(PHI, QC, KC, V, PF, BT_, LA, ORDEN, IDS, W, GAMMA, DO,
-                           GPHI_Q, GQC, GB_Q, GPHI_K, GKC, GV, GLA, GB_K, PARTES, L, T, BT, P, CF, D, NB,
+                           GPHI_Q, GQC, GB_Q, GPHI_K, GKC, GV, GLA, GB_K, PARTES, L, T, BT, P, CF, D, DT, NB,
                            escala_phi, escala_c, C: tl.constexpr, PP: tl.constexpr, CFP: tl.constexpr,
-                           BD: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr, A32: tl.constexpr):
+                           BD: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr, A32: tl.constexpr,
+                           PARTIR: tl.constexpr):
         """La vuelta del mismo bloque, recalculando los puntajes (como FlashAttention: nada guardado de la ida).
         DO (B, L, D): gradiente de la salida sumada sobre las tablas, el mismo para todas.
 
@@ -360,7 +367,8 @@ if triton is not None:
         una vez por tabla: G*_Q (B*T, L, .). Cada llave aparece en dos ventanas de su tabla: como bloque actual
         (lugar 1, la escribe el programa de su bloque) y como bloque anterior (lugar 0, la escribe el programa del
         bloque siguiente; si no hay siguiente, el ultimo programa escribe ceros): G*_K (2, B*T, L, .). Lo de gamma y
-        w_sufijo va a PARTES, un renglon por programa."""
+        w_sufijo va a PARTES, un renglon por programa. PARTIR: GV es (2, B, L, D) y cada tabla escribe solo sus DT
+        columnas (no se pisan)."""
         r = tl.program_id(0)
         j = tl.program_id(1)
         (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos,
@@ -373,18 +381,25 @@ if triton is not None:
         cero_k = (r.to(tl.int64)) * L + kpos                             # su fila en el lugar 0
         ultimo = km & (ik >= C) & (j == NB - 1)                          # llaves sin bloque siguiente
         lugar_q = r.to(tl.int64) * L + qpos
+        if PARTIR:                                                       # filas de GV (2, B, L, D)
+            b = (r // T).to(tl.int64)
+            lugar_v, cero_v = ((ik >= C).to(tl.int64) * (BT // T) + b) * L + kpos, b * L + kpos
+            col0, ancho = tau * DT, DT
+        else:
+            lugar_v, cero_v, col0, ancho = lugar_k, cero_k, 0, D
         dc = tl.arange(0, BD)
         dp = tl.zeros([C, 2 * C], tl.float32)
-        for d0 in range(0, D, BD):
-            dm = d0 + dc < D
-            v = tl.load(V + filk[:, None] * D + d0 + dc[None, :], mask=km[:, None] & dm[None, :], other=0.0)
-            do = tl.load(DO + filq[:, None] * D + d0 + dc[None, :], mask=qm[:, None] & dm[None, :], other=0.0)
+        for d0 in range(0, ancho, BD):
+            dm = d0 + dc < ancho
+            col = col0 + d0 + dc
+            v = tl.load(V + filk[:, None] * D + col[None, :], mask=km[:, None] & dm[None, :], other=0.0)
+            do = tl.load(DO + filq[:, None] * D + col[None, :], mask=qm[:, None] & dm[None, :], other=0.0)
             do = do.to(v.dtype)
             dp += _punto(do, tl.trans(v), IEEE, A32)
             dv = _punto(tl.trans(att.to(v.dtype)), do, IEEE, A32)
-            tl.store(GV + lugar_k[:, None] * D + d0 + dc[None, :], dv.to(GV.dtype.element_ty),
+            tl.store(GV + lugar_v[:, None] * D + col[None, :], dv.to(GV.dtype.element_ty),
                      mask=km[:, None] & dm[None, :])
-            tl.store(GV + cero_k[:, None] * D + d0 + dc[None, :], tl.zeros([2 * C, BD], GV.dtype.element_ty),
+            tl.store(GV + cero_v[:, None] * D + col[None, :], tl.zeros([2 * C, BD], GV.dtype.element_ty),
                      mask=ultimo[:, None] & dm[None, :])
         ds = att * (dp - tl.sum(att * dp, 1)[:, None])        # gradiente del puntaje (0 donde no es valido)
         dsp = ds.to(phi_q.dtype)
@@ -426,32 +441,37 @@ def _usar_triton_casilleros(E, C, P, CF):
 
 class _CasillerosTriton(torch.autograd.Function):
     """Ida y vuelta de la atencion por casilleros con los kernels de arriba. Devuelve la salida sumada sobre las
-    tablas (B, L, d) y las senales (B*T, L, 3), sin gradiente. Para la vuelta guarda solo sus entradas."""
+    tablas (B, L, d) (partir: la parte de cada tabla en su lugar) y las senales (B*T, L, 3), sin gradiente. Para la
+    vuelta guarda solo sus entradas."""
 
     @staticmethod
-    def forward(ctx, phi, V, Qc, Kc, Bt, log_alfa, w, gamma, Pf, orden, ids_o, T, C, escala_phi, escala_c):
+    def forward(ctx, phi, V, Qc, Kc, Bt, log_alfa, w, gamma, Pf, orden, ids_o, T, C, escala_phi, escala_c,
+                partir=False):
         B, L, P = phi.shape
         D, CF, K = V.shape[-1], Qc.shape[-1], Pf.shape[-1]
+        DT = D // T if partir else D
         ent = [x.contiguous() for x in (phi, Qc, Kc, V, Pf, Bt.float(), log_alfa.float())]
         orden, ids_o = orden.contiguous(), ids_o.contiguous()
         w, gamma = w.detach().float().contiguous(), gamma.detach().float().contiguous()
-        OUT = torch.empty((B * T, L, D), dtype=V.dtype, device=V.device)
+        OUT = torch.empty((B if partir else B * T, L, D), dtype=V.dtype, device=V.device)
         SEN = torch.empty((B * T, L, 3), dtype=torch.float32, device=V.device)
         NB = triton.cdiv(L, C)
-        cfg = dict(C=C, PP=max(16, triton.next_power_of_2(P)), CFP=max(16, triton.next_power_of_2(CF)), BD=64, K=K,
-                   IEEE=V.dtype == torch.float32, A32=os.environ.get('TRITON_INTERPRET') == '1')
+        cfg = dict(C=C, PP=max(16, triton.next_power_of_2(P)), CFP=max(16, triton.next_power_of_2(CF)),
+                   BD=min(64, max(16, triton.next_power_of_2(DT))), K=K, IEEE=V.dtype == torch.float32,
+                   A32=os.environ.get('TRITON_INTERPRET') == '1', PARTIR=bool(partir))
         _casilleros_ida[(B * T, NB)](ent[0], ent[1], ent[2], ent[3], ent[4], ent[5], ent[6], orden, ids_o, w,
-                                     gamma, OUT, SEN, L, T, P, CF, D, escala_phi, escala_c, **cfg)
+                                     gamma, OUT, SEN, L, T, P, CF, D, DT, escala_phi, escala_c, **cfg)
         ctx.save_for_backward(*ent, orden, ids_o, w, gamma)
-        ctx.datos = (B, L, P, D, CF, K, T, C, NB, escala_phi, escala_c, cfg,
+        ctx.datos = (B, L, P, D, DT, CF, K, T, C, NB, escala_phi, escala_c, cfg,
                      [x.dtype for x in (phi, Qc, Kc, V, Bt, log_alfa)])
         ctx.mark_non_differentiable(SEN)
-        return OUT.view(B, T, L, D).sum(1), SEN
+        return (OUT if partir else OUT.view(B, T, L, D).sum(1)), SEN
 
     @staticmethod
     def backward(ctx, dsalida, _dsen):
         phi, Qc, Kc, V, Pf, Bt, la, orden, ids_o, w, gamma = ctx.saved_tensors
-        B, L, P, D, CF, K, T, C, NB, escala_phi, escala_c, cfg, tipos = ctx.datos
+        B, L, P, D, DT, CF, K, T, C, NB, escala_phi, escala_c, cfg, tipos = ctx.datos
+        partir = cfg['PARTIR']
         BT, dv = B * T, V.device
         f32 = dict(dtype=torch.float32, device=dv)
         G = dict(GPHI_Q=torch.empty((BT, L, P), dtype=phi.dtype, device=dv),
@@ -459,21 +479,22 @@ class _CasillerosTriton(torch.autograd.Function):
                  GB_Q=torch.empty((BT, L), **f32),
                  GPHI_K=torch.empty((2, BT, L, P), dtype=phi.dtype, device=dv),
                  GKC=torch.empty((2, BT, L, CF), dtype=Kc.dtype, device=dv),
-                 GV=torch.empty((2, BT, L, D), dtype=V.dtype, device=dv),
+                 GV=torch.empty((2, B if partir else BT, L, D), dtype=V.dtype, device=dv),
                  GLA=torch.empty((2, BT, L), **f32), GB_K=torch.empty((2, BT, L), **f32))
         PARTES = torch.empty((BT, NB, K + 2), **f32)
         _casilleros_vuelta[(BT, NB)](phi, Qc, Kc, V, Pf, Bt, la, orden, ids_o, w, gamma, dsalida.contiguous(),
-                                     *G.values(), PARTES, L, T, BT, P, CF, D, NB, escala_phi, escala_c, **cfg)
+                                     *G.values(), PARTES, L, T, BT, P, CF, D, DT, NB, escala_phi, escala_c, **cfg)
 
         def sumar(q, k):                # tablas (y los dos lugares de cada llave) -> (B, L, ...), en 32 bits
             total = k.view(2, B, T, *k.shape[2:]).sum((0, 2), dtype=torch.float32)
             return total if q is None else total + q.view(B, T, *q.shape[1:]).sum(1, dtype=torch.float32)
         partes = PARTES.view(B, T, NB, K + 2).sum((0, 2))   # (T, K+2)
         tp, tq, tk, tv, tb, tl_ = tipos
-        return (sumar(G['GPHI_Q'], G['GPHI_K']).to(tp), sumar(None, G['GV']).to(tv),
+        gv = G['GV'].sum(0, dtype=torch.float32) if partir else sumar(None, G['GV'])
+        return (sumar(G['GPHI_Q'], G['GPHI_K']).to(tp), gv.to(tv),
                 G['GQC'].view(B, T, L, CF).sum(1, dtype=torch.float32).to(tq), sumar(None, G['GKC']).to(tk),
                 sumar(G['GB_Q'], G['GB_K']).to(tb), sumar(None, G['GLA']).to(tl_), partes[:, 1:].sum(0),
-                partes[:, 0] / C, None, None, None, None, None, None, None)
+                partes[:, 0] / C, None, None, None, None, None, None, None, None)
 
 
 class _Escaneo(torch.autograd.Function):
@@ -531,13 +552,19 @@ class CapaASRN(nn.Module):
       - confirmacion con contexto sobre el estado interno NORMALIZADO
       - coincidencia exacta hacia atras (hasta `sufijo` palabras seguidas)
       - puerta con confianza + senales de si lo reciente ya salio antes (grupos de 1 a `vistos` palabras)
+    partir_valores: False (receta final) = cada tabla copia el vector entero y la salida es el promedio de las tablas
+    que encontraron algo. True = cada tabla copia solo su parte del vector (d / n_tablas numeros, como las cabezas de
+    la atencion) y la salida es esas partes, una al lado de la otra: mismos parametros, ~n_tablas veces menos bytes
+    copiados. Cambia el modelo (no es la receta final): hay que comparar su calidad.
     Entrada: E (vectores de palabra) y h (estado), ambos (lote, largo, d); opcional piezas (lote, largo), los numeros
     de pieza (si no se dan, la firma sale de E . r como en v83). Salida: h + lo copiado."""
 
     def __init__(self, d, n_tablas=8, n_bits=14, afin_oculto=128, chunk=32, tablas_contexto=4, confirmar=16,
-                 sufijo=4, vistos=4, dropout=0.0, nodos_racha=16, racha_max=256):
+                 sufijo=4, vistos=4, dropout=0.0, nodos_racha=16, racha_max=256, partir_valores=False):
         super().__init__()
         assert 0 < tablas_contexto < n_tablas and nodos_racha >= 2
+        assert not partir_valores or d % n_tablas == 0, 'partir_valores: d tiene que ser multiplo de n_tablas'
+        self.partir_valores = bool(partir_valores)
         self.n_tablas, self.n_bits, self.chunk = n_tablas, n_bits, chunk
         self.tablas_contexto, self.confirmar, self.sufijo, self.vistos = tablas_contexto, confirmar, sufijo, vistos
         mitad = max(8, afin_oculto // 2)
@@ -733,7 +760,15 @@ class CapaASRN(nn.Module):
             k = x.shape[-1]        # filas enteras con un indice por fila, no uno de 64 bits por numero
             return x.reshape(-1, k).index_select(0, fila).view(B, T, L, k)
 
-        phi_o, V_o = ordenar(phi), ordenar(self._valores(E))                    # (BT, R*C, T*nb), (BT, R*C, d)
+        V = self._valores(E)
+        if self.partir_valores:    # cada fila (b, tabla) ordena solo su parte del vector: (BT, R*C, d/T)
+            dt = V.shape[-1] // T
+            fuente_t = F.pad(orden + torch.arange(0, BT * L, L, device=dv).unsqueeze(1), (C, n_pad), value=BT * L)
+            V_t = V.reshape(B, L, T, dt).transpose(1, 2).reshape(BT * L, dt)
+            V_o = torch.cat([V_t, V_t.new_zeros(1, dt)]).index_select(0, fuente_t.view(-1)).view(BT, -1, dt)
+        else:
+            V_o = ordenar(V)                                                     # (BT, R*C, d)
+        phi_o = ordenar(phi)                                                     # (BT, R*C, T*nb)
         Qc_o, Kc_o, Pf_o = ordenar(Qc), ordenar(Kc), ordenar(_anteriores(sig, self.sufijo))
 
         sc = torch.bmm(preguntas(phi_o), llaves(phi_o).transpose(1, 2)) / self.temperatura      # (W, C, 2C)
@@ -753,7 +788,10 @@ class CapaASRN(nn.Module):
         att = torch.softmax(sc, dim=-1) * hay
         out = torch.bmm(att, llaves(V_o))                                        # (W, C, d)
 
-        salida = _DesordenarSumar.apply(out.reshape(-1, out.shape[-1]), fila, fuente.view(-1)[C:], B, T, L)  # (B, L, d)
+        if self.partir_valores:    # la parte de cada tabla en su lugar del vector: (B, L, T*d/T)
+            salida = out.reshape(-1, out.shape[-1]).index_select(0, fila).view(B, T, L, -1).transpose(1, 2).reshape(B, L, -1)
+        else:
+            salida = _DesordenarSumar.apply(out.reshape(-1, out.shape[-1]), fila, fuente.view(-1)[C:], B, T, L)  # (B, L, d)
         senal = desordenar(torch.cat([hay.float(), sc.detach().amax(-1, keepdim=True).float(),
                                       att.detach().amax(-1, keepdim=True).float()], dim=-1))   # (B, T, L, 3)
         hay_t, sc_max, pico_t = senal[..., 0:1], senal[..., 1:2], senal[..., 2:3]
@@ -772,7 +810,7 @@ class CapaASRN(nn.Module):
         salida, senal = _CasillerosTriton.apply(phi, self._valores(E), Qc, Kc, Bt, log_alfa, self.w_sufijo,
                                                 self.gamma, _anteriores(sig, self.sufijo), orden,
                                                 torch.gather(ids, 1, orden), T, C, 1.0 / self.temperatura,
-                                                self.confirmar ** -0.5)
+                                                self.confirmar ** -0.5, self.partir_valores)
         senal = senal.view(B, T, L, 3)
         hay_t, sc_max, pico_t = senal[..., 0:1], senal[..., 1:2], senal[..., 2:3]
         mejor = torch.where(hay_t > 0, sc_max, torch.full_like(sc_max, _PROHIBIDO)).amax(1).clamp(min=_PROHIBIDO)
@@ -782,7 +820,8 @@ class CapaASRN(nn.Module):
     def _combinar(self, acc, h):
         """Promedio entre tablas, puerta y aporte (igual para entrenar y para escribir)."""
         salida, pt = acc['salida'], acc['peso_total'].detach()
-        salida = salida / acc['peso_total'].clamp(min=1)
+        if not self.partir_valores:    # promedio de las tablas que encontraron algo (partidas: cada parte es de una)
+            salida = salida / acc['peso_total'].clamp(min=1)
         senales = torch.cat([pt / self.n_tablas,
                              torch.where(pt > 0, acc['mejor'], torch.zeros_like(pt)),
                              acc['pico'] / pt.clamp(min=1),
@@ -846,10 +885,15 @@ class CapaASRN(nn.Module):
         hay = valido.any(-1, keepdim=True)
         att = torch.softmax(sc, dim=-1) * hay
         hay = hay.to(mem['V'].dtype)
-        out = torch.einsum('bqtk,bkd->bqtd', att, mem['V'])                                      # (B, 1, T, d)
+        if self.partir_valores:    # cada tabla, su parte del vector: (B, 1, T, d/T)
+            Vm = mem['V'].reshape(*mem['V'].shape[:2], self.n_tablas, -1)
+            out = torch.einsum('bqtk,bktd->bqtd', att, Vm)
+        else:
+            out = torch.einsum('bqtk,bkd->bqtd', att, mem['V'])                                  # (B, 1, T, d)
         sc_max = sc.detach().amax(-1, keepdim=True)
         mejor = torch.where(hay > 0, sc_max, torch.full_like(sc_max, _PROHIBIDO)).amax(2).clamp(min=_PROHIBIDO)
-        return {'salida': out.sum(2), 'peso_total': hay.sum(2), 'mejor': mejor.to(mem['V'].dtype),
+        return {'salida': out.flatten(2) if self.partir_valores else out.sum(2), 'peso_total': hay.sum(2),
+                'mejor': mejor.to(mem['V'].dtype),
                 'pico': (att.detach().amax(-1, keepdim=True) * hay).sum(2),
                 'peso_ctx': hay[:, :, self.n_tablas - self.tablas_contexto:].sum(2)}
 
@@ -982,7 +1026,7 @@ def crear_modelo(V, d=64, n_capas=2, largo_cada=1, semilla=None, **kw):
 # ----------------------------------------------------------------------------------------------------------------
 
 _OPCIONES_CAPA = ('n_tablas', 'n_bits', 'afin_oculto', 'chunk', 'tablas_contexto', 'confirmar', 'sufijo', 'vistos',
-                  'nodos_racha', 'racha_max')
+                  'nodos_racha', 'racha_max', 'partir_valores')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -992,8 +1036,8 @@ class ConfigASRN:
     Modelo: V (vocabulario), d (ancho), n_capas (bloques locales; hay una capa ASRN despues de cada `largo_cada`
     bloques, sin contar el ultimo), ff (capa densa del bloque; None = 2d), k (ventana de la convolucion local),
     dropout, init_profundo (None = si n_capas >= 8), checkpoint ('no', 'asrn' o 'todo').
-    Capa ASRN: n_tablas, n_bits, afin_oculto, chunk, tablas_contexto, confirmar, sufijo, vistos, nodos_racha, racha_max
-    (ver CapaASRN)."""
+    Capa ASRN: n_tablas, n_bits, afin_oculto, chunk, tablas_contexto, confirmar, sufijo, vistos, nodos_racha, racha_max,
+    partir_valores (ver CapaASRN)."""
     V: int
     d: int = 64
     n_capas: int = 2
@@ -1013,6 +1057,7 @@ class ConfigASRN:
     vistos: int = 4
     nodos_racha: int = 16
     racha_max: int = 256
+    partir_valores: bool = False
 
     def __post_init__(self):
         object.__setattr__(self, 'checkpoint', _modo_checkpoint(self.checkpoint))
@@ -1022,7 +1067,7 @@ class ConfigASRN:
         """Revisa que la configuracion tenga sentido y explica que esta mal si no (ValueError)."""
         def falla(msg):
             raise ValueError(f"ConfigASRN: {msg}")
-        enteros = ('V', 'd', 'n_capas', 'largo_cada', 'k') + _OPCIONES_CAPA
+        enteros = ('V', 'd', 'n_capas', 'largo_cada', 'k') + tuple(n for n in _OPCIONES_CAPA if n != 'partir_valores')
         for n in enteros:
             if not isinstance(getattr(self, n), int) or isinstance(getattr(self, n), bool):
                 falla(f"{n} debe ser un numero entero (llego {getattr(self, n)!r})")
@@ -1047,6 +1092,11 @@ class ConfigASRN:
                 falla(f"{n} debe ser >= 1")
         if self.nodos_racha < 2:
             falla("nodos_racha debe ser >= 2")
+        if not isinstance(self.partir_valores, bool):
+            falla(f"partir_valores debe ser True o False (llego {self.partir_valores!r})")
+        if self.partir_valores and self.d % self.n_tablas:
+            falla(f"partir_valores: d={self.d} tiene que ser multiplo de n_tablas={self.n_tablas} "
+                  "(cada tabla copia d / n_tablas numeros)")
         return self
 
     def con(self, **cambios):
@@ -1185,9 +1235,13 @@ def _para_parametros(objetivo, V, fijos):
         if reducida and any(n in fijos for n in _REDUCIDA):
             break                                   # el usuario fijo la capa: no se cambia por la reducida
         extra = {**(_REDUCIDA if reducida else {}), **fijos}
-        plantilla = ConfigASRN(V=V, d=anchos[0], n_capas=2 if n_fijo is None else n_fijo, **extra)   # revisa lo fijo
+        t = extra.get('n_tablas', ConfigASRN.n_tablas)
+        d0 = next((d for d in anchos if not extra.get('partir_valores') or d % t == 0), anchos[0])
+        plantilla = ConfigASRN(V=V, d=d0, n_capas=2 if n_fijo is None else n_fijo, **extra)   # revisa lo fijo
         cands = []
         for d in anchos:
+            if plantilla.partir_valores and d % plantilla.n_tablas:
+                continue                            # cada tabla copia d / n_tablas numeros: tiene que ser exacto
             for n in ([n_fijo] if n_fijo is not None else range(2, 513)):
                 c = dataclasses.replace(plantilla, d=d, n_capas=n)
                 total = _contar_formula(c)
@@ -2201,6 +2255,8 @@ def _principal(args=None):
     a.add_argument('--ancho', '--d', dest='d', type=int, help='d (con torchrun usa --ancho: --d lo confunde)')
     a.add_argument('--capas', type=int)
     a.add_argument('--largo_cada', type=int)
+    a.add_argument('--partir_valores', action='store_true', default=None,
+                   help='cada tabla copia solo su parte del vector (mas rapido; no es la receta final)')
     a.add_argument('--dropout', type=float)
     a.add_argument('--checkpoint', nargs='?', const='asrn', default='no', choices=['no', 'asrn', 'todo'],
                    help="menos memoria, algo mas lento: 'asrn' (solo con --checkpoint) o 'todo'")
@@ -2252,7 +2308,8 @@ def _principal(args=None):
         if o.reanudar:
             ignoradas = [n for n, v in (('--V', o.V), ('--parametros', o.parametros), ('--talla', o.talla),
                                         ('--ancho', o.d), ('--capas', o.capas), ('--largo_cada', o.largo_cada),
-                                        ('--dropout', o.dropout)) if v is not None]
+                                        ('--partir_valores', o.partir_valores), ('--dropout', o.dropout))
+                         if v is not None]
             if ignoradas:
                 aviso(f"aviso: al reanudar, el modelo sale del archivo; se ignoran {', '.join(ignoradas)}")
             cfg = ConfigASRN.desde_config_guardada(_leer(o.reanudar, mmap=True)['config'], checkpoint=o.checkpoint)
@@ -2264,16 +2321,16 @@ def _principal(args=None):
             if o.V is None and not o.talla:
                 a.error('--V es obligatorio (o --talla, o --reanudar)')
             if o.parametros:
-                fijos = {k: v for k, v in dict(d=o.d, n_capas=o.capas, largo_cada=o.largo_cada).items()
-                         if v is not None}
+                fijos = {k: v for k, v in dict(d=o.d, n_capas=o.capas, largo_cada=o.largo_cada,
+                                               partir_valores=o.partir_valores).items() if v is not None}
                 cfg = ConfigASRN.para_parametros(o.parametros, o.V, **fijos)
-                o.d = o.capas = o.largo_cada = None
+                o.d = o.capas = o.largo_cada = o.partir_valores = None
                 aviso(f"configuracion para {o.parametros}: d={cfg.d}, capas={cfg.n_capas}, "
                       f"{cfg.contar_parametros():,} parametros")
             else:
                 cfg = TALLAS[o.talla] if o.talla else ConfigASRN(V=o.V, d=256, n_capas=8)
             cambios = {k: v for k, v in dict(V=o.V, d=o.d, n_capas=o.capas, largo_cada=o.largo_cada,
-                                             dropout=o.dropout, checkpoint=o.checkpoint).items() if v is not None}
+                                             partir_valores=o.partir_valores, dropout=o.dropout, checkpoint=o.checkpoint).items() if v is not None}
             cfg = cfg.con(**cambios)
 
         datos = leer_piezas(o.datos)
