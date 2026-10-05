@@ -324,10 +324,10 @@ def texto_con_repeticiones(B, L, V, semilla=0):
     return x
 
 
-def capa_movida(d, semilla=0):
+def capa_movida(d, semilla=0, **kw):
     """Una capa con todos sus parametros fuera del valor inicial (como despues de entrenar)."""
     torch.manual_seed(semilla)
-    capa = asrn.CapaASRN(d)
+    capa = asrn.CapaASRN(d, **kw)
     with torch.no_grad():
         for n, p in capa.named_parameters():
             p.add_(torch.randn_like(p) * (0.5 if n in asrn._NUEVOS_V87 else 0.02))
@@ -415,15 +415,16 @@ def una_capa():
     d = 512 if GPU else 64
     largos = ([1024, 4096, 16384] if RAPIDO else [1024, 4096, 16384, 65536, 262144]) if GPU else [256, 1024]
     filas = []
-    print(f"  {'largo':>8} {'antes':>10} {'sin Triton':>11} {'solo escaneo':>13} {'ahora':>10} {'con grafo':>10} "
-          f"{'mas rapido':>11}   memoria antes / ahora")
+    print(f"  {'largo':>8} {'antes':>10} {'sin Triton':>11} {'solo escaneo':>13} {'ahora':>10} {'partida':>10} "
+          f"{'con grafo':>10} {'mas rapido':>11}   memoria antes / ahora / partida")
     for L in largos:
         x, E, h = entradas_capa(d, L)
         fila = {'largo': L}
         for nombre, capa, modo in (('antes', a_antes(capa_movida(d)), sin_triton()),
                                    ('sin_triton', capa_movida(d), sin_triton()),
                                    ('solo_escaneo', capa_movida(d), solo_escaneo()),
-                                   ('ahora', capa_movida(d), contextlib.nullcontext())):
+                                   ('ahora', capa_movida(d), contextlib.nullcontext()),
+                                   ('partida', capa_movida(d, partir_valores=True), contextlib.nullcontext())):
             if GPU:
                 torch.cuda.reset_peak_memory_stats()
             with modo:
@@ -450,8 +451,8 @@ def una_capa():
                                                else float('inf'))
         filas.append(fila)
         print(f"  {L:>8} {fila['antes_ms']:8.1f}ms {fila['sin_triton_ms']:9.1f}ms {fila['solo_escaneo_ms']:11.1f}ms "
-              f"{fila['ahora_ms']:8.1f}ms {fila['grafo_ms']:8.1f}ms "
-              f"{fila['veces']:10.2f}x   {fila['antes_gb']:.2f} / {fila['ahora_gb']:.2f} GB")
+              f"{fila['ahora_ms']:8.1f}ms {fila['partida_ms']:8.1f}ms {fila['grafo_ms']:8.1f}ms "
+              f"{fila['veces']:10.2f}x   {fila['antes_gb']:.2f} / {fila['ahora_gb']:.2f} / {fila['partida_gb']:.2f} GB")
     resultado['capa'] = {'d': d, 'lote': 1, 'filas': filas}
 
 
@@ -461,9 +462,9 @@ def una_capa():
 
 def modelo_50m():
     """Piezas por segundo de un paso de entrenamiento entero (ida, vuelta, recorte y AdamW), con 32 768 piezas por paso:
-    ASRN antes, ahora y compilado por partes, 'cada2' (una capa ASRN cada dos bloques, mismos parametros) sin y con
-    compilar, y el Transformer de referencia sin y con torch.compile, todo en esta
-    sesion (compilar necesita PyTorch >= 2.14; con una version anterior esas columnas no aparecen).
+    ASRN antes, ahora y compilado por partes, 'cada2' (una capa ASRN cada dos bloques, mismos parametros) y
+    'partido' (cada2 y cada tabla copia solo su parte del vector) sin y con compilar, y el Transformer de referencia
+    sin y con torch.compile, todo en esta sesion (compilar necesita PyTorch >= 2.14; con una version anterior esas columnas no aparecen).
     'GPU ocupada': la fraccion del paso en que la GPU trabaja (baja = espera a Python)."""
     V = 32768 if GPU else 500
     cfg = asrn.ConfigASRN.para_parametros('50m', V=V) if GPU else asrn.ConfigASRN(V=V, d=32, n_capas=3)
@@ -473,8 +474,12 @@ def modelo_50m():
     # 'cada2': una capa ASRN cada dos bloques (largo_cada=2) con los mismos parametros y el mismo ancho
     cfg2 = (asrn.ConfigASRN.para_parametros(cfg.contar_parametros(), V=V, d=cfg.d, largo_cada=2) if GPU
             else cfg.con(largo_cada=2))
+    # 'partido': 'cada2' y ademas cada tabla copia solo su parte del vector (partir_valores=True)
+    cfg_p = cfg2.con(partir_valores=True)
+    configs = {'cada2': cfg2, 'partido': cfg_p}
     variantes = ['antes', 'ahora'] + (['ahora_compilado'] if PUEDE_COMPILAR else []) + ['cada2'] + (
-        ['cada2_compilado'] if PUEDE_COMPILAR else []) + ['transformer'] + (
+        ['cada2_compilado'] if PUEDE_COMPILAR else []) + ['partido'] + (
+        ['partido_compilado'] if PUEDE_COMPILAR else []) + ['transformer'] + (
         ['transformer_compilado'] if PUEDE_COMPILAR else [])
     filas = []
     print(f"  {'largo x lote':>14} " + ' '.join(f'{v:>18}' for v in variantes) + "   (piezas/s; GPU ocupada)")
@@ -490,7 +495,7 @@ def modelo_50m():
                 if nombre.endswith('_compilado'):
                     compilar_transformer(m)
             else:
-                m = asrn.crear_desde_config(cfg2 if nombre.startswith('cada2') else cfg, semilla=0).to(disp)
+                m = asrn.crear_desde_config(configs.get(nombre.split('_')[0], cfg), semilla=0).to(disp)
                 if nombre == 'antes':
                     a_antes(m)
                 elif nombre.endswith('_compilado'):
@@ -532,15 +537,22 @@ def modelo_50m():
     resultado['modelo'] = {'parametros': asrn.crear_desde_config(cfg).num_parametros(), 'piezas_por_paso': piezas,
                            'cada2': {'parametros': asrn.crear_desde_config(cfg2).num_parametros(),
                                      'n_capas': cfg2.n_capas, 'largo_cada': cfg2.largo_cada},
+                           'partido': {'parametros': asrn.crear_desde_config(cfg_p).num_parametros(),
+                                       'd': cfg_p.d, 'por_tabla': cfg_p.d // cfg_p.n_tablas},
                            'filas': filas}
-    # La meta: 'cada 2' compilado a 215 mil piezas/s o mas con 1 024 piezas (si no, se pasa al diseno de las tablas)
-    mejor = 'cada2_compilado' if PUEDE_COMPILAR else 'cada2'
-    corto = filas[0].get(mejor + '_piezas_s', float('nan'))
-    resultado['modelo']['meta_215k'] = {'variante': mejor, 'largo': filas[0]['largo'], 'piezas_s': corto,
-                                        'cumple': bool(corto >= 215e3)}
-    print(f"  Meta: {mejor} con {filas[0]['largo']} piezas = {corto:,.0f} piezas/s -> "
-          f"{'LLEGA a 215 mil' if corto >= 215e3 else 'NO llega a 215 mil'}"
-          + ('' if PUEDE_COMPILAR else ' (sin compilar: usa PyTorch >= 2.14 para la medicion de verdad)'))
+    # Contra el Transformer (compilado si se puede), con cada largo: 'partido' frente a 'cada2'
+    sufijo = '_compilado' if PUEDE_COMPILAR else ''
+    comparacion = []
+    for f in filas:
+        tr = f.get('transformer' + sufijo + '_piezas_s', float('nan'))
+        c2, pa = f.get('cada2' + sufijo + '_piezas_s', float('nan')), f.get('partido' + sufijo + '_piezas_s', float('nan'))
+        comparacion.append({'largo': f['largo'], 'transformer': tr, 'cada2': c2, 'partido': pa,
+                            'partido_contra_cada2': pa / c2, 'partido_contra_transformer': pa / tr})
+        print(f"  {f['largo']:>6} piezas: partido{sufijo} {pa:9,.0f} | cada2{sufijo} {c2:9,.0f} ({pa / c2:.2f}x) | "
+              f"transformer{sufijo} {tr:9,.0f} (partido = {pa / tr:.2f}x el Transformer)")
+    resultado['modelo']['comparacion'] = comparacion
+    if not PUEDE_COMPILAR:
+        print('  (sin compilar: usa PyTorch >= 2.14 para la medicion de verdad)')
 
 
 # ----------------------------------------------------------------------------------------------------------------
