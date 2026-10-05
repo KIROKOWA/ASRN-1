@@ -56,6 +56,9 @@ This is research code. We separate what has been measured from what has not.
   20× faster than FlashAttention at 262k tokens (A100 80 GB). Compiled by parts
   (`compilar='partes'`, PyTorch 2.14) it trains at ~183k tokens/s; the compiled Transformer gains too, so the
   comparison holds: ASRN 1.20× and 1.76× faster at 16k and 32k, 1.26× and 1.45× slower at 4k and 1k.
+- One ASRN layer every two blocks (`largo_cada=2`, same parameter count) learns the same (WikiText 57.06 vs 56.97;
+  long-range copy holds) and trains 16–18% faster: it is the recommended shape
+  ([`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md), section 5f).
 
 **Not yet tested:** multi-GPU training, large models, compute-matched comparisons and comparisons against other
 linear-time architectures (Mamba, RWKV), Long Range Arena, and scaling curves.
