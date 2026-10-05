@@ -30,7 +30,7 @@ The full model stacks causal local blocks (short convolution + MLP) with ASRN la
 
 This is research code. We separate what has been measured from what has not.
 
-**Confirmed by automated tests (62 tests, CPU):**
+**Confirmed by automated tests (63 tests, CPU):**
 - Same function as previous versions: models saved by v85 and v87 load and produce the same outputs (up to 32-bit
   rounding, ~1e-7).
 - Gradient checkpointing (`'asrn'` / `'todo'` levels): identical loss and gradients; saved activation memory 631 MB → 175 MB → 94 MB on a d=256, 8-layer test model at L=1024.
@@ -61,9 +61,17 @@ This is research code. We separate what has been measured from what has not.
   long-range copy holds) and trains 16–18% faster: it is the recommended shape
   ([`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md), section 5f).
 
+- **Against Mamba-2 and RWKV-7** (the other linear-time models, `rivales_lineales.py`; same data and size, 3 seeds;
+  [`resultados_gpu/`](resultados_gpu/LEEME.md), fifth run):
+  - **RWKV-7 models text better**: WikiText-103 perplexity 47.9 vs 56.5 for ASRN (Mamba-2 59.5, Transformer 64.3).
+  - **Only ASRN copies from far back**: 100% at 1,024 tokens and 99.6% at 4,096; Mamba-2 and RWKV-7 stay at chance
+    (0.2% and 2.4%).
+  - **On very long inputs the ASRN layer is the fastest**: 60 ms at 262k tokens vs 216 for Mamba-2, 547 for RWKV-7
+    and 1,485 for FlashAttention. On short inputs Mamba-2 and attention are faster.
+
 **Not yet tested:** multi-GPU training, large models, compute-matched comparisons, Long Range Arena, and scaling
-curves. The comparison against the other linear-time architectures (Mamba-2 and RWKV-7, `rivales_lineales.py`) is
-ready in both GPU notebooks and has not been run yet.
+curves. Mamba-2 and RWKV-7 here are reimplementations (not the official trained models), and their training speed
+here does not represent their optimized versions.
 
 ## Any model size
 
