@@ -471,6 +471,33 @@ memoria (−32%).
 - **Decisión:** no vale la pena cambiar el modelo por 2%. `partir_valores` queda como opción experimental (apagada,
   sin medir su calidad); `PROBAR_PARTIDO` queda apagado en el cuaderno grande.
 
+## 5h. Menos conversiones de tipo
+
+En el paso de entrenamiento sin compilar, \`aten::copy_\` (sobre todo pasar de 32 a 16 bits y de vuelta) era el 21% del
+trabajo de la GPU. Con autocast, cada multiplicación convierte su entrada a 16 bits por su cuenta: la misma \`E\` se
+convertía tres veces por capa, el estado normalizado otras tres, y cada conversión tiene otra en la vuelta.
+
+Cambios, con las mismas cuentas:
+
+- **\`_phi_y_valores\`**: la primera capa del hash de palabra y los valores leen \`E\` en una sola multiplicación (cada
+  número sale con el mismo redondeo, solo en otra columna). \`v(E_{t+1})\` es \`v(E)\` desplazado una pieza. \`E\` se
+  convierte a 16 bits una vez, y \`[palabra, anterior]\` para el hash de contexto se arma con \`E\` ya convertida
+  (convertir y juntar da los mismos bits que juntar y convertir).
+- **\`_contexto\`**: \`cq\`, \`ck\` y el reloj en una sola multiplicación, con el estado normalizado convertido una vez.
+- **La puerta \`g(h)\`** (un número por pieza) se calcula en 32 bits: así \`h\` no se copia entera a 16 bits ni su
+  gradiente de vuelta. Es más precisa que antes.
+
+Contado en CPU (una capa, d = 576, ida y vuelta en bf16): de 15 954 a **9 032 números convertidos por pieza (−43%)** y
+de 81 a 56 conversiones. Las salidas son las de antes salvo el redondeo (en 32 bits, ~1e-7; los modelos de v85 y v87
+cargan con esa diferencia).
+
+Un intento descartado: partir el hash de contexto en \`W_a E_t + W_b E_{t-1}\` (un producto de \`E\` desplazado) ahorraba
+un poco más, pero redondea cada mitad por separado; en bf16, cerca de cero, eso cambiaba casilleros y el error de los
+gradientes contra 32 bits subía hasta 20 veces. Se dejó como estaba.
+
+**Falta medirlo en la GPU** (\`medir_velocidad_a100.ipynb\`). Compilado por partes, Inductor ya juntaba parte de estas
+conversiones, así que ahí la ganancia será menor que sin compilar.
+
 ## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
@@ -486,3 +513,4 @@ memoria (−32%).
 | 6 (hecho) | Diseño sin código nuevo: una capa ASRN cada dos bloques (`largo_cada=2`), con los mismos parámetros (sección 5f) | Misma calidad (WikiText 57.06 contra 56.97; copia igual) y 16–18% más rápido: ~171 mil piezas/s sin compilar |
 | 6b (hecho) | "Cada 2" compilado por partes (sección 5f) | 214 908 piezas/s con 1 024: no llega a la meta de 215 mil (Transformer compilado: 271 307) |
 | 7 (hecho) | Cada tabla copia solo su parte del vector (`partir_valores`, sección 5g) | +2% (218 788 piezas/s con 1 024): no vale cambiar el modelo; queda como opción experimental |
+| 8 | Menos conversiones de tipo (sección 5h) | −43% de números convertidos por capa (contado en CPU); velocidad en GPU: `medir_velocidad_a100.ipynb` |

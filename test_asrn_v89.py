@@ -673,6 +673,25 @@ def test_tomar_igual_que_bincount():
 def test_piezas_rapidas_igual_que_su_definicion():
     """Las versiones que mueven menos bytes dan lo mismo que su definicion directa."""
     g = torch.Generator().manual_seed(0)
+    # multiplicaciones juntadas (_phi_y_valores, _contexto) y la puerta en 32 bits: lo mismo salvo el redondeo, en 32
+    # bits y con autocast en 16 (ahi, mismos numeros en 16 bits: cada producto se redondea una vez, como antes)
+    capa = v89.CapaASRN(48)
+    with torch.no_grad():
+        for p in capa.parameters():
+            p.add_(torch.randn(p.shape, generator=g) * 0.1)
+    E, h = torch.randn(2, 30, 48, generator=g), torch.randn(2, 30, 48, generator=g)
+    for bf16 in (False, True):
+        with torch.autocast('cpu', dtype=torch.bfloat16, enabled=bf16):
+            phi, V = capa._phi_y_valores(E)
+            ctx = capa._contexto(h)
+            hh = capa.ln_ctx(h)
+            u = torch.nn.functional.linear(hh, capa.w_reloj, capa.b_reloj).float()
+            ctx0 = (capa.cq(hh), capa.ck(hh), torch.nn.functional.softplus(u[..., 0]),
+                    torch.nn.functional.logsigmoid(u[..., 1]) + math.log(2))
+            pares = [(phi, capa._phi(E)), (V, capa._valores(E))] + list(zip(ctx, ctx0))
+        for a, b in pares:
+            assert a.dtype == b.dtype and a.shape == b.shape
+            assert (a.float() - b.float()).abs().max() <= (1e-2 if bf16 else 1e-5) * (b.float().abs().max() + 1e-6)
     for K in (4, 300):                                # 300: no cabe en 1 byte, cuenta en 32 bits
         a = torch.randint(0, 2, (6, 1, K), generator=g).float()
         b = torch.randint(0, 2, (1, 5, K), generator=g).float()
@@ -985,7 +1004,10 @@ def test_carga_archivos_de_v87_con_los_mismos_numeros():
         f = os.path.join(tmp, 'm87.pt')
         asrn_v87.guardar(viejo, f)
         nuevo = v89.cargar(f, dispositivo='cpu')
-    assert torch.equal(viejo.eval()(x), nuevo(x))
+    # igual salvo el redondeo de 32 bits: v89 junta algunas multiplicaciones en una (menos conversiones de tipo en
+    # GPU), y eso suma en otro orden (diferencia ~1e-7)
+    a, b = viejo.eval()(x), nuevo(x)
+    assert (a - b).abs().max() <= 1e-6 * a.abs().max(), (a - b).abs().max()
 
 
 def test_estado_de_adamw_por_nombre_ida_y_vuelta():

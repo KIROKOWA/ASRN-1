@@ -544,6 +544,15 @@ def _escaneo_ida(a, b):
 # La capa ASRN
 # ----------------------------------------------------------------------------------------------------------------
 
+def _a_autocast(x):
+    """x en el tipo de 16 bits de autocast si autocast esta activo (si no, igual). Sirve para convertir una vez un
+    tensor que varias multiplicaciones van a leer: autocast lo convertiria en cada una."""
+    disp = x.device.type
+    if torch.is_autocast_enabled(disp) and x.is_floating_point():
+        return x.to(torch.get_autocast_dtype(disp))
+    return x
+
+
 class CapaASRN(nn.Module):
     """Encuentra lo que ya aparecio antes en el texto y lo copia cuando conviene. Costo proporcional al largo.
 
@@ -620,6 +629,23 @@ class CapaASRN(nn.Module):
         llave = torch.cat([E, F.pad(E, (0, 0, 1, 0))[:, :E.shape[1]]], dim=-1)   # (B, L, 2d) [palabra, anterior]
         return torch.cat([self.afin_palabra(E), self.afin_contexto(llave)], dim=-1)
 
+    def _phi_y_valores(self, E):
+        """_phi(E) y _valores(E) con una multiplicacion menos: la primera capa del hash de palabra y los valores
+        leen E juntos (E se pasa a 16 bits una vez menos). Cada numero sale con el mismo redondeo que antes: es el
+        mismo producto, solo en otra columna. Los valores: v(E_{t+1}) es v(E) desplazado una pieza hacia atras (v no
+        tiene sesgo: la ultima queda en 0). El hash de contexto sigue con [palabra, anterior]: partirlo en dos
+        productos suma un redondeo mas, y cerca de cero eso cambia casilleros; pero se arma con E ya en 16 bits, que
+        da los mismos numeros que convertir [palabra, anterior] entero (convertir y juntar = juntar y convertir)."""
+        d, L = E.shape[-1], E.shape[1]
+        pal = self.afin_palabra
+        m = pal[0].out_features
+        E = _a_autocast(E)          # una sola conversion a 16 bits (autocast la haria en cada multiplicacion)
+        y = F.linear(E, torch.cat([pal[0].weight, self.v.weight]), F.pad(pal[0].bias, (0, d)))
+        hp, v = y.split([m, d], dim=-1)
+        llave = torch.cat([E, F.pad(E, (0, 0, 1, 0))[:, :L]], dim=-1)
+        phi = torch.cat([pal[2](pal[1](hp)), self.afin_contexto(llave)], dim=-1)
+        return phi, F.pad(v, (0, 0, 0, 1))[:, 1:]
+
     def _ids(self, phi):
         """(..., T) casillero de cada tabla: los signos de sus n_bits salidas leidos como un numero."""
         bits = phi.reshape(*phi.shape[:-1], self.n_tablas, self.n_bits) > 0
@@ -633,9 +659,12 @@ class CapaASRN(nn.Module):
           log alfa, alfa = 2 sigma(w_a . ĥ) en (0, 2)   cuan memorable es esta aparicion (1 al inicio)
         El nucleo de memoria es K(t, s) = alfa_s exp(-kappa (B_t - B_s)): W(n) = alfa e^(-beta n) con n medido en
         tiempo propio, que depende de los datos."""
-        hh = self.ln_ctx(h)
-        u = F.linear(hh, self.w_reloj, self.b_reloj).float()                    # (B, L, 2)
-        return self.cq(hh), self.ck(hh), F.softplus(u[..., 0]), F.logsigmoid(u[..., 1]) + math.log(2)
+        hh = _a_autocast(self.ln_ctx(h))
+        cf = self.confirmar          # una sola multiplicacion para cq, ck y el reloj: hh se lee una vez
+        y = F.linear(hh, torch.cat([self.cq.weight, self.ck.weight, self.w_reloj]),
+                     F.pad(self.b_reloj, (2 * cf, 0)))
+        u = y[..., 2 * cf:].float()                                                  # (B, L, 2)
+        return y[..., :cf], y[..., cf:2 * cf], F.softplus(u[..., 0]), F.logsigmoid(u[..., 1]) + math.log(2)
 
     def _valores(self, E):
         """(B, L, d): lo que se copia desde la posicion s es la pieza que vino DESPUES (s+1); la ultima no tiene."""
@@ -732,7 +761,7 @@ class CapaASRN(nn.Module):
         BT = B * T
         dv = E.device
 
-        phi = self._phi(E)                                                       # (B, L, T*nb)
+        phi, V = self._phi_y_valores(E)                                          # (B, L, T*nb), (B, L, d)
         ids = self._ids(phi.detach()).transpose(1, 2).reshape(BT, L)             # (BT, L) fila = b*T + tabla
         orden = ids.argsort(dim=-1, stable=True)                                 # (BT, L) posicion ordenada -> texto
         nulo = B * L                                                             # fila de ceros al final de la fuente
@@ -760,7 +789,6 @@ class CapaASRN(nn.Module):
             k = x.shape[-1]        # filas enteras con un indice por fila, no uno de 64 bits por numero
             return x.reshape(-1, k).index_select(0, fila).view(B, T, L, k)
 
-        V = self._valores(E)
         if self.partir_valores:    # cada fila (b, tabla) ordena solo su parte del vector: (BT, R*C, d/T)
             dt = V.shape[-1] // T
             fuente_t = F.pad(orden + torch.arange(0, BT * L, L, device=dv).unsqueeze(1), (C, n_pad), value=BT * L)
@@ -804,10 +832,10 @@ class CapaASRN(nn.Module):
         (en el kernel los puntajes se suman en 32 bits)."""
         B, L, _ = E.shape
         T, C = self.n_tablas, self.chunk
-        phi = self._phi(E)
+        phi, V = self._phi_y_valores(E)
         ids = self._ids(phi.detach()).transpose(1, 2).reshape(B * T, L)
         orden = ids.argsort(dim=-1, stable=True)
-        salida, senal = _CasillerosTriton.apply(phi, self._valores(E), Qc, Kc, Bt, log_alfa, self.w_sufijo,
+        salida, senal = _CasillerosTriton.apply(phi, V, Qc, Kc, Bt, log_alfa, self.w_sufijo,
                                                 self.gamma, _anteriores(sig, self.sufijo), orden,
                                                 torch.gather(ids, 1, orden), T, C, 1.0 / self.temperatura,
                                                 self.confirmar ** -0.5, self.partir_valores)
@@ -826,14 +854,18 @@ class CapaASRN(nn.Module):
                              torch.where(pt > 0, acc['mejor'], torch.zeros_like(pt)),
                              acc['pico'] / pt.clamp(min=1),
                              acc['peso_ctx'].detach() / self.tablas_contexto], dim=-1)          # (B, L, 4)
-        logit = self.g(h) + self.g_conf(senales)
+        # g(h) en la precision de h (32 bits al entrenar con autocast): es un solo numero por pieza, y asi h no se
+        # copia entera a 16 bits (ni su gradiente de vuelta a 32)
+        with torch.autocast(device_type=h.device.type, enabled=False):
+            logit = F.linear(h, self.g.weight.to(h.dtype), self.g.bias.to(h.dtype))
+        logit = logit + self.g_conf(senales).to(logit.dtype)
         logit = logit + (acc['vistos'].to(logit.dtype) * self.w_vistos.to(logit.dtype)).sum(-1, keepdim=True)
         # v86: cuanto y cuan recientemente se repitio lo que acaba de salir, y cuanto lleva repitiendose (log1p:
         # rendimientos decrecientes; 0 si nunca salio)
         logit = logit + (torch.log1p(acc['hawkes']).to(logit.dtype) * self.u_hawkes.to(logit.dtype)).sum(-1, keepdim=True)
         logit = logit + self._respuesta_racha(acc['racha']).unsqueeze(-1).to(logit.dtype)
-        puerta = torch.sigmoid(logit)
-        return h + puerta * self.drop(self.o(salida))
+        aporte = self.o(salida)
+        return h + torch.sigmoid(logit).to(aporte.dtype) * self.drop(aporte)
 
     @property
     def u_racha(self):
@@ -1431,7 +1463,7 @@ def pesos_completos(modelo):
     return {k: v.detach().cpu() for k, v in base.state_dict().items()}
 
 
-_PARTES_COMPILABLES = ('_phi', '_valores', '_contexto', '_repeticion', '_combinar')
+_PARTES_COMPILABLES = ('_phi_y_valores', '_contexto', '_repeticion', '_combinar')
 
 
 def compilar_partes(modelo):

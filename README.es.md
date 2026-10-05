@@ -29,7 +29,8 @@ El modelo completo apila bloques locales causales (convolución corta + capa den
 Es código de investigación. Separamos lo medido de lo que no se ha medido.
 
 **Confirmado con pruebas automáticas (62 pruebas, CPU):**
-- Misma función que las versiones anteriores: los modelos guardados con v85 y v87 cargan y dan exactamente la misma salida.
+- Misma función que las versiones anteriores: los modelos guardados con v85 y v87 cargan y dan la misma salida (salvo
+  el redondeo de 32 bits, ~1e-7).
 - Checkpointing por niveles (`'asrn'` / `'todo'`): misma pérdida y mismos gradientes. La memoria guardada pasa de 631 MB a 175 MB y a 94 MB en un modelo de prueba (d=256, 8 capas, L=1024).
 - Creación en `meta` + `materializar()`: idéntico bit a bit a la creación normal con la misma semilla, sin tener nunca el modelo entero en un solo proceso.
 - FSDP2 con 2 procesos (CPU, gloo): la ida, la norma del gradiente y el paso de AdamW coinciden con un solo proceso. Entrenar, guardar y reanudar funcionan en ambos sentidos (1 proceso ↔ varios).

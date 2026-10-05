@@ -31,7 +31,8 @@ The full model stacks causal local blocks (short convolution + MLP) with ASRN la
 This is research code. We separate what has been measured from what has not.
 
 **Confirmed by automated tests (62 tests, CPU):**
-- Same function as previous versions: models saved by v85 and v87 load and produce identical outputs.
+- Same function as previous versions: models saved by v85 and v87 load and produce the same outputs (up to 32-bit
+  rounding, ~1e-7).
 - Gradient checkpointing (`'asrn'` / `'todo'` levels): identical loss and gradients; saved activation memory 631 MB → 175 MB → 94 MB on a d=256, 8-layer test model at L=1024.
 - Meta-device construction + `materializar()`: bit-identical to normal construction with the same seed, without ever holding the full model in one process.
 - FSDP2 with 2 processes (CPU, gloo): forward, gradient norm and AdamW step match a single process; training, saving and resuming work in both directions (1 process ↔ several).
