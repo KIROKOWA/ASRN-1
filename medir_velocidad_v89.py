@@ -461,7 +461,8 @@ def una_capa():
 
 def modelo_50m():
     """Piezas por segundo de un paso de entrenamiento entero (ida, vuelta, recorte y AdamW), con 32 768 piezas por paso:
-    ASRN antes, ahora y compilado por partes, y el Transformer de referencia sin y con torch.compile, todo en esta
+    ASRN antes, ahora y compilado por partes, 'cada2' (una capa ASRN cada dos bloques, mismos parametros) sin y con
+    compilar, y el Transformer de referencia sin y con torch.compile, todo en esta
     sesion (compilar necesita PyTorch >= 2.14; con una version anterior esas columnas no aparecen).
     'GPU ocupada': la fraccion del paso en que la GPU trabaja (baja = espera a Python)."""
     V = 32768 if GPU else 500
@@ -469,7 +470,11 @@ def modelo_50m():
     piezas = 32768 if GPU else 512
     largos = ([1024, 4096] if RAPIDO else [1024, 4096, 16384, 32768]) if GPU else [128]
     cabezas = 9 if GPU else 4
-    variantes = ['antes', 'ahora'] + (['ahora_compilado'] if PUEDE_COMPILAR else []) + ['transformer'] + (
+    # 'cada2': una capa ASRN cada dos bloques (largo_cada=2) con los mismos parametros y el mismo ancho
+    cfg2 = (asrn.ConfigASRN.para_parametros(cfg.contar_parametros(), V=V, d=cfg.d, largo_cada=2) if GPU
+            else cfg.con(largo_cada=2))
+    variantes = ['antes', 'ahora'] + (['ahora_compilado'] if PUEDE_COMPILAR else []) + ['cada2'] + (
+        ['cada2_compilado'] if PUEDE_COMPILAR else []) + ['transformer'] + (
         ['transformer_compilado'] if PUEDE_COMPILAR else [])
     filas = []
     print(f"  {'largo x lote':>14} " + ' '.join(f'{v:>18}' for v in variantes) + "   (piezas/s; GPU ocupada)")
@@ -485,7 +490,7 @@ def modelo_50m():
                 if nombre.endswith('_compilado'):
                     compilar_transformer(m)
             else:
-                m = asrn.crear_desde_config(cfg, semilla=0).to(disp)
+                m = asrn.crear_desde_config(cfg2 if nombre.startswith('cada2') else cfg, semilla=0).to(disp)
                 if nombre == 'antes':
                     a_antes(m)
                 elif nombre.endswith('_compilado'):
@@ -525,7 +530,17 @@ def modelo_50m():
         print(f"  {f'{L} x {lote}':>14} " + ' '.join(
             f"{fila[v + '_piezas_s']:9,.0f} ({100 * fila[v + '_gpu_ocupada']:3.0f}%)" for v in variantes))
     resultado['modelo'] = {'parametros': asrn.crear_desde_config(cfg).num_parametros(), 'piezas_por_paso': piezas,
+                           'cada2': {'parametros': asrn.crear_desde_config(cfg2).num_parametros(),
+                                     'n_capas': cfg2.n_capas, 'largo_cada': cfg2.largo_cada},
                            'filas': filas}
+    # La meta: 'cada 2' compilado a 215 mil piezas/s o mas con 1 024 piezas (si no, se pasa al diseno de las tablas)
+    mejor = 'cada2_compilado' if PUEDE_COMPILAR else 'cada2'
+    corto = filas[0].get(mejor + '_piezas_s', float('nan'))
+    resultado['modelo']['meta_215k'] = {'variante': mejor, 'largo': filas[0]['largo'], 'piezas_s': corto,
+                                        'cumple': bool(corto >= 215e3)}
+    print(f"  Meta: {mejor} con {filas[0]['largo']} piezas = {corto:,.0f} piezas/s -> "
+          f"{'LLEGA a 215 mil' if corto >= 215e3 else 'NO llega a 215 mil'}"
+          + ('' if PUEDE_COMPILAR else ' (sin compilar: usa PyTorch >= 2.14 para la medicion de verdad)'))
 
 
 # ----------------------------------------------------------------------------------------------------------------
