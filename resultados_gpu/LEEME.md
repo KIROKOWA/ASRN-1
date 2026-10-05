@@ -1,9 +1,10 @@
 # Resultados en GPU (A100, octubre 2026)
 
-Cuatro corridas completas de `pruebas_gpu_a100.ipynb`. La primera (esta carpeta) es la versión antes de acelerarla; la
+Cinco corridas completas de `pruebas_gpu_a100.ipynb`. La primera (esta carpeta) es la versión antes de acelerarla; la
 segunda (`corrida_2/`), con el kernel Triton del escaneo; la tercera (`corrida_3/`), con los kernels de la atención por
-casilleros (`docs/RENDIMIENTO.md`); la cuarta (`corrida_4/`) agrega "ASRN cada 2" (una capa ASRN cada dos bloques).
-Abajo, primero la primera corrida y al final lo que cambió en las otras tres.
+casilleros (`docs/RENDIMIENTO.md`); la cuarta (`corrida_4/`) agrega "ASRN cada 2" (una capa ASRN cada dos bloques);
+la quinta (`corrida_5/`) agrega a Mamba-2 y RWKV-7, los otros modelos de costo lineal. Abajo, primero la primera
+corrida y al final lo que cambió en las otras cuatro.
 
 Una corrida completa de `pruebas_gpu_a100.ipynb` en Google Colab: NVIDIA A100-SXM4-40GB, PyTorch 2.11.0 (CUDA 13.0),
 Python 3.13, cuentas en bf16. Los números se publican tal como salieron, incluidos los que no favorecen a ASRN.
@@ -173,3 +174,48 @@ A100 de **40 GB**, PyTorch 2.11 (sin compilar), bf16, `asrn_v89.py` sha256 249b3
   Cada corrida de WikiText tardó 3.86 minutos (ASRN 4.34, Transformer 3.06) y cada una de copia 68 segundos (ASRN 89).
 - En esta GPU de 40 GB ASRN normal fue algo más lento que en la de 80 GB de la tercera corrida (148 mil contra 164 mil
   piezas por segundo); por eso las comparaciones de arriba son siempre dentro de la misma corrida.
+
+## Quinta corrida: contra Mamba-2 y RWKV-7 (`corrida_5/`)
+
+A100 de **80 GB**, PyTorch 2.11 (sin compilar), bf16, `asrn_v89.py` sha256 d9927a1bba79 (con menos conversiones de
+tipo). Mamba-2 y RWKV-7 son las reimplementaciones de `rivales_lineales.py`, con los kernels Triton de
+flash-linear-attention para su recurrencia; el resto de su código es PyTorch sin fusionar.
+
+- **Verificación:** 6 pasan y `torch.compile` se salta. Los kernels de Mamba-2 y RWKV-7 dan lo mismo que su
+  recurrencia paso a paso (diferencia relativa 1.9·10⁻³ y 1.5·10⁻³, redondeo de bf16). Pruebas automáticas: 59 pasan,
+  2 se saltan y **1 falla**; esta versión del cuaderno no guardaba cuál (ya lo guarda).
+- **Texto real (WikiText-103), mejor tasa, 3 semillas, los mismos 30 millones de piezas:**
+
+| Modelo | Perplejidad con 1 024 | Con 4 096 | Minutos por corrida |
+|---|---|---|---|
+| **RWKV-7** | **47.87 ± 0.15** | **45.83 ± 0.11** | 7.5 |
+| ASRN | 56.48 ± 0.86 | 52.46 ± 0.91 | 3.9 |
+| ASRN cada 2 | 57.02 ± 0.32 | 53.06 ± 0.36 | 3.5 |
+| Mamba-2 | 59.46 ± 0.50 | 58.34 ± 0.60 | 4.8 |
+| Transformer | 64.26 ± 1.23 | 122.6 ± 2.5 | 2.8 |
+
+  **RWKV-7 predice el texto bastante mejor que ASRN** (15% menos perplejidad, mucho más que lo que varía entre
+  semillas). ASRN queda segundo, por delante de Mamba-2 y del Transformer. Los cuatro modelos de costo lineal mejoran
+  con textos más largos; el Transformer no.
+
+- **Copiar desde lejos** (exactitud; al azar 0.2%):
+
+| Modelo | Con 1 024 | Con 4 096 | Con 16 384 |
+|---|---|---|---|
+| ASRN | **100%** | **99.6% ± 0.7** | **79.9% ± 33.4** |
+| ASRN cada 2 | 100% | 99.3% ± 0.8 | 76.9% ± 22.9 |
+| Transformer | 70.8% ± 47.3 | 0.2% | 0.2% |
+| RWKV-7 | 2.4% ± 2.1 | 0.2% | 0.2% |
+| Mamba-2 | 0.2% | 0.2% | 0.2% |
+
+  **Solo ASRN copia desde lejos.** Mamba-2 y RWKV-7 guardan el pasado en un estado de tamaño fijo y no logran
+  repetir 512 piezas al pie de la letra en 2 000 pasos.
+
+- **Una capa sola** (ida y vuelta, d = 512): con 1 024 piezas FlashAttention 1.5 ms, Mamba-2 5.1, RWKV-7 9.1, ASRN 11.1;
+  con 262 144 piezas **ASRN 59.7 ms**, Mamba-2 216, RWKV-7 547, FlashAttention 1 485. Pendiente del tiempo: ASRN 0.60,
+  RWKV-7 0.97, Mamba-2 1.15, FlashAttention 1.90. Memoria con 262 144: ASRN 10.3 GB, Mamba-2 12.9, RWKV-7 20.8.
+- **Modelo de 50 M** (piezas por segundo, sin compilar): ASRN 176 423, ASRN cada 2 200 258, Transformer 231 545 con
+  1 024 (96 204 con 32 768), Mamba-2 94 806, RWKV-7 53 048. La velocidad de Mamba-2 y RWKV-7 no representa a sus
+  versiones oficiales: aquí solo su recurrencia usa kernels optimizados.
+- ASRN entrenó a 176 mil piezas por segundo con 1 024; en la tercera corrida, en otra A100 de 80 GB, a 164 mil. Parte
+  de esa diferencia puede ser el cambio de las conversiones de tipo, pero son sesiones distintas.

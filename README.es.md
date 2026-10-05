@@ -60,10 +60,17 @@ Es código de investigación. Separamos lo medido de lo que no se ha medido.
 - Una capa ASRN cada dos bloques (`largo_cada=2`, mismos parámetros) aprende igual (WikiText 57.06 contra 56.97; la
   copia a larga distancia se mantiene) y entrena 16–18% más rápido: es la forma recomendada
   ([`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md), sección 5f).
+- **Contra Mamba-2 y RWKV-7** (los otros modelos de costo lineal, `rivales_lineales.py`; mismos datos y tamaño, 3
+  semillas; [`resultados_gpu/`](resultados_gpu/LEEME.md), quinta corrida):
+  - **RWKV-7 predice mejor el texto**: perplejidad 47.9 contra 56.5 de ASRN en WikiText-103 (Mamba-2 59.5,
+    Transformer 64.3).
+  - **Solo ASRN copia desde lejos**: 100% con 1 024 piezas y 99.6% con 4 096; Mamba-2 y RWKV-7, 0.2% y 2.4% (al azar).
+  - **Con textos muy largos, la capa ASRN es la más rápida**: 60 ms con 262 mil piezas, contra 216 de Mamba-2, 547 de
+    RWKV-7 y 1 485 de FlashAttention. Con textos cortos, Mamba-2 y la atención son más rápidas.
 
-**Sin probar todavía:** varias GPUs, modelos grandes, comparación a igual tiempo de cómputo y contra otras
-arquitecturas lineales (Mamba, RWKV), Long Range Arena y las curvas de escalado. La comparación contra Mamba-2 y
-RWKV-7 (`rivales_lineales.py`) ya está lista en los dos cuadernos de GPU; falta correrla.
+**Sin probar todavía:** varias GPUs, modelos grandes, comparación a igual tiempo de cómputo, Long Range Arena y las
+curvas de escalado. Mamba-2 y RWKV-7 son reimplementaciones (no los modelos oficiales entrenados) y su velocidad de
+entrenamiento aquí no representa a sus versiones optimizadas.
 
 ## El tamaño que quieras
 
