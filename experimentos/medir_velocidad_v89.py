@@ -11,13 +11,13 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Velocidad de la capa ASRN en GPU: antes y ahora, en la misma maquina y la misma sesion. Correr con:
-    python medir_velocidad_v89.py [--rapido] [--json velocidad.json]
+"""Velocidad de ASRN en GPU, en la misma maquina y la misma sesion. Correr con:
+    python experimentos/medir_velocidad_v89.py [--rapido] [--json velocidad.json]
 
-  1. Mismas cuentas: la version anterior (copiada abajo) y la de ahora dan la misma salida en la GPU (salvo el
-     redondeo)
-  2. Una capa (d = 512, lote 1): tiempo de ida y vuelta segun el largo, antes y ahora
-  3. Modelo de ~50 millones (32 768 piezas por paso, bf16): piezas por segundo, antes y ahora
+  1. Mismas cuentas: con los kernels Triton la capa da lo mismo que en PyTorch puro (salvo el redondeo)
+  2. Una capa (d = 512, lote 1): tiempo de ida y vuelta segun el largo, en PyTorch, con Triton y grabada
+  3. Modelo de ~50 millones (32 768 piezas por paso, bf16): piezas por segundo de ASRN, el Transformer, Mamba-2 y
+     RWKV-7, sin y con torch.compile
   4. Donde se va el tiempo: cada parte de la capa por separado, cuantos kernels (programas de GPU) lanza una ida y
      vuelta, si la CPU tiene que esperar a la GPU (sincronizaciones) y los kernels que mas tardan
   5. El paso de entrenamiento entero por partes, con el lote completo (vocabulario y perdida, bloques locales, capas
@@ -38,7 +38,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_AQUI = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.dirname(_AQUI), _AQUI]             # asrn_v89 (en la raiz) y rivales_lineales (aqui)
 import asrn_v89 as asrn
 import rivales_lineales as rivales
 
@@ -46,122 +47,6 @@ RAPIDO = '--rapido' in sys.argv
 GPU = torch.cuda.is_available()
 disp = torch.device('cuda' if GPU else 'cpu')
 resultado = {}
-
-
-# ----------------------------------------------------------------------------------------------------------------
-# La version anterior (commit d809249), solo para comparar: las piezas que cambiaron, tal como estaban
-# ----------------------------------------------------------------------------------------------------------------
-
-def _largo_seguido_antes(a, b):
-    sigue = a[..., 0] == b[..., 0]
-    largo = sigue.long()
-    for j in range(1, a.shape[-1]):
-        sigue = sigue & (a[..., j] == b[..., j])
-        largo = largo + sigue.long()
-    return largo
-
-
-class _PesoPorLargoAntes(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, largo, w):
-        ctx.save_for_backward(largo)
-        ctx.n, ctx.tipo = w.shape[0], w.dtype
-        return w[largo]
-
-    @staticmethod
-    def backward(ctx, g):
-        (largo,) = ctx.saved_tensors
-        gw = torch.zeros(ctx.n, dtype=torch.float32, device=g.device).index_add_(0, largo.reshape(-1),
-                                                                                  g.reshape(-1).float())
-        return None, gw.to(ctx.tipo)
-
-
-class CapaAntes(asrn.CapaASRN):
-    """La capa con el codigo anterior: casilleros en 64 bits, desordenar con scatter, el escaneo derivado paso a
-    paso por autograd y la vuelta de w[i] con sumas atomicas. Mismos parametros y mismas cuentas."""
-
-    def _peso_sufijo(self, largo):
-        return _PesoPorLargoAntes.apply(largo, self.w_sufijo)
-
-    def _respuesta_racha(self, racha):
-        x = (torch.log1p(racha) / self.racha_paso).clamp(max=self.d_racha.shape[0] - 1)
-        i = x.detach().floor().long().clamp(max=self.d_racha.shape[0] - 2)
-        return self.u_racha[i] + (x - i) * self.d_racha[1:][i]
-
-    def _ids(self, phi):
-        bits = phi.reshape(*phi.shape[:-1], self.n_tablas, self.n_bits) > 0
-        return (bits.long() * self.pot).sum(-1)
-
-    def _repeticion(self, sig, beta, Bt, log_alfa):
-        with _escaneo_antes():
-            return super()._repeticion(sig, beta, Bt, log_alfa)
-
-    def _acumular(self, E, Qc, Kc, Bt, log_alfa, sig):
-        B, L, _ = E.shape
-        T, C, cf = self.n_tablas, self.chunk, self.confirmar
-        n_pad = (-L) % C
-        R = (L + n_pad) // C + 1
-        BT = B * T
-        dv = E.device
-        phi = self._phi(E)
-        ids = self._ids(phi.detach()).transpose(1, 2).reshape(BT, L)
-        orden = ids.argsort(dim=-1, stable=True)
-        nulo = B * L
-        fuente = F.pad(orden + torch.arange(0, nulo, L, device=dv).repeat_interleave(T).unsqueeze(1),
-                       (C, n_pad), value=nulo)
-        real = fuente != nulo
-        ids_o = F.pad(torch.gather(ids, 1, orden), (C, n_pad), value=-1)
-
-        def ordenar(x):
-            k = x.shape[-1]
-            return torch.cat([x.reshape(nulo, k), x.new_zeros(1, k)]).index_select(0, fuente.view(-1)).view(BT, -1, k)
-
-        def preguntas(x):
-            return x.reshape(BT * R, C, *x.shape[2:])[1:]
-
-        def llaves(x):
-            return x.reshape(BT * R * C, *x.shape[2:]).unfold(0, 2 * C, C).movedim(-1, 1)
-
-        def desordenar(x):
-            k = x.shape[-1]
-            x = F.pad(x.reshape(-1, k), (0, 0, C, 0)).view(BT, R * C, k)[:, C:C + L]
-            return torch.zeros_like(x).scatter(1, orden.unsqueeze(-1).expand(-1, -1, k), x).view(B, T, L, k)
-
-        phi_o, V_o = ordenar(phi), ordenar(self._valores(E))
-        Qc_o, Kc_o, Pf_o = ordenar(Qc), ordenar(Kc), ordenar(asrn._anteriores(sig, self.sufijo))
-        sc = torch.bmm(preguntas(phi_o), llaves(phi_o).transpose(1, 2)) / self.temperatura
-        sc = sc + torch.bmm(preguntas(Qc_o), llaves(Kc_o).transpose(1, 2)) * cf ** -0.5
-        sc = sc + self._peso_sufijo(_largo_seguido_antes(preguntas(Pf_o).unsqueeze(2), llaves(Pf_o).unsqueeze(1)))
-        tasa = (self.gamma / C).repeat(B).unsqueeze(1)
-        B_o = ordenar(Bt.unsqueeze(-1)).squeeze(-1)
-        llave = ordenar(log_alfa.unsqueeze(-1)).squeeze(-1) + tasa * B_o
-        sc = sc + llaves(llave).unsqueeze(1) - preguntas(tasa * B_o).unsqueeze(2)
-        i = torch.arange(C, device=dv).unsqueeze(1)
-        j = torch.arange(2 * C, device=dv)
-        anteriores = (j >= i) & (j < C + i)
-        valido = (preguntas(ids_o).unsqueeze(2) == llaves(ids_o).unsqueeze(1)) & llaves(real).unsqueeze(1) & anteriores
-        sc = sc.masked_fill(~valido, asrn._prohibido(sc.dtype))
-        hay = valido.any(-1, keepdim=True)
-        att = torch.softmax(sc, dim=-1) * hay
-        out = torch.bmm(att, llaves(V_o))
-        out_t = desordenar(out)
-        senal = desordenar(torch.cat([hay.float(), sc.detach().amax(-1, keepdim=True).float(),
-                                      att.detach().amax(-1, keepdim=True).float()], dim=-1))
-        hay_t, sc_max, pico_t = senal[..., 0:1], senal[..., 1:2], senal[..., 2:3]
-        mejor = torch.where(hay_t > 0, sc_max, torch.full_like(sc_max, asrn._PROHIBIDO)).amax(1).clamp(
-            min=asrn._PROHIBIDO)
-        return {'salida': out_t.sum(1), 'peso_total': hay_t.sum(1), 'mejor': mejor,
-                'pico': (pico_t * hay_t).sum(1), 'peso_ctx': hay_t[:, T - self.tablas_contexto:].sum(1)}
-
-
-@contextlib.contextmanager
-def _escaneo_antes():
-    """El escaneo de antes: la misma ida, derivada por autograd operacion por operacion."""
-    nuevo, asrn.escaneo = asrn.escaneo, asrn._escaneo_ida
-    try:
-        yield
-    finally:
-        asrn.escaneo = nuevo
 
 
 @contextlib.contextmanager
@@ -178,21 +63,8 @@ def _variable(nombre, valor):
 
 
 def sin_triton():
-    """La version de ahora sin los kernels Triton (PyTorch puro), para ver cuanto aporta cada cosa."""
+    """La capa sin los kernels Triton (PyTorch puro): la referencia para comparar."""
     return _variable('ASRN_TRITON', '0')
-
-
-def solo_escaneo():
-    """Con el kernel Triton del escaneo pero la atencion por casilleros en PyTorch."""
-    return _variable('ASRN_TRITON_CASILLEROS', '0')
-
-
-def a_antes(modelo_o_capa):
-    """Cambia cada CapaASRN al codigo anterior (mismos pesos)."""
-    for m in modelo_o_capa.modules():
-        if type(m) is asrn.CapaASRN:
-            m.__class__ = CapaAntes
-    return modelo_o_capa
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -359,53 +231,41 @@ def ida_y_vuelta_capa(capa, x, E, h):
 # ----------------------------------------------------------------------------------------------------------------
 
 def mismas_cuentas():
-    """Sin Triton, la ida de ahora es la de antes salvo el redondeo (algunas multiplicaciones se juntan en una y suman
-    en otro orden). Con Triton, el escaneo tambien suma en otro orden: la diferencia debe ser de redondeo. Los gradientes se comparan con el ruido de la version anterior consigo misma: en la GPU sus
-    sumas atomicas no siguen siempre el mismo orden, asi que dos corridas iguales ya difieren. En bf16, ademas, antes
-    y ahora se comparan con la cuenta en 32 bits (la "verdad"): ahora no debe quedar mas lejos que antes."""
+    """Con los kernels Triton la capa da lo mismo que en PyTorch puro, salvo el redondeo (suman en otro orden). En
+    bf16, las dos se comparan con la cuenta en 32 bits (la "verdad"): Triton no debe quedar mas lejos que PyTorch."""
     d, L = (512, 4096) if GPU else (64, 300)
-    filas = []
-    verdad = None
+    filas, verdad = [], None
     for bf16 in ([False, True] if GPU else [False]):
         x, E, h = entradas_capa(d, L)
         salidas, grads = [], []
-        for capa, triton in ((a_antes(capa_movida(d)), False), (a_antes(capa_movida(d)), False),
-                             (capa_movida(d), False), (capa_movida(d), True)):   # antes, antes, sin Triton, ahora
+        for triton in (False, True):
+            capa = capa_movida(d)
             Ei, hi = E.clone().requires_grad_(), h.clone().requires_grad_()
             with (autocast() if bf16 else contextlib.nullcontext()), (contextlib.nullcontext() if triton
                                                                        else sin_triton()):
                 y = capa(Ei, hi, x)
             y.float().square().mean().backward()
-            salidas.append(y.detach())
+            salidas.append(y.detach().float())
             grads.append({'E': Ei.grad, 'h': hi.grad, **{n: p.grad for n, p in capa.named_parameters()}})
 
-        def peor(g1, g2):
-            difs = {n: ((g1[n] - g2[n]).abs().max() / (g1[n].abs().max() + 1e-30)).item()
-                    for n in g1 if g1[n] is not None}
+        def lejos(g, ref, piso=1e-30):
+            difs = {n: ((g[n] - ref[n]).abs().max() / (ref[n].abs().max() + piso)).item()
+                    for n in ref if ref[n] is not None and g.get(n) is not None}
             n = max(difs, key=difs.get)
             return difs[n], n
+        dif_ida = ((salidas[0] - salidas[1]).abs().max() / salidas[0].abs().max()).item()
+        dif, n_dif = lejos(grads[1], grads[0])
+        fila = {'precision': 'bf16' if bf16 else 'fp32', 'salida_dif_relativa_max': dif_ida,
+                'gradiente_dif_relativa_max': dif, 'gradiente_peor_parametro': n_dif}
+        print(f"  {fila['precision']}: Triton contra PyTorch: salida {dif_ida:.1e}, gradientes {dif:.1e} ({n_dif})")
         if not bf16:
             verdad = grads[0]
-        ruido, n_ruido = peor(grads[0], grads[1])
-        dif, n_dif = peor(grads[0], grads[3])
-        sin_tri = ((salidas[0].float() - salidas[2].float()).abs().max() / salidas[0].float().abs().max()).item()
-        dif_ida = ((salidas[0].float() - salidas[3].float()).abs().max() / salidas[0].float().abs().max()).item()
-        filas.append({'precision': 'bf16' if bf16 else 'fp32', 'sin_triton_dif_relativa_max': sin_tri,
-                      'salida_dif_relativa_max': dif_ida,
-                      'gradiente_dif_relativa_max': dif, 'gradiente_peor_parametro': n_dif,
-                      'ruido_de_antes_consigo_misma': ruido, 'ruido_peor_parametro': n_ruido})
-        print(f"  {'bf16' if bf16 else 'fp32'}: sin Triton, salida dif relativa max {sin_tri:.1e}; "
-              f"con Triton, salida dif relativa max {dif_ida:.1e}; gradientes: dif relativa max {dif:.1e} ({n_dif}); "
-              f"ruido de antes consigo misma {ruido:.1e} ({n_ruido})")
-        if bf16 and verdad is not None:
-            def lejos(g):                   # error relativo contra fp32, con un piso para gradientes casi nulos
-                return {n: ((g[n] - verdad[n]).abs().max() / (verdad[n].abs().max() + 1e-3)).item()
-                        for n in verdad if verdad[n] is not None}
-            e_antes, e_ahora = lejos(grads[0]), lejos(grads[3])
-            n_a, n_b = max(e_antes, key=e_antes.get), max(e_ahora, key=e_ahora.get)
-            filas[-1].update({'antes_contra_fp32': e_antes[n_a], 'antes_contra_fp32_parametro': n_a,
-                              'ahora_contra_fp32': e_ahora[n_b], 'ahora_contra_fp32_parametro': n_b})
-            print(f"        contra fp32 (la verdad): antes {e_antes[n_a]:.1e} ({n_a}), ahora {e_ahora[n_b]:.1e} ({n_b})")
+        elif verdad is not None:                # contra fp32, con un piso para gradientes casi nulos
+            e_py, n_py = lejos(grads[0], verdad, 1e-3)
+            e_tr, n_tr = lejos(grads[1], verdad, 1e-3)
+            fila.update({'pytorch_contra_fp32': e_py, 'triton_contra_fp32': e_tr})
+            print(f"        contra fp32 (la verdad): PyTorch {e_py:.1e} ({n_py}), Triton {e_tr:.1e} ({n_tr})")
+        filas.append(fila)
     resultado['mismas_cuentas'] = filas
 
 
@@ -417,16 +277,12 @@ def una_capa():
     d = 512 if GPU else 64
     largos = ([1024, 4096, 16384] if RAPIDO else [1024, 4096, 16384, 65536, 262144]) if GPU else [256, 1024]
     filas = []
-    print(f"  {'largo':>8} {'antes':>10} {'sin Triton':>11} {'solo escaneo':>13} {'ahora':>10} {'partida':>10} "
-          f"{'con grafo':>10} {'mas rapido':>11}   memoria antes / ahora / partida")
+    print(f"  {'largo':>8} {'PyTorch':>10} {'Triton':>10} {'con grafo':>10}   memoria PyTorch / Triton")
     for L in largos:
         x, E, h = entradas_capa(d, L)
         fila = {'largo': L}
-        for nombre, capa, modo in (('antes', a_antes(capa_movida(d)), sin_triton()),
-                                   ('sin_triton', capa_movida(d), sin_triton()),
-                                   ('solo_escaneo', capa_movida(d), solo_escaneo()),
-                                   ('ahora', capa_movida(d), contextlib.nullcontext()),
-                                   ('partida', capa_movida(d, partir_valores=True), contextlib.nullcontext())):
+        for nombre, modo in (('sin_triton', sin_triton()), ('ahora', contextlib.nullcontext())):
+            capa = capa_movida(d)
             if GPU:
                 torch.cuda.reset_peak_memory_stats()
             with modo:
@@ -434,7 +290,7 @@ def una_capa():
             fila[nombre + '_gb'] = torch.cuda.max_memory_allocated() / 1e9 if GPU else float('nan')
             del capa
         fila['grafo_ms'] = float('nan')
-        if GPU:                         # la misma ida y vuelta de 'ahora', grabada como CUDA Graph
+        if GPU:                         # la misma ida y vuelta con Triton, grabada como CUDA Graph
             capa = capa_movida(d)
             Eg, hg = E.detach().clone().requires_grad_(), h.detach().clone().requires_grad_()
 
@@ -449,12 +305,9 @@ def una_capa():
                 print(f"  (CUDA Graph de la capa fallo: {fila['grafo_error']})")
             del capa, f
             torch.cuda.empty_cache()
-        fila['veces'] = fila['antes_ms'] / min(fila['ahora_ms'], fila['grafo_ms'] if fila['grafo_ms'] == fila['grafo_ms']
-                                               else float('inf'))
         filas.append(fila)
-        print(f"  {L:>8} {fila['antes_ms']:8.1f}ms {fila['sin_triton_ms']:9.1f}ms {fila['solo_escaneo_ms']:11.1f}ms "
-              f"{fila['ahora_ms']:8.1f}ms {fila['partida_ms']:8.1f}ms {fila['grafo_ms']:8.1f}ms "
-              f"{fila['veces']:10.2f}x   {fila['antes_gb']:.2f} / {fila['ahora_gb']:.2f} / {fila['partida_gb']:.2f} GB")
+        print(f"  {L:>8} {fila['sin_triton_ms']:8.1f}ms {fila['ahora_ms']:8.1f}ms {fila['grafo_ms']:8.1f}ms   "
+              f"{fila['sin_triton_gb']:.2f} / {fila['ahora_gb']:.2f} GB")
     resultado['capa'] = {'d': d, 'lote': 1, 'filas': filas}
 
 
@@ -464,28 +317,20 @@ def una_capa():
 
 def modelo_50m():
     """Piezas por segundo de un paso de entrenamiento entero (ida, vuelta, recorte y AdamW), con 32 768 piezas por paso:
-    ASRN antes, ahora y compilado por partes, 'cada2' (una capa ASRN cada dos bloques, mismos parametros) y
-    'partido' (cada2 y cada tabla copia solo su parte del vector) sin y con compilar, el Transformer de referencia
-    y Mamba-2 y RWKV-7 (rivales_lineales.py, mismo ancho y casi los mismos parametros), sin y con torch.compile, todo en
-    esta sesion (compilar necesita PyTorch >= 2.14; con una version anterior esas columnas no aparecen).
+    ASRN (la receta: una capa ASRN cada dos bloques), el Transformer de referencia y Mamba-2 y RWKV-7
+    (rivales_lineales.py), todos con el mismo ancho y casi los mismos parametros, sin y con torch.compile (compilar
+    necesita PyTorch >= 2.14; con una version anterior esas columnas no aparecen). ASRN se compila por partes
+    (compilar_partes); los demas, bloque por bloque.
     'GPU ocupada': la fraccion del paso en que la GPU trabaja (baja = espera a Python)."""
     V = 32768 if GPU else 500
     cfg = asrn.ConfigASRN.para_parametros('50m', V=V) if GPU else asrn.ConfigASRN(V=V, d=32, n_capas=3)
+    parametros = asrn.crear_desde_config(cfg).num_parametros()
     piezas = 32768 if GPU else 512
     largos = ([1024, 4096] if RAPIDO else [1024, 4096, 16384, 32768]) if GPU else [128]
     cabezas = 9 if GPU else 4
-    # 'cada2': una capa ASRN cada dos bloques (largo_cada=2) con los mismos parametros y el mismo ancho
-    cfg2 = (asrn.ConfigASRN.para_parametros(cfg.contar_parametros(), V=V, d=cfg.d, largo_cada=2) if GPU
-            else cfg.con(largo_cada=2))
-    # 'partido': 'cada2' y ademas cada tabla copia solo su parte del vector (partir_valores=True)
-    cfg_p = cfg2.con(partir_valores=True)
-    configs = {'cada2': cfg2, 'partido': cfg_p}
-    variantes = ['antes', 'ahora'] + (['ahora_compilado'] if PUEDE_COMPILAR else []) + ['cada2'] + (
-        ['cada2_compilado'] if PUEDE_COMPILAR else []) + ['partido'] + (
-        ['partido_compilado'] if PUEDE_COMPILAR else []) + ['transformer'] + (
-        ['transformer_compilado'] if PUEDE_COMPILAR else [])
-    for tipo in ('mamba2', 'rwkv7'):            # los otros modelos de costo lineal (rivales_lineales.py)
-        variantes += [tipo] + ([tipo + '_compilado'] if PUEDE_COMPILAR else [])
+    variantes = []
+    for base in ('asrn', 'transformer', 'mamba2', 'rwkv7'):
+        variantes += [base] + ([base + '_compilado'] if PUEDE_COMPILAR else [])
     filas = []
     print(f"  {'largo x lote':>14} " + ' '.join(f'{v:>18}' for v in variantes) + "   (piezas/s; GPU ocupada)")
     for L in largos:
@@ -494,79 +339,48 @@ def modelo_50m():
         entrada, salida = x[:, :-1].contiguous(), x[:, 1:].contiguous()
         fila = {'largo': L, 'lote': lote}
         for nombre in variantes:
-            grafo = nombre.endswith('_grafo') and GPU
-            if nombre.startswith('transformer'):
-                m = transformer_parecido(asrn.crear_desde_config(cfg).num_parametros(), V, cfg.d, cabezas).to(disp)
-                if nombre.endswith('_compilado'):
-                    compilar_transformer(m)
-            elif nombre.startswith(('mamba2', 'rwkv7')):
-                m = rivales.rival_parecido(nombre.split('_')[0], asrn.crear_desde_config(cfg).num_parametros(), V,
-                                           cfg.d).to(disp)
-                if nombre.endswith('_compilado'):
-                    compilar_transformer(m)             # torch.compile en cada bloque (los kernels Triton quedan)
-            else:
-                m = asrn.crear_desde_config(configs.get(nombre.split('_')[0], cfg), semilla=0).to(disp)
-                if nombre == 'antes':
-                    a_antes(m)
-                elif nombre.endswith('_compilado'):
-                    asrn.compilar_partes(m)
-            m.train()
+            base, compilar = nombre.split('_')[0], nombre.endswith('_compilado')
+            m = opt = paso = None
             try:
-                if grafo:
-                    opt = asrn.crear_optimizador(m, 3e-4, capturable=True)
-                    paso_g = asrn.PasoGrafado(m, opt, lote, L, precision='bf16', recorte=1.0)
-
-                    def paso():
-                        paso_g(entrada, salida)
+                if base == 'asrn':
+                    m = asrn.crear_desde_config(cfg, semilla=0).to(disp)
+                    if compilar:
+                        asrn.compilar_partes(m)
                 else:
-                    opt = asrn.crear_optimizador(m, 3e-4)
+                    m = (transformer_parecido(parametros, V, cfg.d, cabezas) if base == 'transformer'
+                         else rivales.rival_parecido(base, parametros, V, cfg.d)).to(disp)
+                    if compilar:
+                        compilar_transformer(m)         # torch.compile en cada bloque (los kernels Triton quedan)
+                m.train()
+                opt = asrn.crear_optimizador(m, 3e-4)
 
-                    def paso():
-                        with autocast():
-                            lg = m(entrada)
-                        F.cross_entropy(lg.float().reshape(-1, V), salida.reshape(-1)).backward()
-                        torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
-                        opt.step()
-                        opt.zero_grad(set_to_none=True)
-                if nombre.endswith('_compilado'):
+                def paso():
+                    with autocast():
+                        lg = m(entrada)
+                    F.cross_entropy(lg.float().reshape(-1, V), salida.reshape(-1)).backward()
+                    torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0)
+                    opt.step()
+                    opt.zero_grad(set_to_none=True)
+                if compilar:
                     print(f"  (compilando {nombre} para {L} x {lote}: la primera vez tarda unos minutos)", flush=True)
-                seg = medir(paso, repeticiones=3, calentamiento=5 if grafo or nombre.endswith('_compilado') else 2)
+                seg = medir(paso, repeticiones=3, calentamiento=5 if compilar else 2)
                 fila[nombre + '_piezas_s'] = piezas / seg
                 fila[nombre + '_gpu_ocupada'] = ocupacion(paso, seg)
-            except Exception as e:      # si no se puede grabar, se anota por que y se sigue
+            except Exception as e:      # un modelo que falla se anota y se sigue con los demas
                 fila[nombre + '_piezas_s'] = fila[nombre + '_gpu_ocupada'] = float('nan')
                 fila[nombre + '_error'] = f'{type(e).__name__}: {e}'[:400]
                 print(f"  ({nombre} fallo: {fila[nombre + '_error']})")
-            del m, opt
-            paso = paso_g = None
+            m = opt = paso = None
             if GPU:
                 torch.cuda.empty_cache()
         filas.append(fila)
         print(f"  {f'{L} x {lote}':>14} " + ' '.join(
             f"{fila[v + '_piezas_s']:9,.0f} ({100 * fila[v + '_gpu_ocupada']:3.0f}%)" for v in variantes))
-    resultado['modelo'] = {'parametros': asrn.crear_desde_config(cfg).num_parametros(), 'piezas_por_paso': piezas,
-                           'cada2': {'parametros': asrn.crear_desde_config(cfg2).num_parametros(),
-                                     'n_capas': cfg2.n_capas, 'largo_cada': cfg2.largo_cada},
-                           'partido': {'parametros': asrn.crear_desde_config(cfg_p).num_parametros(),
-                                       'd': cfg_p.d, 'por_tabla': cfg_p.d // cfg_p.n_tablas},
-                           'filas': filas}
-    resultado['modelo']['rivales'] = {t: rivales.rival_parecido(t, asrn.crear_desde_config(cfg).num_parametros(), V,
-                                                                 cfg.d).num_parametros() for t in ('mamba2', 'rwkv7')}
-    # Contra el Transformer (compilado si se puede), con cada largo: 'partido' frente a 'cada2'
-    sufijo = '_compilado' if PUEDE_COMPILAR else ''
-    comparacion = []
-    for f in filas:
-        tr = f.get('transformer' + sufijo + '_piezas_s', float('nan'))
-        c2, pa = f.get('cada2' + sufijo + '_piezas_s', float('nan')), f.get('partido' + sufijo + '_piezas_s', float('nan'))
-        comparacion.append({'largo': f['largo'], 'transformer': tr, 'cada2': c2, 'partido': pa,
-                            'partido_contra_cada2': pa / c2, 'partido_contra_transformer': pa / tr})
-        print(f"  {f['largo']:>6} piezas: partido{sufijo} {pa:9,.0f} | cada2{sufijo} {c2:9,.0f} ({pa / c2:.2f}x) | "
-              f"transformer{sufijo} {tr:9,.0f} (partido = {pa / tr:.2f}x el Transformer)")
-        for tipo in ('mamba2', 'rwkv7'):
-            rv = f.get(tipo + sufijo + '_piezas_s', float('nan'))
-            comparacion[-1][tipo] = rv
-            print(f"  {'':>6}         {tipo}{sufijo} {rv:9,.0f} (cada2 = {c2 / rv:.2f}x {tipo})")
-    resultado['modelo']['comparacion'] = comparacion
+    resultado['modelo'] = {
+        'parametros': parametros, 'piezas_por_paso': piezas, 'asrn': {'d': cfg.d, 'n_capas': cfg.n_capas,
+                                                                     'largo_cada': cfg.largo_cada},
+        'rivales': {t: rivales.rival_parecido(t, parametros, V, cfg.d).num_parametros() for t in ('mamba2', 'rwkv7')},
+        'filas': filas}
     if not PUEDE_COMPILAR:
         print('  (sin compilar: usa PyTorch >= 2.14 para la medicion de verdad)')
 
@@ -794,9 +608,9 @@ if __name__ == '__main__':
                'gpu': torch.cuda.get_device_name(0) if GPU else 'SIN GPU (solo revisa el script)'}
     resultado['entorno'] = entorno
     print(f"torch {entorno['torch']} | {entorno['gpu']}")
-    for titulo, f in (('1. Mismas cuentas (antes = ahora)', mismas_cuentas),
-                      ('2. Una capa: ida y vuelta, antes y ahora', una_capa),
-                      ('3. Modelo de ~50 millones: piezas por segundo al entrenar', modelo_50m),
+    for titulo, f in (('1. Mismas cuentas (Triton = PyTorch)', mismas_cuentas),
+                      ('2. Una capa: ida y vuelta', una_capa),
+                      ('3. Modelo de ~50 millones: ASRN, Transformer, Mamba-2 y RWKV-7', modelo_50m),
                       ('4. Donde se va el tiempo (ahora)', donde_se_va_el_tiempo),
                       ('5. El paso de entrenamiento entero, por partes', paso_por_partes)):
         print(f"\n=== {titulo} ===")

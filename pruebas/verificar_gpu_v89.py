@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Verificacion de ASRN 1.0 (v89) en GPU (por ejemplo, Google Colab). Correr con:
-    python verificar_gpu_v89.py [--rapido] [--json resultados.json]
+    python pruebas/verificar_gpu_v89.py [--rapido] [--json resultados.json]
 
 Lo que las pruebas en CPU (test_asrn_v89.py) no pueden comprobar:
   1. bf16 en GPU: entrena una talla real ('30m') unos pasos sin NaN y la perdida baja
@@ -37,7 +37,7 @@ import traceback
 import torch
 import torch.nn.functional as F
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # la raiz del repositorio
 import asrn_v89 as asrn
 
 RAPIDO = '--rapido' in sys.argv

@@ -11,10 +11,12 @@ $x_t \in \{0, \dots, V-1\}$, donde $t$ es su posición y $V$ el tamaño del voca
 
 ## 1. El modelo completo
 
-![El modelo completo](docs/arquitectura_modelo.svg)
+![El modelo completo](arquitectura_modelo.svg)
 
 Cada pieza se convierte en un vector de $d$ números; el estado $h$ pasa por $n$ bloques locales y, después de cada
-`largo_cada` bloques (sin contar el último), por una capa ASRN:
+`largo_cada` bloques (sin contar el último), por una capa ASRN. Por omisión `largo_cada=2`: una capa ASRN cada dos
+bloques, que aprende igual que una por bloque y entrena 13–18% más rápido ([RENDIMIENTO.md](RENDIMIENTO.md), sección
+5f); `largo_cada=1` da la forma de antes:
 
 ```math
 E_t = \mathrm{Emb}[x_t] \in \mathbb{R}^d, \qquad h^{(0)} = E
@@ -27,6 +29,11 @@ h \leftarrow h + \mathrm{GELU}\big(\mathrm{Conv}^{\text{causal}}_k(\mathrm{LN}_1
 h \leftarrow h + W_2\,\mathrm{GELU}\big(W_1\,\mathrm{LN}_2(h)\big)
 ```
 
+Con `mezcla='memoria'` (opción, no la receta) la convolución es por canal y se le suma una memoria con olvido por
+canal, $m_t = f_t\,m_{t-1} + (1-f_t)\,u_t$ con $f_t < 1 - 1/\text{memoria\_max}$, calculada con el mismo escaneo de la
+capa ASRN. Mejora la perplejidad pero rompe la copia con textos más largos
+([resultados/bloques_1](../resultados/LEEME.md)), así que la convolución sigue por omisión.
+
 **Salida** (la misma matriz del vocabulario, sin tabla de posiciones):
 
 ```math
@@ -35,7 +42,7 @@ p(x_{t+1} \mid x_{\le t}) = \mathrm{softmax}\big(\mathrm{Emb}\;\mathrm{LN}_f(h_t
 
 ## 2. Dentro de una capa ASRN
 
-![Dentro de una capa ASRN](docs/arquitectura_capa.svg)
+![Dentro de una capa ASRN](arquitectura_capa.svg)
 
 La capa recibe el estado $h$, los vectores $E$ y los números de pieza $x$, y devuelve
 
@@ -162,7 +169,7 @@ si le sirve.
 
 ## 3. Cómo busca sin comparar todo contra todo
 
-![Búsqueda por casilleros](docs/arquitectura_busqueda.svg)
+![Búsqueda por casilleros](arquitectura_busqueda.svg)
 
 Cada pieza compara con a lo sumo $C$ candidatos por tabla, así que el trabajo por pieza es fijo. El costo total lo
 domina ordenar por casillero: $O(N \log N)$ en tiempo y $O(N)$ en memoria, frente a $O(N^2)$ de un Transformer.

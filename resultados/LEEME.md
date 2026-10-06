@@ -1,23 +1,62 @@
 # Resultados en GPU (A100, octubre 2026)
 
-Cinco corridas completas de `pruebas_gpu_a100.ipynb`. La primera (esta carpeta) es la versión antes de acelerarla; la
-segunda (`corrida_2/`), con el kernel Triton del escaneo; la tercera (`corrida_3/`), con los kernels de la atención por
-casilleros (`docs/RENDIMIENTO.md`); la cuarta (`corrida_4/`) agrega "ASRN cada 2" (una capa ASRN cada dos bloques);
-la quinta (`corrida_5/`) agrega a Mamba-2 y RWKV-7, los otros modelos de costo lineal. Abajo, primero la primera
-corrida y al final lo que cambió en las otras cuatro.
+Todo lo que se ha medido de ASRN en GPUs A100 de Google Colab, tal como salió, incluido lo que no favorece a ASRN.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="graficas/capa_tiempo_oscuro.svg">
+  <img alt="Tiempo de una capa contra el largo del texto: ASRN, FlashAttention, Mamba-2, RWKV-7 y la atención ingenua" src="graficas/capa_tiempo_claro.svg">
+</picture>
+
+**Las gráficas interactivas** están en [`graficas.html`](graficas.html) (descárgalo y ábrelo en el navegador: pasar el
+ratón muestra cada número, la leyenda prende y apaga modelos y cada gráfica tiene su tabla). Las de esta página y las
+del README son las SVG de [`graficas/`](graficas/), en versión clara y oscura. Las dos salen de
+`python resultados/hacer_graficas.py` (con `--corrida resultados/corrida_N`, de otra corrida; el cuaderno grande hace
+las de cada corrida nueva y las mete en su zip).
+
+| Carpeta | Qué hay |
+|---|---|
+| `corrida_1/` | Primera corrida completa de `pruebas_gpu_a100.ipynb`, antes de acelerar ASRN: `RESUMEN.md` (las tablas del cuaderno), `resultados.json`, `verificacion_gpu.json`, las gráficas de entonces y el cuaderno ejecutado |
+| `corrida_2/` | Con el kernel Triton del escaneo |
+| `corrida_3/` | Con los kernels de la atención por casilleros |
+| `corrida_4/` | Agrega "ASRN cada 2" (una capa ASRN cada dos bloques); con el cuaderno ejecutado |
+| `corrida_5/` | Contra Mamba-2 y RWKV-7, 3 semillas: **la comparación principal** (las gráficas salen de aquí) |
+| `bloques_1/` | Variantes del bloque local (una semilla) |
+| `velocidad/` | `medir_velocidad_a100.ipynb`: la velocidad de cada versión de ASRN en una misma sesión, compilado y sin compilar |
+| `graficas/`, `graficas.html` | Las gráficas (SVG y la página interactiva) |
+
+**Lo principal** (quinta corrida, A100 de 80 GB; "ASRN (cada 2)" es la forma por omisión):
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="graficas/texto_perplejidad_oscuro.svg">
+  <img alt="Perplejidad en WikiText-103 por modelo con textos de 1 024 y 4 096 piezas" src="graficas/texto_perplejidad_claro.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="graficas/copia_oscuro.svg">
+  <img alt="Aciertos al copiar de muy atrás con 1, 4 y 16 veces el largo de entrenamiento" src="graficas/copia_claro.svg">
+</picture>
+
+- RWKV-7 predice mejor el texto (perplejidad 47.9 contra 57.0); ASRN queda por delante de Mamba-2 (59.5) y del
+  Transformer (64.3).
+- Solo ASRN copia desde lejos, también con textos 4 veces más largos que los de entrenamiento (99.3%).
+- Con textos largos, ASRN es el más rápido: la capa sola y el modelo entero (gráficas en [`graficas.html`](graficas.html)).
+
+Abajo, cada corrida en orden.
+
+## Primera corrida: antes de acelerar (`corrida_1/`)
 
 Una corrida completa de `pruebas_gpu_a100.ipynb` en Google Colab: NVIDIA A100-SXM4-40GB, PyTorch 2.11.0 (CUDA 13.0),
-Python 3.13, cuentas en bf16. Los números se publican tal como salieron, incluidos los que no favorecen a ASRN.
+Python 3.13, cuentas en bf16.
 
 | Archivo | Contenido |
 |---|---|
 | `RESUMEN.md` | Todas las tablas que generó el cuaderno, sin editar |
 | `resultados.json` | Todos los números (cada corrida, cada medición, cada curva de aprendizaje) |
 | `verificacion_gpu.json` | Las 7 comprobaciones de `verificar_gpu_v89.py` |
-| `*.png` | Las gráficas |
+| `*.png` | Las gráficas de esa corrida |
 | `cuaderno_ejecutado_a100.ipynb` | El cuaderno tal como corrió, con todas sus salidas |
 
-## Qué se comprobó
+### Qué se comprobó
 
 - **ASRN da lo mismo en GPU que en CPU:** misma salida y mismo gradiente (diferencia máxima 6·10⁻⁷, el redondeo normal
   de 32 bits). Causalidad: el futuro no cambia el pasado. Escribir paso a paso da lo mismo que procesar el texto entero.
@@ -30,7 +69,7 @@ Python 3.13, cuentas en bf16. Los números se publican tal como salieron, inclui
     procesos) en la GPU aunque la prueba usara comunicación por CPU. Arreglado en `repartir_fsdp`: con gloo la malla
     va en la CPU. Esto no afecta al uso normal con GPU (NCCL), que pasó la comprobación 3.
 
-## Una capa sola: tiempo y memoria según el largo del texto
+### Una capa sola: tiempo y memoria según el largo del texto
 
 *Pendiente* = cómo crece el costo: 1 es lineal (el doble de texto, el doble de costo), 2 es cuadrático (el doble de
 texto, cuatro veces el costo).
@@ -42,14 +81,14 @@ texto, cuatro veces el costo).
   cualquier largo (16.8 GB contra 4.1 GB con 262 mil piezas). La atención ingenua (la que arma la tabla de N×N) se
   queda sin memoria desde 16 mil piezas.
 
-## Un modelo entero de ~50 millones de parámetros
+### Un modelo entero de ~50 millones de parámetros
 
 - **El Transformer entrena más rápido:** 5.9 veces más piezas por segundo con textos de 1 024 (207 mil contra 35 mil)
   y 2.1 veces con textos de 32 mil (92 mil contra 44 mil). La velocidad de ASRN casi no cambia con el largo; la del
   Transformer baja, pero en este rango sigue arriba.
 - **Memoria:** ASRN 28.7 GB, ASRN con checkpoint 17.1 GB, Transformer 22.2 GB.
 
-## Copiar desde lejos (memoria a larga distancia)
+### Copiar desde lejos (memoria a larga distancia)
 
 Cada modelo (~2.5 millones de parámetros) aprende a repetir un pedazo de texto que vio mucho antes. Se entrena con
 textos de 1 024 piezas y se prueba también con textos 4 y 16 veces más largos. Al azar se acertaría 0.2%.
@@ -68,7 +107,7 @@ textos de 1 024 piezas y se prueba también con textos 4 y 16 veces más largos.
 - Ojo: ASRN solo aprendió con la tasa de aprendizaje más alta (0.003); con 0.001 no aprendió. Y cada corrida de ASRN
   tardó unos 9.5 minutos contra 36 segundos del Transformer.
 
-## Texto real: WikiText-103
+### Texto real: WikiText-103
 
 Dos modelos de ~44 millones de parámetros ven las mismas 30 millones de piezas (tokenizador de GPT-2), con textos de
 1 024. *Perplejidad*: qué tan sorprendido está el modelo por el texto que sigue; menos es mejor.
@@ -85,12 +124,13 @@ Dos modelos de ~44 millones de parámetros ven las mismas 30 millones de piezas 
 - **Pero ASRN tardó 4 veces más.** Esta comparación es a igual cantidad de datos, no a igual tiempo de cómputo. Con
   los mismos 12.7 minutos el Transformer habría visto unas 4 veces más texto; eso no se ha medido.
 
-## Lo que estos resultados no dicen
+### Lo que esa corrida no decía
 
 - Son modelos chicos (hasta 50 millones de parámetros) y entrenamientos cortos (30 millones de piezas, unos minutos).
   No dicen qué pasa con modelos de miles de millones.
 - Solo se probaron dos tasas de aprendizaje por modelo (0.001 y 0.003); con otras, cualquiera de los dos podría mejorar.
-- No hay comparación a igual tiempo de cómputo, ni contra otras arquitecturas lineales (Mamba, RWKV y similares).
+- No hay comparación a igual tiempo de cómputo, ni contra otras arquitecturas lineales (Mamba, RWKV y similares;
+  la quinta corrida agrega Mamba-2 y RWKV-7).
 - Hoy la capa ASRN es lenta para entrenar textos cortos y medianos: su ventaja de velocidad aparece por encima de
   ~100 mil piezas, y su memoria es mayor que la de FlashAttention.
 
@@ -155,7 +195,7 @@ gradientes calculados por los kernels nuevos, ASRN aprende igual.
 
 A100 de **40 GB**, PyTorch 2.11 (sin compilar), bf16, `asrn_v89.py` sha256 249b32f9af64. Agrega "ASRN cada 2"
 (`largo_cada=2`): casi los mismos parámetros, más bloques locales y la mitad de capas ASRN. Detalle en la sección 5f de
-`docs/RENDIMIENTO.md`. Están `resultados.json` y `cuaderno_ejecutado_a100.ipynb` (el cuaderno con todas sus salidas).
+[`docs/RENDIMIENTO.md`](../docs/RENDIMIENTO.md). Están `resultados.json` y `cuaderno_ejecutado_a100.ipynb` (el cuaderno con todas sus salidas).
 
 - **Pruebas:** 58 pasan y 2 se saltan (las de `torch.compile`, que necesitan PyTorch 2.14).
 - **Verificación en GPU:** 6 pasan y `torch.compile` se salta (PyTorch 2.11).
@@ -178,12 +218,13 @@ A100 de **40 GB**, PyTorch 2.11 (sin compilar), bf16, `asrn_v89.py` sha256 249b3
 ## Quinta corrida: contra Mamba-2 y RWKV-7 (`corrida_5/`)
 
 A100 de **80 GB**, PyTorch 2.11 (sin compilar), bf16, `asrn_v89.py` sha256 d9927a1bba79 (con menos conversiones de
-tipo). Mamba-2 y RWKV-7 son las reimplementaciones de `rivales_lineales.py`, con los kernels Triton de
+tipo). Mamba-2 y RWKV-7 son las reimplementaciones de `experimentos/rivales_lineales.py`, con los kernels Triton de
 flash-linear-attention para su recurrencia; el resto de su código es PyTorch sin fusionar.
 
 - **Verificación:** 6 pasan y `torch.compile` se salta. Los kernels de Mamba-2 y RWKV-7 dan lo mismo que su
   recurrencia paso a paso (diferencia relativa 1.9·10⁻³ y 1.5·10⁻³, redondeo de bf16). Pruebas automáticas: 59 pasan,
-  2 se saltan y **1 falla**; esta versión del cuaderno no guardaba cuál (ya lo guarda).
+  2 se saltan y **1 falla**: `test_entrenar_aprende_a_copiar_y_reanuda` (con PyTorch 2.11 en la A100 la pérdida de
+  copia queda en 4.19; con PyTorch 2.14 pasa). Sigue sin explicar.
 - **Texto real (WikiText-103), mejor tasa, 3 semillas, los mismos 30 millones de piezas:**
 
 | Modelo | Perplejidad con 1 024 | Con 4 096 | Minutos por corrida |
@@ -219,3 +260,55 @@ flash-linear-attention para su recurrencia; el resto de su código es PyTorch si
   versiones oficiales: aquí solo su recurrencia usa kernels optimizados.
 - ASRN entrenó a 176 mil piezas por segundo con 1 024; en la tercera corrida, en otra A100 de 80 GB, a 164 mil. Parte
   de esa diferencia puede ser el cambio de las conversiones de tipo, pero son sesiones distintas.
+- Después de esta corrida, "cada 2" pasó a ser la forma por omisión de ASRN (`largo_cada=2`): aprende igual, dentro de
+  la variación entre semillas, y entrena 13% más rápido en esta GPU.
+
+## Bloques locales (`bloques_1/`)
+
+A100 de 80 GB, PyTorch 2.11, bf16, una semilla y la tasa de ASRN (3e-3), `pruebas_gpu_a100.ipynb` con
+`BLOQUES = True`. Cambia el bloque local que va entre capas ASRN, siempre con los mismos parámetros (modelos de ~44
+millones). Detalle en la sección 5i de [`docs/RENDIMIENTO.md`](../docs/RENDIMIENTO.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="graficas/bloques_oscuro.svg">
+  <img alt="Variantes del bloque local: la memoria baja la perplejidad pero rompe la copia con textos más largos" src="graficas/bloques_claro.svg">
+</picture>
+
+| Bloque local | WikiText 1 024 | WikiText 4 096 | Copia 1× / 4× / 16× | Piezas/s (50 M, 1 024) |
+|---|---|---|---|---|
+| Convolución (por omisión) | 56.24 | 52.32 | 100% / 100% / 99.2% | 175 145 |
+| Convolución por canal (quitada) | 56.03 | 52.02 | 100% / 99.6% / 76.9% | 172 663 |
+| Por canal + puerta (quitada) | 58.74 | 54.65 | 99.9% / 86.8% / 23.8% | 165 334 |
+| **Memoria** (`mezcla='memoria'`) | **53.06** | **49.21** | 100% / **35.4%** / **2.7%** | 145 478 |
+| Memoria + puerta (quitada) | 53.96 | 50.06 | 100% / 62.6% / 20.4% | 142 371 |
+
+- La memoria con olvido baja la perplejidad 5.7%, pero rompe la copia con textos más largos que los de entrenamiento y
+  cuesta 17% de velocidad. La convolución sigue por omisión.
+- Lo que no ganó se quitó del código. La siguiente prueba (lista en el cuaderno, sin correr) es la memoria con escalas
+  más cortas: `memoria_max` de 128 y de 32 piezas.
+
+## Velocidad de cada versión en una misma sesión (`velocidad/`)
+
+`medir_velocidad_a100.ipynb` en una A100 de **40 GB** con PyTorch 2.14.1, para poder compilar (`torch.compile` necesita
+2.14). Modelo de 50 millones, bf16. Todo en la misma sesión, así que las comparaciones son justas entre sí (en la
+quinta corrida, otra GPU, los números absolutos son distintos).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="graficas/historia_velocidad_oscuro.svg">
+  <img alt="Piezas por segundo de cada versión de ASRN y del Transformer con textos de 1 024 piezas" src="graficas/historia_velocidad_claro.svg">
+</picture>
+
+| Piezas por segundo | 1 024 × 32 | 4 096 × 8 | 16 384 × 2 | 32 768 × 1 |
+|---|---|---|---|---|
+| ASRN antes de acelerar | 44 879 | 45 752 | 45 332 | 44 877 |
+| ASRN cada 1 | 147 548 | 145 844 | 144 302 | 142 897 |
+| ASRN cada 1, compilado | 184 982 | 184 599 | 182 030 | 179 315 |
+| ASRN cada 2 | 171 235 | 171 118 | 169 762 | 169 189 |
+| **ASRN cada 2, compilado** | **214 536** | **214 550** | **211 390** | **212 413** |
+| Transformer | 207 573 | 184 860 | 129 271 | 92 922 |
+| Transformer, compilado | 271 582 | 233 917 | 151 717 | 103 942 |
+
+- Compilando los dos, el Transformer es 1.27 veces más rápido con 1 024 piezas y 1.09 con 4 096; ASRN es 1.39 veces más
+  rápido con 16 384 y 2.04 con 32 768.
+- `velocidad_compilada.json` también trae las mismas cuentas antes y después (`mismas_cuentas`), dónde se va el tiempo
+  dentro de una capa y el paso entero por partes.
