@@ -29,7 +29,7 @@ kernels Triton de flash-linear-attention). ASRN usa la receta recomendada: una c
 | Sección | Qué responde | Tiempo en A100 |
 |---|---|---|
 | 1. Preparación | Descarga el código e instala lo necesario | 2 min |
-| 2. Pruebas automáticas | ¿Pasan las 63 pruebas del repositorio en esta máquina? | 3 min |
+| 2. Pruebas automáticas | ¿Pasan las 62 pruebas del repositorio en esta máquina? | 3 min |
 | 3. Verificación en GPU | ¿La GPU da lo mismo que la CPU? ¿bf16, checkpoint, FSDP y `torch.compile` funcionan? | 6 min |
 | 4. Una capa, textos cada vez más largos | ¿Cómo crecen la memoria y el tiempo de ASRN frente a la atención? | 5 min |
 | 5. Entrenar un modelo de 50 millones | ¿Cuántas piezas por segundo entrena y cuánta memoria usa, frente a un Transformer del mismo tamaño? | 5 min |
@@ -508,7 +508,7 @@ print('Herramientas listas')
 md(r'''
 ## 2. Pruebas automáticas
 
-Las 63 pruebas del repositorio (`pruebas/test_asrn_v89.py`): igualdad con las versiones anteriores, causalidad, guardar y
+Las 62 pruebas del repositorio (`pruebas/test_asrn_v89.py`): igualdad con las versiones anteriores, causalidad, guardar y
 reanudar, FSDP con dos procesos, línea de comandos, etc. Corren en la CPU de esta máquina, igual que en cualquier
 computadora: lo que se comprueba aquí es que el entorno de Colab da el mismo resultado.
 ''')
@@ -1089,8 +1089,9 @@ correr_seccion('7. Texto real', seccion_texto)
 md(r'''
 ## 8. Resumen y descarga
 
-Arma `RESUMEN.md` con todas las tablas, lo guarda junto a `resultados.json` y las gráficas, y descarga todo en
-`resultados_gpu.zip`.
+Arma `RESUMEN.md` con todas las tablas, lo guarda junto a `resultados.json` y las gráficas, hace las gráficas
+interactivas de esta corrida (`graficas.html`, con `resultados/hacer_graficas.py`; ábrelo en el navegador) y descarga
+todo en `resultados_gpu.zip`.
 ''')
 
 code(r'''
@@ -1191,6 +1192,11 @@ guardar_resultados()
 resumen = escribir_resumen()
 from IPython.display import Markdown, display
 display(Markdown('\n'.join(l for l in resumen.splitlines() if not l.startswith('!['))))   # gráficas: arriba
+if not BLOQUES:     # las gráficas del repositorio (SVG claras y oscuras y graficas.html) con los números de esta corrida
+    r = subprocess.run([sys.executable, 'resultados/hacer_graficas.py', '--corrida', SALIDA, '--salida', SALIDA],
+                       capture_output=True, text=True)
+    print(r.stdout.strip() if r.returncode == 0 else
+          'Sin graficas.html: ' + ((r.stderr or r.stdout).strip().splitlines() or ['error desconocido'])[-1])
 archivo = shutil.make_archive(SALIDA, 'zip', SALIDA)
 print('Resultados en', archivo)
 if EN_COLAB:
