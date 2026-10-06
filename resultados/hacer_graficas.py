@@ -88,8 +88,11 @@ def _gpu(entorno):
 
 
 def _millones(corridas, modelo):
+    """'~45 millones' (o '~30 mil' si es chico): el tamano del modelo de ASRN en esas corridas."""
     p = [c['parametros'] for c in corridas if c['modelo'] == modelo]
-    return round(p[0] / 1e6) if p else None
+    if not p:
+        return '?'
+    return f'~{p[0] / 1e6:.0f} millones' if p[0] >= 1e6 else f'~{p[0] / 1e3:.0f} mil'
 
 
 def juntar_datos(corrida=os.path.join(AQUI, 'corrida_5'), bloques=os.path.join(AQUI, 'bloques_1'),
@@ -177,8 +180,12 @@ def _m(v, dec=0):
     return f'{v:,.{dec}f}'.replace(',', '\u00a0')
 
 
+def _cantidad(n):
+    return f'{n / 1e6:.0f} millones' if n >= 1e6 else f'{_m(n / 1e3)} mil'
+
+
 def _k(v):
-    return f'{v / 1024:.0f}k'
+    return f'{v / 1024:.0f}k' if v >= 1024 else f'{v:.0f}'
 
 
 def _estilo(t):
@@ -379,27 +386,38 @@ def _puntos(ax, t, filas, largo, xlim, mostrar_nombres):
     ax.spines['bottom'].set_visible(False)
 
 
+def _rango_puntos(filas, largo):
+    """Limites del eje para los puntos con su desviacion, con lugar a la derecha para el numero."""
+    lo = min(r[str(largo)][0] - r[str(largo)][1] for _, r in filas)
+    hi = max(r[str(largo)][0] + r[str(largo)][1] for _, r in filas)
+    ancho = max(hi - lo, 1e-9)
+    return max(0, lo - 0.12 * ancho), hi + 0.3 * ancho
+
+
 def svg_texto(D, tema):
+    import matplotlib.ticker as tk
     t = TEMAS[tema]
     _estilo(t)
     r = D['texto']['resumen']
+    L = D['texto']['largo']
     filas = [(i, r[i]) for i in ORDEN if i in r]
-    m = {i: r[i]['1024'][0] for i in r}
+    m = {i: r[i][str(L)][0] for i in r}
     fig, (y0, y1) = _figura(
         t, 'Calidad del texto: RWKV-7 predice mejor; ASRN no se rompe con textos largos',
-        f'Perplejidad en WikiText-103 (más bajo es mejor): RWKV-7 {m["rwkv"]:.1f}, ASRN {m["asrn"]:.1f}, Mamba-2 '
-        f'{m["mamba"]:.1f}, Transformer {m["transformer"]:.1f}. Con textos 4 veces más largos que los de entrenamiento '
-        f'el Transformer sube a {r["transformer"]["4096"][0]:.0f}; los lineales mejoran.',
-        f'Modelos de ~{D["texto"]["millones"]} millones, {D["texto"]["piezas"] / 1e6:.0f} millones de piezas, la mejor de 2 '
+        f'Perplejidad en {D["texto"]["fuente"].split(" (")[0]} (más bajo es mejor): RWKV-7 {m["rwkv"]:.1f}, ASRN '
+        f'{m["asrn"]:.1f}, Mamba-2 {m["mamba"]:.1f}, Transformer {m["transformer"]:.1f}. Con textos 4 veces más largos '
+        f'que los de entrenamiento el Transformer da {r["transformer"][str(4 * L)][0]:.0f}.',
+        f'Modelos de {D["texto"]["millones"]}, {_cantidad(D["texto"]["piezas"])} de piezas, la mejor de 2 '
         f'tasas; punto: media '
         f'de {D["texto"]["semillas"]} semillas, raya: ± una desviación. {D["capa"]["entorno"]}.', 2.5)
     ax1 = fig.add_axes([0.17, y0, 0.36, y1 - y0])
     ax2 = fig.add_axes([0.58, y0, 0.39, y1 - y0])
-    _puntos(ax1, t, filas, 1024, (40, 72), True)
-    _puntos(ax2, t, filas, 4096, (40, 135), False)
-    for ax, txt in ((ax1, 'textos de 1 024 piezas (como al entrenar)'), (ax2, 'textos de 4 096 piezas (4×)')):
+    _puntos(ax1, t, filas, L, _rango_puntos(filas, L), True)
+    _puntos(ax2, t, filas, 4 * L, _rango_puntos(filas, 4 * L), False)
+    for ax, txt in ((ax1, f'textos de {_m(L)} piezas (como al entrenar)'), (ax2, f'textos de {_m(4 * L)} piezas (4×)')):
         ax.set_title(txt, fontsize=9, color=t['tinta2'], loc='left', pad=8)
         ax.set_xlabel('perplejidad')
+        ax.xaxis.set_major_locator(tk.MaxNLocator(5))
     _guardar(fig, 'texto_perplejidad', tema)
 
 
@@ -415,7 +433,7 @@ def svg_copia(D, tema):
         f'Aprende a copiar con textos de {_m(largo)} piezas y se prueba con textos 4 y 16 veces más largos, que nunca vio. '
         f'ASRN (cada 2) acierta {100 * r["asrn"][str(4 * largo)][0]:.1f}% a 4×; Transformer, Mamba-2 y RWKV-7 se quedan '
         'cerca de 0%. Sin las capas ASRN (solo bloques locales) tampoco copia.',
-        f'Aciertos al copiar. Modelos de ~{D["copia"]["millones"]} millones, {_m(D["copia"]["pasos"])} pasos, media de '
+        f'Aciertos al copiar. Modelos de {D["copia"]["millones"]}, {_m(D["copia"]["pasos"])} pasos, media de '
         f'{D["copia"]["semillas"]} semillas. {D["capa"]["entorno"]}.', 2.7)
     for k, (x0, mult) in enumerate(((0.21, 1), (0.475, 4), (0.74, 16))):
         ax = fig.add_axes([x0, y0, 0.22, y1 - y0])
@@ -440,7 +458,7 @@ def svg_bloques(D, tema):
         f'Con memoria la perplejidad baja de {base["texto"]["1024"][0]:.1f} a {mem["texto"]["1024"][0]:.1f} (mejor), pero '
         f'la copia a 4× cae de {100 * base["copia"]["4096"][0]:.0f}% a {100 * mem["copia"]["4096"][0]:.0f}%. Por eso la '
         'convolución sigue por omisión y la memoria queda como opción.',
-        f'Modelos de ~{D["bloques"]["millones"]} millones, una semilla, tasa 3e-3. {D["bloques"]["entorno"]}. "Por canal" '
+        f'Modelos de {D["bloques"]["millones"]}, una semilla, tasa 3e-3. {D["bloques"]["entorno"]}. "Por canal" '
         '(convolución por canal) y "puerta" se quitaron '
         'del código después de esta medición.', 2.4)
     paneles = (('perplejidad (más bajo es mejor)', lambda f: f['texto']['1024'][0], 72, '{:.1f}', [0, 25, 50]),
@@ -471,6 +489,8 @@ def _resumen_html(D):
     tx = D['texto']['resumen']
     co = D['copia']['resumen']
     lc = D['copia']['largo']
+    lt = str(D['texto']['largo'])
+    l0 = min(m['asrn'])
     h = D['historia']['filas']
     return [
         f'<b>Textos largos, rápido.</b> A {_m(L)} piezas una capa ASRN tarda {capa["capa"][L]:.0f} ms: '
@@ -478,7 +498,7 @@ def _resumen_html(D):
         f'menos que Mamba-2 y {capa["rwkv"][L] / capa["capa"][L]:.1f} menos que RWKV-7. Con textos cortos '
         f'({_m(min(capa["capa"]))}) FlashAttention es más rápida.',
         f'<b>Entrenar no se frena.</b> El modelo de 50 millones entrena a ~{m["asrn"][Lm] / 1e3:.0f} mil piezas/s con '
-        f'textos de 1 024 o de {_m(Lm)} piezas; el Transformer baja de {m["transformer"][1024] / 1e3:.0f} mil a '
+        f'textos de {_m(l0)} o de {_m(Lm)} piezas; el Transformer baja de {m["transformer"][l0] / 1e3:.0f} mil a '
         f'{m["transformer"][Lm] / 1e3:.0f} mil.',
         f'<b>Cada 2 es la forma por omisión.</b> Una capa ASRN cada dos bloques locales: misma calidad y '
         f'{100 * (h[3][2] / h[1][2] - 1):.0f}% más rápida que una capa por bloque; compilada llega a '
@@ -486,8 +506,8 @@ def _resumen_html(D):
         f'<b>Copia que generaliza.</b> Solo ASRN aprende a copiar de muy atrás y lo sigue haciendo en textos 4 veces más '
         f'largos que los de entrenamiento ({100 * co["asrn"][str(4 * lc)][0]:.1f}%); Transformer, Mamba-2 y RWKV-7 '
         f'quedan cerca de 0%.',
-        f'<b>Donde pierde.</b> RWKV-7 predice mejor el texto (perplejidad {tx["rwkv"]["1024"][0]:.1f} contra '
-        f'{tx["asrn"]["1024"][0]:.1f} de ASRN) y el Transformer compilado entrena más rápido con textos cortos.',
+        f'<b>Donde pierde.</b> RWKV-7 predice mejor el texto (perplejidad {tx["rwkv"][lt][0]:.1f} contra '
+        f'{tx["asrn"][lt][0]:.1f} de ASRN) y el Transformer compilado entrena más rápido con textos cortos.',
     ]
 
 
@@ -507,11 +527,11 @@ def pagina(D, completa=True):
         '__CADA1__': ' ASRN (cada 1) es la forma de antes: una capa ASRN por bloque.'
                      if 'asrn1' in D['modelo']['series'] else '',
         '__ENTORNO_VEL__': D['historia']['entorno'], '__LARGO_TEXTO__': _m(D['texto']['largo']),
-        '__TEXTO_M__': str(D['texto']['millones']), '__TEXTO_PIEZAS__': f"{D['texto']['piezas'] / 1e6:.0f}",
+        '__TEXTO_M__': D['texto']['millones'], '__TEXTO_PIEZAS__': _cantidad(D['texto']['piezas']),
         '__SEMILLAS_TEXTO__': str(D['texto']['semillas']), '__LARGO_COPIA__': _m(D['copia']['largo']),
-        '__COPIA_M__': str(D['copia']['millones']), '__COPIA_PASOS__': _m(D['copia']['pasos']),
-        '__SEMILLAS_COPIA__': str(D['copia']['semillas']), '__BLOQUES_M__': str(D['bloques']['millones']),
-        '__ENTORNO_BLOQUES__': D['bloques']['entorno'],
+        '__COPIA_M__': D['copia']['millones'], '__COPIA_PASOS__': _m(D['copia']['pasos']),
+        '__SEMILLAS_COPIA__': str(D['copia']['semillas']), '__BLOQUES_M__': D['bloques']['millones'],
+        '__ENTORNO_BLOQUES__': D['bloques']['entorno'], '__FUENTE__': D['texto']['fuente'].split(' (')[0],
     }
     html = PLANTILLA
     for clave, valor in cambios.items():
@@ -702,11 +722,11 @@ a { color: var(--enlace); }
 
   <section id="texto">
     <h2>Calidad del texto</h2>
-    <p>Perplejidad en WikiText-103: qué tan sorprendido está el modelo con la siguiente palabra (más bajo es mejor).
+    <p>Perplejidad en __FUENTE__: qué tan sorprendido está el modelo con la siguiente palabra (más bajo es mejor).
       Se entrena con textos de __LARGO_TEXTO__ piezas y se mide también con textos 4 veces más largos.</p>
     <figure>
       <div class="lienzo"></div>
-      <figcaption>Modelos de ~__TEXTO_M__ millones, __TEXTO_PIEZAS__ millones de piezas, la mejor de dos tasas de
+      <figcaption>Modelos de __TEXTO_M__, __TEXTO_PIEZAS__ de piezas, la mejor de dos tasas de
         aprendizaje. Punto: media de __SEMILLAS_TEXTO__ semillas; raya: ± una desviación.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
@@ -718,7 +738,7 @@ a { color: var(--enlace); }
       __LARGO_COPIA__ piezas y se prueba con textos 4 y 16 veces más largos, que nunca vio.</p>
     <figure>
       <div class="lienzo"></div>
-      <figcaption>Aciertos al copiar; modelos de ~__COPIA_M__ millones, __COPIA_PASOS__ pasos, media de
+      <figcaption>Aciertos al copiar; modelos de __COPIA_M__, __COPIA_PASOS__ pasos, media de
         __SEMILLAS_COPIA__ semillas. "Solo bloques locales" es ASRN sin sus capas ASRN: muestra que la copia viene de
         ellas.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
@@ -732,7 +752,7 @@ a { color: var(--enlace); }
       opción (<code>mezcla='memoria'</code>).</p>
     <figure>
       <div class="lienzo"></div>
-      <figcaption>Modelos de ~__BLOQUES_M__ millones, una semilla, tasa 3e-3, __ENTORNO_BLOQUES__. "Por canal" y
+      <figcaption>Modelos de __BLOQUES_M__, una semilla, tasa 3e-3, __ENTORNO_BLOQUES__. "Por canal" y
         "puerta" se quitaron del código después de esta medición.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
@@ -975,7 +995,7 @@ function filas(fig, cfg) {
   alCambiarAncho(lienzo, dibujar);
 }
 
-const kPiezas = x => `${num(x / 1024)}k`;
+const kPiezas = x => x >= 1024 ? `${num(x / 1024)}k` : num(x);
 const figuras = document.querySelectorAll('figure');
 
 // 1. Una capa sola: tiempo o memoria
@@ -1040,18 +1060,21 @@ const figuras = document.querySelectorAll('figure');
 
 // 4. Perplejidad
 (() => {
-  const fig = figuras[3], r = D.texto.resumen;
+  const fig = figuras[3], r = D.texto.resumen, L = D.texto.largo, largos = [String(L), String(4 * L)];
   const orden = ['asrn', 'asrn1', 'transformer', 'mamba', 'rwkv'].filter(id => r[id]);
   const fs = orden.map(id => ({ id, nombre: ent(id).nombre, r: r[id] }));
-  const panel = (L, titulo, dom, ticks) => ({ titulo, tipo: 'punto', dominio: dom, ticks, ft: t => num(t),
-    valor: f => f.r[L], fv: v => num(v, 1), fd: v => `${num(v[0], 1)} ± ${num(v[1], 1)}`, margen: 44 });
+  const panel = (k, titulo) => {
+    const lo = Math.min(...fs.map(f => f.r[k][0] - f.r[k][1])), hi = Math.max(...fs.map(f => f.r[k][0] + f.r[k][1]));
+    const ticks = ticksLin(Math.max(0, lo - 0.08 * (hi - lo)), hi + 0.08 * (hi - lo), 4);
+    return { titulo, tipo: 'punto', dominio: [ticks[0], ticks[ticks.length - 1]], ticks, ft: t => num(t),
+      valor: f => f.r[k], fv: v => num(v, 1), fd: v => `${num(v[0], 1)} ± ${num(v[1], 1)}`, margen: 44 };
+  };
   filas(fig, {
-    aria: 'Perplejidad en WikiText-103 por modelo', filas: fs, etiqueta: 140,
-    paneles: [panel('1024', 'textos de 1 024 piezas', [40, 70], [40, 50, 60, 70]),
-              panel('4096', 'textos de 4 096 piezas (4×)', [40, 130], [40, 70, 100, 130])],
+    aria: 'Perplejidad por modelo', filas: fs, etiqueta: 140,
+    paneles: [panel(largos[0], `textos de ${num(L)} piezas`), panel(largos[1], `textos de ${num(4 * L)} piezas (4×)`)],
   });
-  tabla(fig.querySelector('.tabla'), ['Modelo', '1 024 piezas', '4 096 piezas'],
-    fs.map(f => [f.nombre, ...['1024', '4096'].map(L => `${num(f.r[L][0], 2)} ± ${num(f.r[L][1], 2)}`)]));
+  tabla(fig.querySelector('.tabla'), ['Modelo', `${num(L)} piezas`, `${num(4 * L)} piezas`],
+    fs.map(f => [f.nombre, ...largos.map(k => `${num(f.r[k][0], 2)} ± ${num(f.r[k][1], 2)}`)]));
 })();
 
 // 5. Copia

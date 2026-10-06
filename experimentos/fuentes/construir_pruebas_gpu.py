@@ -1195,8 +1195,11 @@ display(Markdown('\n'.join(l for l in resumen.splitlines() if not l.startswith('
 if not BLOQUES:     # las gráficas del repositorio (SVG claras y oscuras y graficas.html) con los números de esta corrida
     r = subprocess.run([sys.executable, 'resultados/hacer_graficas.py', '--corrida', SALIDA, '--salida', SALIDA],
                        capture_output=True, text=True)
-    print(r.stdout.strip() if r.returncode == 0 else
-          'Sin graficas.html: ' + ((r.stderr or r.stdout).strip().splitlines() or ['error desconocido'])[-1])
+    if r.returncode == 0:
+        print(r.stdout.strip())
+    else:                                       # no deja gráficas a medias en el zip
+        shutil.rmtree(os.path.join(SALIDA, 'graficas'), ignore_errors=True)
+        print('Sin graficas.html: ' + ((r.stderr or r.stdout).strip().splitlines() or ['error desconocido'])[-1])
 archivo = shutil.make_archive(SALIDA, 'zip', SALIDA)
 print('Resultados en', archivo)
 if EN_COLAB:
