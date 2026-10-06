@@ -13,23 +13,25 @@
 # limitations under the License.
 """Hace las graficas de los resultados de ASRN con los resultados.json de las corridas en GPU.
 
-    python resultados/hacer_graficas.py
+    python resultados/hacer_graficas.py [--corrida DIR] [--salida DIR]
 
-Escribe:
+Escribe (en resultados/, o en --salida):
   resultados/graficas/*_claro.svg, *_oscuro.svg   graficas fijas (el README muestra la clara o la oscura segun el
                                                   tema de GitHub)
   resultados/graficas.html                        todas las graficas, interactivas: pasar el raton muestra los
                                                   numeros, la leyenda prende y apaga cada modelo y cada grafica
                                                   tiene su tabla. Se abre en cualquier navegador, sin internet.
 
-Lee resultados/corrida_5 (ASRN contra Transformer, Mamba-2 y RWKV-7), resultados/bloques_1 (variantes del bloque
-local) y resultados/velocidad/velocidad_compilada.json (la velocidad de ASRN paso a paso, en una misma sesion).
+Lee resultados/corrida_5 (ASRN contra Transformer, Mamba-2 y RWKV-7; otra corrida completa del cuaderno grande con
+--corrida), resultados/bloques_1 (variantes del bloque local) y resultados/velocidad/velocidad_compilada.json (la
+velocidad de ASRN paso a paso, en una misma sesion). El cuaderno grande lo corre al final con su propia corrida.
 Necesita matplotlib."""
+import argparse
 import json
 import os
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-CARPETA_SVG = os.path.join(AQUI, 'graficas')
+CARPETA_SVG = os.path.join(AQUI, 'graficas')          # main() la cambia con --salida
 
 # Paleta validada para que se distinga con daltonismo (claro, oscuro). Cada modelo tiene SIEMPRE el mismo color.
 COLORES = {
@@ -60,9 +62,10 @@ ENTIDADES = {
     'locales': ('Solo bloques locales', 'gris', False),
     'antes': ('ASRN antes de acelerar', 'gris', False),
 }
-# nombre en resultados.json -> id
+# nombre en resultados.json -> id. 'ASRN' es la forma por omision (cada 2); en las corridas 4 y 5, que tambien tienen
+# 'ASRN cada 2', 'ASRN' era la forma de antes (cada 1): juntar_datos lo decide segun la corrida.
 NOMBRES = {
-    'ASRN cada 2': 'asrn', 'ASRN': 'asrn1', 'Transformer': 'transformer', 'Transformer (FlashAttention)': 'transformer',
+    'ASRN cada 2': 'asrn', 'ASRN': 'asrn', 'Transformer': 'transformer', 'Transformer (FlashAttention)': 'transformer',
     'Mamba-2': 'mamba', 'RWKV-7': 'rwkv', 'Solo bloques locales': 'locales',
 }
 NOMBRES_CAPA = {'ASRN': 'capa', 'Atención (FlashAttention)': 'flash', 'Atención ingenua (matriz N×N)': 'ingenua',
@@ -70,8 +73,10 @@ NOMBRES_CAPA = {'ASRN': 'capa', 'Atención (FlashAttention)': 'flash', 'Atenció
 ORDEN = ['asrn', 'asrn1', 'transformer', 'mamba', 'rwkv', 'locales']
 
 
-def _leer(*ruta):
-    with open(os.path.join(AQUI, *ruta)) as f:
+def _leer(ruta):
+    if os.path.isdir(ruta):
+        ruta = os.path.join(ruta, 'resultados.json')
+    with open(ruta) as f:
         return json.load(f)
 
 
@@ -82,27 +87,49 @@ def _gpu(entorno):
     return f'A100 de {mem}, PyTorch {torch}'
 
 
-def juntar_datos():
+def _millones(corridas, modelo):
+    p = [c['parametros'] for c in corridas if c['modelo'] == modelo]
+    return round(p[0] / 1e6) if p else None
+
+
+def juntar_datos(corrida=os.path.join(AQUI, 'corrida_5'), bloques=os.path.join(AQUI, 'bloques_1'),
+                 velocidad=os.path.join(AQUI, 'velocidad', 'velocidad_compilada.json')):
     """Todos los numeros que usan las graficas, en una sola estructura (la misma para las SVG y la pagina)."""
-    c5 = _leer('corrida_5', 'resultados.json')
-    b1 = _leer('bloques_1', 'resultados.json')
-    vel = _leer('velocidad', 'velocidad_compilada.json')
+    c5, b1, vel = _leer(corrida), _leer(bloques), _leer(velocidad)
+    faltan = [k for k in ('capa', 'modelo', 'texto', 'copia') if not (c5.get(k) or {}).get('filas' if k in (
+        'capa', 'modelo') else 'resumen')]
+    if faltan:
+        raise SystemExit(f'{corrida}: la corrida no tiene {", ".join(faltan)} (hace falta el cuaderno grande completo, '
+                         'con HACER_TEXTO_REAL = True y BLOQUES = False)')
+    vistos = set(c5['texto']['resumen']) | set(c5['copia']['resumen']) | {f['modelo'] for f in c5['modelo']['filas']}
+    nombres = dict(NOMBRES, ASRN='asrn1' if 'ASRN cada 2' in vistos else 'asrn')
 
     capa = {}
     for f in c5['capa']['filas']:
+        if f['contendiente'] not in NOMBRES_CAPA or 'error' in f:
+            continue
         i = NOMBRES_CAPA[f['contendiente']]
         capa.setdefault(i, []).append([f['largo'], None if f.get('sin_memoria') else f['segundos'] * 1e3,
                                        None if f.get('sin_memoria') else f['memoria_gb']])
-    sin_memoria = {NOMBRES_CAPA[f['contendiente']]: f['largo'] for f in c5['capa']['filas'] if f.get('sin_memoria')}
+    sin_memoria = {NOMBRES_CAPA[f['contendiente']]: f['largo'] for f in c5['capa']['filas']
+                   if f.get('sin_memoria') and f['contendiente'] in NOMBRES_CAPA}
 
     modelo = {}
     for f in c5['modelo']['filas']:
-        if f['modelo'] in NOMBRES:
-            modelo.setdefault(NOMBRES[f['modelo']], []).append([f['largo'], f['piezas_por_s'], f['memoria_total_gb']])
-    parametros = {NOMBRES[k]: v for k, v in c5['modelo']['parametros'].items() if k in NOMBRES}
+        if f['modelo'] in nombres and 'piezas_por_s' in f:
+            modelo.setdefault(nombres[f['modelo']], []).append([f['largo'], f['piezas_por_s'], f['memoria_total_gb']])
+    parametros = {nombres[k]: v for k, v in c5['modelo']['parametros'].items() if k in nombres}
 
     def resumen(r):
-        return {NOMBRES[k]: v for k, v in r.items() if k in NOMBRES}
+        return {nombres[k]: v for k, v in r.items() if k in nombres}
+
+    D_texto, D_copia = resumen(c5['texto']['resumen']), resumen(c5['copia']['resumen'])
+    for parte, ids in (('capa', capa), ('modelo', modelo), ('texto', D_texto), ('copia', D_copia)):
+        falta = [ENTIDADES[i][0] for i in (('capa', 'flash', 'mamba', 'rwkv') if parte == 'capa' else
+                                            ('asrn', 'transformer', 'mamba', 'rwkv')) if i not in ids]
+        if falta:
+            raise SystemExit(f'{corrida}: en "{parte}" faltan {", ".join(falta)} (Mamba-2 y RWKV-7 piden '
+                             'PROBAR_LINEALES = True y una GPU)')
 
     f1024 = vel['modelo']['filas'][0]
     historia = [
@@ -122,6 +149,7 @@ def juntar_datos():
                 'sigue': k in ('ASRN', 'ASRN memoria'),
                 'texto': b1['texto']['resumen'][k], 'copia': b1['copia']['resumen'][k]}
                for k in ['ASRN', 'ASRN memoria', 'ASRN memoria + puerta', 'ASRN canal', 'ASRN canal + puerta']]
+    asrn_json = 'ASRN cada 2' if 'ASRN cada 2' in vistos else 'ASRN'
 
     return {
         'entidades': {k: {'nombre': n, 'color': c, 'guion': g} for k, (n, c, g) in ENTIDADES.items()},
@@ -130,13 +158,15 @@ def juntar_datos():
         'modelo': {'series': modelo, 'parametros': parametros, 'piezas_por_paso': c5['modelo']['piezas_por_paso'],
                    'entorno': _gpu(c5['entorno'])},
         'historia': {'filas': historia, 'entorno': _gpu(vel['entorno'])},
-        'texto': {'resumen': resumen(c5['texto']['resumen']), 'semillas': len(c5['texto']['semillas']),
+        'texto': {'resumen': D_texto, 'semillas': len(c5['texto']['semillas']),
                   'piezas': c5['texto']['piezas_planeadas'], 'fuente': c5['texto']['fuente'],
-                  'largo': c5['texto']['largo']},
-        'copia': {'resumen': resumen(c5['copia']['resumen']), 'semillas': len(c5['copia']['semillas']),
-                  'largo': c5['copia']['largo'], 'pasos': c5['copia']['pasos']},
-        'bloques': {'filas': bloques, 'entorno': _gpu(b1['entorno'])},
+                  'largo': c5['texto']['largo'], 'millones': _millones(c5['texto']['corridas'], asrn_json)},
+        'copia': {'resumen': D_copia, 'semillas': len(c5['copia']['semillas']), 'largo': c5['copia']['largo'],
+                  'pasos': c5['copia']['pasos'], 'millones': _millones(c5['copia']['corridas'], asrn_json)},
+        'bloques': {'filas': bloques, 'entorno': _gpu(b1['entorno']), 'semillas': len(b1['texto']['semillas']),
+                    'millones': _millones(b1['texto']['corridas'], 'ASRN')},
         'fecha': c5['entorno']['fecha'][:10],
+        'entorno': _gpu(c5['entorno']),
     }
 
 
@@ -240,15 +270,16 @@ def svg_capa(D, tema):
     import matplotlib.ticker as tk
     t = TEMAS[tema]
     _estilo(t)
-    orden = ['capa', 'flash', 'mamba', 'rwkv', 'ingenua']
     s = D['capa']['series']
+    orden = [i for i in ['capa', 'flash', 'mamba', 'rwkv', 'ingenua'] if i in s]
     largo = max(p[0] for p in s['capa'])
     v = {i: dict((p[0], p[1]) for p in s[i]) for i in orden}
     fig, (y0, y1) = _figura(
         t, 'Una capa sola: el tiempo de ASRN casi no crece con el largo',
         f'A {_m(largo)} piezas la capa ASRN tarda {v["capa"][largo]:.0f} ms y FlashAttention {_m(v["flash"][largo])} ms '
-        f'({v["flash"][largo] / v["capa"][largo]:.0f} veces más). Con textos cortos FlashAttention es más rápida. '
-        f'La atención ingenua se queda sin memoria desde {_m(D["capa"]["sin_memoria"]["ingenua"])} piezas.',
+        f'({v["flash"][largo] / v["capa"][largo]:.0f} veces más). Con textos cortos FlashAttention es más rápida.'
+        + (f' La atención ingenua se queda sin memoria desde {_m(D["capa"]["sin_memoria"]["ingenua"])} piezas.'
+           if 'ingenua' in D['capa']['sin_memoria'] else ''),
         f'Ida y vuelta (calcular y aprender) de una capa: ancho {D["capa"]["d"]}, {D["capa"]["cabezas"]} cabezas, lote 1, '
         f'bf16. {D["capa"]["entorno"]}. Escala logarítmica en los dos ejes.', 3.1)
     ax = fig.add_axes([0.085, y0, 0.67, y1 - y0])
@@ -269,15 +300,16 @@ def svg_modelo(D, tema):
     import matplotlib.ticker as tk
     t = TEMAS[tema]
     _estilo(t)
-    orden = ['asrn', 'asrn1', 'transformer', 'mamba', 'rwkv']
     s = D['modelo']['series']
+    orden = [i for i in ['asrn', 'asrn1', 'transformer', 'mamba', 'rwkv'] if i in s]
     v = {i: dict((p[0], p[1]) for p in s[i]) for i in orden}
     lmax = max(v['asrn'])
     fig, (y0, y1) = _figura(
         t, 'Entrenar un modelo de 50 millones: ASRN va igual de rápido con textos largos',
         f'Con textos de {_m(lmax)} piezas: ASRN {v["asrn"][lmax] / 1e3:.0f} mil piezas/s, Transformer '
         f'{v["transformer"][lmax] / 1e3:.0f} mil, Mamba-2 {v["mamba"][lmax] / 1e3:.0f} mil y RWKV-7 '
-        f'{v["rwkv"][lmax] / 1e3:.0f} mil. ASRN (cada 1) es la forma de antes, con una capa ASRN por bloque.',
+        f'{v["rwkv"][lmax] / 1e3:.0f} mil.' + (' ASRN (cada 1) es la forma de antes, con una capa ASRN por bloque.'
+                                                if 'asrn1' in s else ''),
         f'{_m(D["modelo"]["piezas_por_paso"])} piezas por paso (lote × largo), bf16, sin compilar. '
         f'{D["modelo"]["entorno"]}. Más alto es mejor.', 3.1)
     ax = fig.add_axes([0.085, y0, 0.67, y1 - y0])
@@ -358,7 +390,8 @@ def svg_texto(D, tema):
         f'Perplejidad en WikiText-103 (más bajo es mejor): RWKV-7 {m["rwkv"]:.1f}, ASRN {m["asrn"]:.1f}, Mamba-2 '
         f'{m["mamba"]:.1f}, Transformer {m["transformer"]:.1f}. Con textos 4 veces más largos que los de entrenamiento '
         f'el Transformer sube a {r["transformer"]["4096"][0]:.0f}; los lineales mejoran.',
-        f'Modelos de ~45 millones, {D["texto"]["piezas"] / 1e6:.0f} millones de piezas, la mejor de 2 tasas; punto: media '
+        f'Modelos de ~{D["texto"]["millones"]} millones, {D["texto"]["piezas"] / 1e6:.0f} millones de piezas, la mejor de 2 '
+        f'tasas; punto: media '
         f'de {D["texto"]["semillas"]} semillas, raya: ± una desviación. {D["capa"]["entorno"]}.', 2.5)
     ax1 = fig.add_axes([0.17, y0, 0.36, y1 - y0])
     ax2 = fig.add_axes([0.58, y0, 0.39, y1 - y0])
@@ -382,7 +415,7 @@ def svg_copia(D, tema):
         f'Aprende a copiar con textos de {_m(largo)} piezas y se prueba con textos 4 y 16 veces más largos, que nunca vio. '
         f'ASRN (cada 2) acierta {100 * r["asrn"][str(4 * largo)][0]:.1f}% a 4×; Transformer, Mamba-2 y RWKV-7 se quedan '
         'cerca de 0%. Sin las capas ASRN (solo bloques locales) tampoco copia.',
-        f'Aciertos al copiar. Modelos de ~3 millones, {_m(D["copia"]["pasos"])} pasos, media de '
+        f'Aciertos al copiar. Modelos de ~{D["copia"]["millones"]} millones, {_m(D["copia"]["pasos"])} pasos, media de '
         f'{D["copia"]["semillas"]} semillas. {D["capa"]["entorno"]}.', 2.7)
     for k, (x0, mult) in enumerate(((0.21, 1), (0.475, 4), (0.74, 16))):
         ax = fig.add_axes([x0, y0, 0.22, y1 - y0])
@@ -407,7 +440,8 @@ def svg_bloques(D, tema):
         f'Con memoria la perplejidad baja de {base["texto"]["1024"][0]:.1f} a {mem["texto"]["1024"][0]:.1f} (mejor), pero '
         f'la copia a 4× cae de {100 * base["copia"]["4096"][0]:.0f}% a {100 * mem["copia"]["4096"][0]:.0f}%. Por eso la '
         'convolución sigue por omisión y la memoria queda como opción.',
-        f'Modelos de 49 millones, una semilla, tasa 3e-3. {D["bloques"]["entorno"]}. "Por canal" y "puerta" se quitaron '
+        f'Modelos de ~{D["bloques"]["millones"]} millones, una semilla, tasa 3e-3. {D["bloques"]["entorno"]}. "Por canal" '
+        '(convolución por canal) y "puerta" se quitaron '
         'del código después de esta medición.', 2.4)
     paneles = (('perplejidad (más bajo es mejor)', lambda f: f['texto']['1024'][0], 72, '{:.1f}', [0, 25, 50]),
                ('copia a 4×', lambda f: 100 * f['copia']['4096'][0], 125, '{:.0f}%', [0, 50, 100]),
@@ -461,7 +495,28 @@ def pagina(D, completa=True):
     """El HTML de la pagina. completa=False la deja sin <html>/<head> (para publicarla donde ya los ponen)."""
     datos = json.dumps(D, ensure_ascii=False, separators=(',', ':'))
     puntos = '\n'.join(f'      <li>{p}</li>' for p in _resumen_html(D))
-    html = PLANTILLA.replace('/*DATOS*/null', datos).replace('<!--RESUMEN-->', puntos).replace('__FECHA__', D['fecha'])
+    largos = [p[0] for p in D['capa']['series']['capa']]
+    ing = D['capa']['sin_memoria'].get('ingenua')
+    cambios = {
+        '/*DATOS*/null': datos, '<!--RESUMEN-->': puntos, '__FECHA__': D['fecha'], '__ENTORNO__': D['entorno'],
+        '__SEMILLAS__': str(D['texto']['semillas']), '__LARGO_MIN__': _m(min(largos)), '__LARGO_MAX__': _m(max(largos)),
+        '__D__': str(D['capa']['d']), '__CABEZAS__': str(D['capa']['cabezas']),
+        '__INGENUA__': f' La atención ingenua (la matriz N×N completa) se queda sin memoria desde {_m(ing)} piezas.'
+                       if ing else '',
+        '__PPP__': _m(D['modelo']['piezas_por_paso']),
+        '__CADA1__': ' ASRN (cada 1) es la forma de antes: una capa ASRN por bloque.'
+                     if 'asrn1' in D['modelo']['series'] else '',
+        '__ENTORNO_VEL__': D['historia']['entorno'], '__LARGO_TEXTO__': _m(D['texto']['largo']),
+        '__TEXTO_M__': str(D['texto']['millones']), '__TEXTO_PIEZAS__': f"{D['texto']['piezas'] / 1e6:.0f}",
+        '__SEMILLAS_TEXTO__': str(D['texto']['semillas']), '__LARGO_COPIA__': _m(D['copia']['largo']),
+        '__COPIA_M__': str(D['copia']['millones']), '__COPIA_PASOS__': _m(D['copia']['pasos']),
+        '__SEMILLAS_COPIA__': str(D['copia']['semillas']), '__BLOQUES_M__': str(D['bloques']['millones']),
+        '__ENTORNO_BLOQUES__': D['bloques']['entorno'],
+    }
+    html = PLANTILLA
+    for clave, valor in cambios.items():
+        html = html.replace(clave, valor)
+    assert '__' not in html.replace('__proto__', ''), 'falta llenar algo de la plantilla'
     if completa:
         html = ('<!doctype html>\n<html lang="es">\n<meta charset="utf-8">\n'
                 '<meta name="viewport" content="width=device-width, initial-scale=1">\n' + html + '</html>\n')
@@ -584,7 +639,7 @@ a { color: var(--enlace); }
     <p class="entrada">ASRN es una capa de lenguaje lineal: su costo crece igual que el largo del texto, no al cuadrado
       como la atención. Aquí está lo que mide en una GPU A100 contra un Transformer con FlashAttention y contra
       Mamba-2 y RWKV-7, las otras capas lineales.</p>
-    <div class="ficha"><span>Corrida del __FECHA__</span><span>GPU A100, bf16</span><span>3 semillas por modelo</span>
+    <div class="ficha"><span>Corrida del __FECHA__</span><span>__ENTORNO__, bf16</span><span>__SEMILLAS__ semillas por modelo</span>
       <span>ASRN (cada 2): una capa ASRN cada dos bloques locales, la forma por omisión</span></div>
   </header>
 
@@ -601,7 +656,7 @@ a { color: var(--enlace); }
   </nav>
 
   <section id="capa">
-    <h2>Una capa sola, de 1 mil a 262 mil piezas</h2>
+    <h2>Una capa sola, de __LARGO_MIN__ a __LARGO_MAX__ piezas</h2>
     <p>Tiempo de ida y vuelta (calcular y aprender) de una sola capa, con un texto cada vez más largo. La atención
       crece al cuadrado; las capas lineales, en línea recta. En escala logarítmica, una recta más plana es mejor.</p>
     <figure>
@@ -614,8 +669,8 @@ a { color: var(--enlace); }
       </div>
       <div class="titulo-eje" data-titulo-y></div>
       <div class="lienzo"></div>
-      <figcaption>Ancho 512, 8 cabezas, lote 1, bf16. La atención ingenua (la matriz N×N completa) se queda sin
-        memoria desde 32 768 piezas. Toca un nombre de la leyenda para quitarlo o ponerlo.</figcaption>
+      <figcaption>Ancho __D__, __CABEZAS__ cabezas, lote 1, bf16, __ENTORNO__.__INGENUA__ Toca un nombre de la leyenda
+        para quitarlo o ponerlo.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
@@ -628,8 +683,7 @@ a { color: var(--enlace); }
       <div class="controles"><div class="leyenda" data-leyenda></div></div>
       <div class="titulo-eje">miles de piezas por segundo (más alto es mejor)</div>
       <div class="lienzo"></div>
-      <figcaption>32 768 piezas por paso (lote × largo), bf16, sin compilar, A100 de 80 GB. ASRN (cada 1) es la forma
-        de antes: una capa ASRN por bloque.</figcaption>
+      <figcaption>__PPP__ piezas por paso (lote × largo), bf16, sin compilar, __ENTORNO__.__CADA1__</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
@@ -640,8 +694,8 @@ a { color: var(--enlace); }
       tipo de número, una capa ASRN cada dos bloques y <code>torch.compile</code> por partes.</p>
     <figure>
       <div class="lienzo"></div>
-      <figcaption>Modelo de 50 millones, textos de 1 024 piezas, lote 32, bf16, A100 de 40 GB con PyTorch 2.14
-        (compilar necesita 2.14).</figcaption>
+      <figcaption>Modelo de 50 millones, textos de 1 024 piezas, lote 32, bf16, __ENTORNO_VEL__ (compilar necesita
+        PyTorch 2.14).</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
@@ -649,23 +703,24 @@ a { color: var(--enlace); }
   <section id="texto">
     <h2>Calidad del texto</h2>
     <p>Perplejidad en WikiText-103: qué tan sorprendido está el modelo con la siguiente palabra (más bajo es mejor).
-      Se entrena con textos de 1 024 piezas y se mide también con textos 4 veces más largos.</p>
+      Se entrena con textos de __LARGO_TEXTO__ piezas y se mide también con textos 4 veces más largos.</p>
     <figure>
       <div class="lienzo"></div>
-      <figcaption>Modelos de ~45 millones, 30 millones de piezas, la mejor de dos tasas de aprendizaje. Punto: media
-        de 3 semillas; raya: ± una desviación.</figcaption>
+      <figcaption>Modelos de ~__TEXTO_M__ millones, __TEXTO_PIEZAS__ millones de piezas, la mejor de dos tasas de
+        aprendizaje. Punto: media de __SEMILLAS_TEXTO__ semillas; raya: ± una desviación.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
 
   <section id="copia">
     <h2>Copiar de muy atrás</h2>
-    <p>Una prueba de memoria: el modelo ve una secuencia, después la tiene que repetir. Aprende con textos de 1 024
-      piezas y se prueba con textos 4 y 16 veces más largos, que nunca vio.</p>
+    <p>Una prueba de memoria: el modelo ve una secuencia, después la tiene que repetir. Aprende con textos de
+      __LARGO_COPIA__ piezas y se prueba con textos 4 y 16 veces más largos, que nunca vio.</p>
     <figure>
       <div class="lienzo"></div>
-      <figcaption>Aciertos al copiar; modelos de ~3 millones, 2 000 pasos, media de 3 semillas. "Solo bloques
-        locales" es ASRN sin sus capas ASRN: muestra que la copia viene de ellas.</figcaption>
+      <figcaption>Aciertos al copiar; modelos de ~__COPIA_M__ millones, __COPIA_PASOS__ pasos, media de
+        __SEMILLAS_COPIA__ semillas. "Solo bloques locales" es ASRN sin sus capas ASRN: muestra que la copia viene de
+        ellas.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
@@ -677,8 +732,8 @@ a { color: var(--enlace); }
       opción (<code>mezcla='memoria'</code>).</p>
     <figure>
       <div class="lienzo"></div>
-      <figcaption>Modelos de 49 millones, una semilla, tasa 3e-3. "Por canal" y "puerta" se quitaron del código
-        después de esta medición.</figcaption>
+      <figcaption>Modelos de ~__BLOQUES_M__ millones, una semilla, tasa 3e-3, __ENTORNO_BLOQUES__. "Por canal" y
+        "puerta" se quitaron del código después de esta medición.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
@@ -925,7 +980,7 @@ const figuras = document.querySelectorAll('figure');
 
 // 1. Una capa sola: tiempo o memoria
 (() => {
-  const fig = figuras[0], orden = ['capa', 'flash', 'mamba', 'rwkv', 'ingenua'];
+  const fig = figuras[0], orden = ['capa', 'flash', 'mamba', 'rwkv', 'ingenua'].filter(id => D.capa.series[id]);
   let medida = 1;
   const titulos = { 1: 'milisegundos por ida y vuelta (escala logarítmica; más bajo es mejor)', 2: 'GB de memoria de la GPU (escala logarítmica; más bajo es mejor)' };
   const sm = D.capa.sin_memoria;
@@ -947,13 +1002,16 @@ const figuras = document.querySelectorAll('figure');
   }));
   const largos = D.capa.series.capa.map(p => p[0]);
   tabla(fig.querySelector('.tabla'), ['Largo', ...orden.map(id => ent(id).nombre + ' (ms)'), ...orden.map(id => ent(id).nombre + ' (GB)')],
-    largos.map((L, k) => [num(L), ...orden.map(id => { const p = D.capa.series[id][k]; return p && p[1] != null ? num(p[1], 2) : 'sin memoria'; }),
-      ...orden.map(id => { const p = D.capa.series[id][k]; return p && p[2] != null ? num(p[2], 2) : '—'; })]));
+    largos.map(L => {
+      const p = id => D.capa.series[id].find(q => q[0] === L);
+      return [num(L), ...orden.map(id => p(id) && p(id)[1] != null ? num(p(id)[1], 2) : 'sin memoria'),
+        ...orden.map(id => p(id) && p(id)[2] != null ? num(p(id)[2], 2) : '—')];
+    }));
 })();
 
 // 2. Entrenar el modelo de 50 millones
 (() => {
-  const fig = figuras[1], orden = ['asrn', 'asrn1', 'transformer', 'mamba', 'rwkv'];
+  const fig = figuras[1], orden = ['asrn', 'asrn1', 'transformer', 'mamba', 'rwkv'].filter(id => D.modelo.series[id]);
   lineas(fig, {
     aria: 'Piezas por segundo al entrenar contra el largo de cada texto',
     series: () => orden.map(id => ({ id, puntos: D.modelo.series[id].map(p => [p[0], p[1] / 1e3]) })),
@@ -1033,14 +1091,22 @@ const figuras = document.querySelectorAll('figure');
 '''
 
 
-def main():
-    D = juntar_datos()
+def main(argv=None):
+    global CARPETA_SVG
+    a = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    a.add_argument('--corrida', default=os.path.join(AQUI, 'corrida_5'),
+                   help='carpeta (o resultados.json) de una corrida completa del cuaderno grande')
+    a.add_argument('--salida', default=AQUI, help='donde quedan graficas/ y graficas.html')
+    o = a.parse_args(argv)
+    D = juntar_datos(o.corrida)
+    CARPETA_SVG = os.path.join(o.salida, 'graficas')
     for hacer in GRAFICAS_SVG:
         for tema in TEMAS:
             hacer(D, tema)
-    with open(os.path.join(AQUI, 'graficas.html'), 'w') as f:
+    with open(os.path.join(o.salida, 'graficas.html'), 'w') as f:
         f.write(pagina(D))
-    print(f'{len(GRAFICAS_SVG) * len(TEMAS)} graficas en {CARPETA_SVG} y la pagina en {os.path.join(AQUI, "graficas.html")}')
+    print(f'{len(GRAFICAS_SVG) * len(TEMAS)} graficas en {CARPETA_SVG} y la pagina en '
+          f'{os.path.join(o.salida, "graficas.html")}')
 
 
 if __name__ == '__main__':

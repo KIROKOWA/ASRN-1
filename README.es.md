@@ -2,7 +2,7 @@
 
 **Una capa de copia para modelos de lenguaje: con tablas de hash aprendidas encuentra dónde apareció antes el contexto actual y copia lo que vino después, con memoria proporcional al largo del texto.**
 
-[English version](README.md) · [Reporte técnico](ASRN_v89_Whitepaper.md) · Licencia: Apache 2.0
+[English version](README.md) · [Cómo funciona](docs/ARQUITECTURA.md) · [Reporte técnico](docs/ASRN_v89_Whitepaper.md) · [Resultados](resultados/LEEME.md) · Licencia: Apache 2.0
 
 ---
 
@@ -16,19 +16,65 @@ Un Transformer compara cada pieza de texto con todas las anteriores, y eso cuest
 4. **Intensidad de Hawkes y racha.** Una intensidad de Hawkes por grupo de palabras y un contador de racha de repetición le dicen a la puerta de copia *cuánto lleva* la cita actual. Su respuesta no monótona le permite aprender cuándo dejar de copiar.
 5. **Escaneo asociativo paralelo.** Todas las recurrencias anteriores se calculan con un escaneo par-impar: trabajo O(N), profundidad O(log N) y memoria O(N), estable en fp32 y bf16.
 
-El modelo completo apila bloques locales causales (convolución corta + capa densa) con capas ASRN entre ellos. No usa tabla de posiciones.
+El modelo completo apila bloques locales causales (convolución corta + capa densa) y pone **una capa ASRN cada dos
+bloques** (`largo_cada=2`, la forma por omisión). No usa tabla de posiciones.
 
 ![Dentro de una capa ASRN: dónde copiar (verde) y si conviene copiar (naranja)](docs/arquitectura_capa.svg)
 
-**[Cómo funciona, con todas las fórmulas →](ARQUITECTURA.md)**
+**[Cómo funciona, con todas las fórmulas →](docs/ARQUITECTURA.md)**
 
 **Complejidad, dicha con precisión:** la memoria es **O(N)**; el tiempo es **O(N log N)** por los ordenamientos de casilleros. Ambos están muy por debajo del O(N²) de la atención completa.
+
+## Resultados en una GPU A100
+
+ASRN contra un Transformer con FlashAttention y contra **Mamba-2** y **RWKV-7**, las otras capas de costo lineal.
+Mismos datos y mismo tamaño para todos, la mejor de dos tasas de aprendizaje y 3 semillas por modelo. Todos los números
+están en [`resultados/`](resultados/LEEME.md); **las gráficas interactivas** (pasar el ratón muestra cada número, la
+leyenda prende y apaga modelos) están en [`resultados/graficas.html`](resultados/graficas.html): descárgalo y ábrelo
+en el navegador.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="resultados/graficas/capa_tiempo_oscuro.svg">
+  <img alt="Tiempo de una capa contra el largo del texto: ASRN casi no crece; a 262 mil piezas tarda 60 ms y FlashAttention 1 485 ms" src="resultados/graficas/capa_tiempo_claro.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="resultados/graficas/modelo_velocidad_oscuro.svg">
+  <img alt="Piezas por segundo al entrenar un modelo de 50 millones: ASRN se mantiene en ~200 mil con cualquier largo; el Transformer baja de 232 mil a 96 mil" src="resultados/graficas/modelo_velocidad_claro.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="resultados/graficas/texto_perplejidad_oscuro.svg">
+  <img alt="Perplejidad en WikiText-103: RWKV-7 47.9, ASRN 57.0, Mamba-2 59.5, Transformer 64.3; con textos 4 veces más largos el Transformer sube a 123" src="resultados/graficas/texto_perplejidad_claro.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="resultados/graficas/copia_oscuro.svg">
+  <img alt="Aciertos al copiar de muy atrás: solo ASRN aprende y lo sigue haciendo con textos 4 y 16 veces más largos" src="resultados/graficas/copia_claro.svg">
+</picture>
+
+En corto:
+
+- **Textos largos, rápido.** Una capa ASRN tarda 60 ms con 262 mil piezas: 25 veces menos que FlashAttention, 3.6
+  menos que Mamba-2 y 9.2 menos que RWKV-7. Con textos cortos FlashAttention y Mamba-2 son más rápidas.
+- **Entrenar no se frena.** Un modelo de 50 millones entrena a ~200 mil piezas por segundo con textos de 1 mil o de
+  32 mil piezas. El Transformer es 1.16 veces más rápido con 1 024 piezas, empata con 4 096 y es 1.45 y 2.1 veces más
+  lento con 16 y 32 mil. Compilando los dos (PyTorch 2.14): ASRN 214 mil piezas/s, Transformer 272 mil con 1 024
+  piezas y 104 mil con 32 mil.
+- **Copia que generaliza.** Solo ASRN aprende a copiar de muy atrás: 99.97% con textos como los de entrenamiento y
+  99.3% con textos 4 veces más largos (con 16 veces, 77% ± 23: varía entre semillas). Transformer, Mamba-2 y RWKV-7
+  quedan al azar con textos más largos.
+- **Donde pierde.** RWKV-7 predice mejor el texto: perplejidad 47.9 contra 57.0 de ASRN (Mamba-2 59.5, Transformer
+  64.3). Con textos 4 veces más largos ASRN mejora a 53.1 y el Transformer se rompe (122.6).
+
+Cómo se aceleró (de 45 mil a 214 mil piezas/s) y por qué el Transformer sigue adelante con textos cortos:
+[`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md).
 
 ## Estado (octubre 2026)
 
 Es código de investigación. Separamos lo medido de lo que no se ha medido.
 
-**Confirmado con pruebas automáticas (63 pruebas, CPU):**
+**Confirmado con pruebas automáticas (62 pruebas, CPU):**
 - Misma función que las versiones anteriores: los modelos guardados con v85 y v87 cargan y dan la misma salida (salvo
   el redondeo de 32 bits, ~1e-7).
 - Checkpointing por niveles (`'asrn'` / `'todo'`): misma pérdida y mismos gradientes. La memoria guardada pasa de 631 MB a 175 MB y a 94 MB en un modelo de prueba (d=256, 8 capas, L=1024).
@@ -41,36 +87,27 @@ Es código de investigación. Separamos lo medido de lo que no se ha medido.
 - Tarea sintética de citas: la puerta aprende sola a cortar en el largo máximo de cita de los datos. La racha copiada más larga baja de 63 a 10–11 piezas con el muestreo por defecto, sin perillas al escribir.
 - −44% de memoria guardada por capa ASRN frente a v85, con la misma matemática.
 
-**Medido en una GPU A100 (detalle completo en [`resultados_gpu/`](resultados_gpu/LEEME.md)):**
+**Medido en GPU A100** (cinco corridas completas del cuaderno; [`resultados/`](resultados/LEEME.md)):
 - En GPU da lo mismo que en CPU, respeta la causalidad, entrena en bf16 y FSDP con NCCL da lo mismo repartido.
-- Copiar desde lejos (3 corridas, 9 semillas): ASRN acierta 99.9–100% y, con textos 4 veces más largos de los que
-  vio, 99.8% ± 0.3, 95.5% ± 7.7 y 99.9% ± 0.2. Con 16 veces varía entre semillas (de 30% a 99.8%; 90.9% ± 9.4 en la
-  última corrida). El Transformer del mismo tamaño no acierta nada con textos más largos.
-- WikiText-103 con los mismos datos (30 millones de piezas, ~44 millones de parámetros), en las 3 corridas:
-  perplejidad 56.8, 57.2 y 57.0 de ASRN contra 63.8, 63.4 y 63.4 del Transformer; con textos 4 veces más largos, ~53
-  contra ~121–128. ASRN tarda **1.45 veces más** (4.0 contra 2.8 minutos; antes de acelerarlo, 12.7 minutos); a
-  igual tiempo de cómputo no se ha medido.
-- Velocidad (después de acelerarlo con kernels Triton, [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md)): un modelo de 50
-  millones entrena a ~162 mil piezas por segundo con cualquier largo de texto, 4.6 veces más que al principio.
-  **Es más rápido que el Transformer desde 16 mil piezas** (1.18 veces con 16 mil, 1.68 con 32 mil) y más lento con
-  textos cortos (1.24 veces con 4 mil, 1.41 con mil). Una capa sola es 20 veces más rápida que FlashAttention con 262
-  mil piezas (A100 de 80 GB). Compilando por partes (`compilar='partes'`, PyTorch 2.14) entrena a ~183 mil piezas por
-  segundo; el Transformer compilado también gana, así que la comparación queda igual: ASRN 1.20 y 1.76 veces más
-  rápido con 16 y 32 mil piezas, 1.26 y 1.45 veces más lento con 4 mil y mil.
-- Una capa ASRN cada dos bloques (`largo_cada=2`, mismos parámetros) aprende igual (WikiText 57.06 contra 56.97; la
-  copia a larga distancia se mantiene) y entrena 16–18% más rápido: es la forma recomendada
-  ([`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md), sección 5f).
-- **Contra Mamba-2 y RWKV-7** (los otros modelos de costo lineal, `rivales_lineales.py`; mismos datos y tamaño, 3
-  semillas; [`resultados_gpu/`](resultados_gpu/LEEME.md), quinta corrida):
-  - **RWKV-7 predice mejor el texto**: perplejidad 47.9 contra 56.5 de ASRN en WikiText-103 (Mamba-2 59.5,
-    Transformer 64.3).
-  - **Solo ASRN copia desde lejos**: 100% con 1 024 piezas y 99.6% con 4 096; Mamba-2 y RWKV-7, 0.2% y 2.4% (al azar).
-  - **Con textos muy largos, la capa ASRN es la más rápida**: 60 ms con 262 mil piezas, contra 216 de Mamba-2, 547 de
-    RWKV-7 y 1 485 de FlashAttention. Con textos cortos, Mamba-2 y la atención son más rápidas.
+- Una capa ASRN cada dos bloques (`largo_cada=2`) tiene casi los mismos parámetros, aprende igual (WikiText 57.0
+  contra 56.5, dentro de la variación entre semillas; la copia se mantiene) y entrena 13–18% más rápido. Por eso es
+  la forma por omisión desde octubre de 2026; `largo_cada=1` da la forma de antes.
+- Bloques locales: cambiar la convolución por una memoria que se desvanece (`mezcla='memoria'`) baja la perplejidad
+  5.7% pero rompe la copia con textos más largos (35% a 4 veces). La convolución sigue por omisión.
 
-**Sin probar todavía:** varias GPUs, modelos grandes, comparación a igual tiempo de cómputo, Long Range Arena y las
-curvas de escalado. Mamba-2 y RWKV-7 son reimplementaciones (no los modelos oficiales entrenados) y su velocidad de
-entrenamiento aquí no representa a sus versiones optimizadas.
+**Sin probar todavía:** varias GPUs, modelos grandes (el [kit para entrenar uno de 100 millones](entrenar_100m/LEEME.md)
+está listo, pero no se ha corrido), comparación a igual tiempo de cómputo, Long Range Arena y las curvas de escalado.
+Mamba-2 y RWKV-7 son reimplementaciones (no los modelos oficiales entrenados) y su velocidad de entrenamiento aquí no
+representa a sus versiones optimizadas.
+
+## Entrenar un ASRN de 100 millones
+
+[`entrenar_100m/`](entrenar_100m/LEEME.md) tiene todo para entrenar desde cero un ASRN de **103.5 millones de
+parámetros** (12 capas de ancho 768, como GPT-2 small) en Google Colab con **FineWeb** de Hugging Face: baja y
+tokeniza los datos, entrena con ~2 mil millones de piezas, guarda en Google Drive cada 100 pasos y sigue solo si Colab
+se desconecta, y al final dibuja las curvas, mide la perplejidad y escribe texto de ejemplo. Unas 5–7 horas en una A100.
+
+[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/entrenar_100m/entrenar_asrn_100m.ipynb)
 
 ## El tamaño que quieras
 
@@ -80,7 +117,7 @@ Pide el número de parámetros que quieras y el código arma la configuración:
 import asrn_v89 as asrn
 
 cfg = asrn.ConfigASRN.para_parametros('50m', V=32000)       # también '3k', '1.5b', 7e9 ...
-print(cfg.d, cfg.n_capas, cfg.contar_parametros())          # 576 9 48785808 (conteo exacto, sin gastar memoria)
+print(cfg.d, cfg.n_capas, cfg.contar_parametros())          # 600 9 48623832 (conteo exacto, sin gastar memoria)
 
 cfg = asrn.ConfigASRN.para_parametros('50m', V=32000, n_capas=12)   # fija lo que quieras; lo demás se adapta
 ```
@@ -108,9 +145,8 @@ Necesita PyTorch 2.9 o más nuevo y NumPy (lo usa el guardado con el modelo repa
 PyTorch 2.14 y con 2.9 (donde la prueba de `torch.compile` se salta); con 2.6 a 2.8 fallan las de FSDP.
 `torch.compile` es opcional y necesita PyTorch 2.14 (de 2.6 a 2.13 falla o se cae con este modelo). Lo más rápido
 en GPU es compilar por partes (`compilar='partes'`, `--compilar`, o `asrn.compilar_partes(modelo)`): los bloques
-locales y las partes chicas de cada capa, dejando los kernels Triton de la capa; en una A100 eso solo, en las capas,
-bajó el paso de entrenamiento 15%. `compilar=True` (`--compilar todo`) compila el modelo entero y deja de usar los
-kernels Triton.
+locales y las partes chicas de cada capa, dejando los kernels Triton de la capa; en una A100 sube la velocidad de
+entrenamiento ~25%. `compilar=True` (`--compilar todo`) compila el modelo entero y deja de usar los kernels Triton.
 
 ## Uso rápido
 
@@ -144,45 +180,46 @@ python asrn_v89.py --datos piezas.bin --reanudar modelo.pt --guardar modelo.pt
 Formatos de datos: `.pt` (tensor 1D), `.bin` o `.u16` (uint16 crudo), `.i32` o `.u32` (int32 crudo).
 
 Se reanuda desde el archivo de `--guardar` (trae el estado del optimizador y el paso). El archivo `.mejor.pt` (la mejor
-pérdida de validación) trae solo los pesos: se abre con `cargar()`.
+pérdida de validación) trae solo los pesos: se abre con `cargar()`. `--largo_cada 1` da una capa ASRN por bloque (la
+forma de antes) y `--mezcla memoria` cambia la convolución de los bloques locales por la memoria.
 
 ## Pruebas
 
 ```bash
-python test_asrn_v89.py            # las 60 (de 2 a 4 minutos en CPU)
-python test_asrn_v89.py fsdp       # solo las que tienen "fsdp" en el nombre
-python verificar_gpu_v89.py        # 7 comprobaciones en GPU: bf16, memoria del checkpoint, FSDP con NCCL,
-                                   #   torch.compile, GPU = CPU, causalidad, escribir paso a paso
+python pruebas/test_asrn_v89.py            # las 62 (de 2 a 4 minutos en CPU)
+python pruebas/test_asrn_v89.py fsdp       # solo las que tienen "fsdp" en el nombre
+python pruebas/verificar_gpu_v89.py        # 7 comprobaciones en GPU: bf16, memoria del checkpoint, FSDP con NCCL,
+                                           #   torch.compile, GPU = CPU, causalidad, escribir paso a paso
 ```
 
-**En una GPU (Google Colab, A100):** abre `pruebas_gpu_a100.ipynb` en Colab y elige *Entorno de ejecución → Ejecutar
-todas*. Corre las pruebas y las comprobaciones de GPU, mide memoria y tiempo frente a la atención (con FlashAttention y
-la ingenua de N×N), entrena ASRN y un Transformer del mismo tamaño en una tarea de copia a larga distancia y en
-WikiText-103 (dos tasas de aprendizaje por modelo; la mejor se repite con 3 semillas y se informa el promedio ± la
-desviación), y guarda todos los números y gráficas en `resultados_gpu.zip`.
+**En una GPU (Google Colab, A100):** abre [`experimentos/pruebas_gpu_a100.ipynb`](experimentos/pruebas_gpu_a100.ipynb)
+en Colab y elige *Entorno de ejecución → Ejecutar todas*. Corre las pruebas y las comprobaciones de GPU, mide memoria y
+tiempo frente a la atención (FlashAttention y la ingenua de N×N), Mamba-2 y RWKV-7, entrena todos los modelos del mismo
+tamaño en una tarea de copia a larga distancia y en WikiText-103 (dos tasas de aprendizaje por modelo; la mejor se
+repite con 3 semillas y se informa el promedio ± la desviación), y guarda todos los números y gráficas en
+`resultados_gpu.zip`, con la página interactiva `graficas.html` de esa corrida. Para que las gráficas del repositorio
+usen una corrida nueva: descomprímela en `resultados/corrida_N/` y corre
+`python resultados/hacer_graficas.py --corrida resultados/corrida_N`.
 
-[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/pruebas_gpu_a100.ipynb)
+[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/pruebas_gpu_a100.ipynb)
 
-**Velocidad:** `medir_velocidad_a100.ipynb` (unos 10 minutos en una A100) compara la versión actual de la capa con la
-anterior en la misma sesión y muestra dónde se va el tiempo. Por qué ASRN entrena más lento que un Transformer y el
-plan para acelerarlo: [`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md).
+**Velocidad:** [`experimentos/medir_velocidad_a100.ipynb`](experimentos/medir_velocidad_a100.ipynb) (unos 10 minutos en
+una A100) compara la versión actual de la capa con la anterior en la misma sesión y muestra dónde se va el tiempo.
 
-## Archivos
+## Cómo está organizado
 
-| Archivo | Contenido |
-|---|---|
-| `asrn_v89.py` | La capa, el modelo, la configuración, entrenar, escribir, FSDP y la línea de comandos |
-| `test_asrn_v89.py` | Pruebas |
-| `verificar_gpu_v89.py` | Verificación en GPU |
-| `medir_velocidad_v89.py`, `medir_velocidad_a100.ipynb` | Velocidad en GPU: antes y ahora, y dónde se va el tiempo |
-| `rivales_lineales.py` | Mamba-2 y RWKV-7 (con los kernels Triton de flash-linear-attention): los rivales de costo lineal en las pruebas de GPU |
-| `pruebas_gpu_a100.ipynb` | Cuaderno para Google Colab: comprobaciones en GPU, comparación con un Transformer, copia a larga distancia y WikiText-103 |
-| `ARQUITECTURA.md`, `docs/` | Cómo funciona: diagramas y todas las fórmulas de la capa; velocidad en `docs/RENDIMIENTO.md` |
-| `ASRN_v89_Whitepaper.md` | Reporte técnico: matemática, análisis de memoria, experimentos, limitaciones |
-| `experimento_cita_v87.py` | Experimento sintético de citas |
-| `versiones_anteriores/` | v85 y v87, solo para que las pruebas y el experimento de citas puedan comparar (no son para usar) |
-| `resultados_gpu/` | Resultados de una corrida del cuaderno en una A100: resumen, tablas, gráficas y el cuaderno ejecutado |
-| `acantilado_racha.png` | Figura 1 del reporte técnico |
+```
+asrn_v89.py           todo ASRN en un archivo: la capa, el modelo, la configuración, entrenar, escribir, FSDP y la
+                      línea de comandos
+requirements.txt      torch y numpy
+docs/                 cómo funciona (ARQUITECTURA.md), el reporte técnico, la velocidad (RENDIMIENTO.md) y los diagramas
+resultados/           las corridas en A100 (resultados.json), las gráficas (SVG y la página interactiva) y su resumen
+entrenar_100m/        todo para entrenar un ASRN de 103 millones con FineWeb en Colab
+experimentos/         los cuadernos de Colab (pruebas en GPU, velocidad), Mamba-2 y RWKV-7 (rivales_lineales.py) y el
+  fuentes/            experimento de citas; en fuentes/, los programas que arman los cuadernos
+pruebas/              las pruebas automáticas y la verificación en GPU
+  versiones_anteriores/   v85 y v87, solo para que las pruebas y el experimento de citas puedan comparar
+```
 
 ## Limitaciones conocidas
 
@@ -206,9 +243,9 @@ Anthropic), trabajando bajo su dirección a lo largo de todas las versiones de A
 investigación: proponer las ideas, decidir los experimentos y juzgar los resultados.
 
 Por eso, todo lo que afirma este repositorio está respaldado por algo que se puede correr: las pruebas automáticas
-(`python test_asrn_v89.py`), el experimento de citas (`experimento_cita_v87.py`) y la verificación en GPU
-(`verificar_gpu_v89.py`). Lo que no se ha medido está marcado como sin probar. Si encuentras algo que no se cumple,
-abre un *issue* en GitHub.
+(`python pruebas/test_asrn_v89.py`), el experimento de citas (`experimentos/experimento_cita_v87.py`), la verificación
+en GPU (`pruebas/verificar_gpu_v89.py`) y los cuadernos de Colab. Lo que no se ha medido está marcado como sin probar.
+Si encuentras algo que no se cumple, abre un *issue* en GitHub.
 
 ## Cómo citar
 

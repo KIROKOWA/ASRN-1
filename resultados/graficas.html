@@ -118,7 +118,7 @@ a { color: var(--enlace); }
     <p class="entrada">ASRN es una capa de lenguaje lineal: su costo crece igual que el largo del texto, no al cuadrado
       como la atención. Aquí está lo que mide en una GPU A100 contra un Transformer con FlashAttention y contra
       Mamba-2 y RWKV-7, las otras capas lineales.</p>
-    <div class="ficha"><span>Corrida del 2026-10-05</span><span>GPU A100, bf16</span><span>3 semillas por modelo</span>
+    <div class="ficha"><span>Corrida del 2026-10-05</span><span>A100 de 80 GB, PyTorch 2.11.0, bf16</span><span>3 semillas por modelo</span>
       <span>ASRN (cada 2): una capa ASRN cada dos bloques locales, la forma por omisión</span></div>
   </header>
 
@@ -139,7 +139,7 @@ a { color: var(--enlace); }
   </nav>
 
   <section id="capa">
-    <h2>Una capa sola, de 1 mil a 262 mil piezas</h2>
+    <h2>Una capa sola, de 1 024 a 262 144 piezas</h2>
     <p>Tiempo de ida y vuelta (calcular y aprender) de una sola capa, con un texto cada vez más largo. La atención
       crece al cuadrado; las capas lineales, en línea recta. En escala logarítmica, una recta más plana es mejor.</p>
     <figure>
@@ -152,8 +152,8 @@ a { color: var(--enlace); }
       </div>
       <div class="titulo-eje" data-titulo-y></div>
       <div class="lienzo"></div>
-      <figcaption>Ancho 512, 8 cabezas, lote 1, bf16. La atención ingenua (la matriz N×N completa) se queda sin
-        memoria desde 32 768 piezas. Toca un nombre de la leyenda para quitarlo o ponerlo.</figcaption>
+      <figcaption>Ancho 512, 8 cabezas, lote 1, bf16, A100 de 80 GB, PyTorch 2.11.0. La atención ingenua (la matriz N×N completa) se queda sin memoria desde 32 768 piezas. Toca un nombre de la leyenda
+        para quitarlo o ponerlo.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
@@ -166,8 +166,7 @@ a { color: var(--enlace); }
       <div class="controles"><div class="leyenda" data-leyenda></div></div>
       <div class="titulo-eje">miles de piezas por segundo (más alto es mejor)</div>
       <div class="lienzo"></div>
-      <figcaption>32 768 piezas por paso (lote × largo), bf16, sin compilar, A100 de 80 GB. ASRN (cada 1) es la forma
-        de antes: una capa ASRN por bloque.</figcaption>
+      <figcaption>32 768 piezas por paso (lote × largo), bf16, sin compilar, A100 de 80 GB, PyTorch 2.11.0. ASRN (cada 1) es la forma de antes: una capa ASRN por bloque.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
@@ -178,8 +177,8 @@ a { color: var(--enlace); }
       tipo de número, una capa ASRN cada dos bloques y <code>torch.compile</code> por partes.</p>
     <figure>
       <div class="lienzo"></div>
-      <figcaption>Modelo de 50 millones, textos de 1 024 piezas, lote 32, bf16, A100 de 40 GB con PyTorch 2.14
-        (compilar necesita 2.14).</figcaption>
+      <figcaption>Modelo de 50 millones, textos de 1 024 piezas, lote 32, bf16, A100 de 40 GB, PyTorch 2.14.1 (compilar necesita
+        PyTorch 2.14).</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
@@ -187,23 +186,24 @@ a { color: var(--enlace); }
   <section id="texto">
     <h2>Calidad del texto</h2>
     <p>Perplejidad en WikiText-103: qué tan sorprendido está el modelo con la siguiente palabra (más bajo es mejor).
-      Se entrena con textos de 1 024 piezas y se mide también con textos 4 veces más largos.</p>
+      Se entrena con textos de 1 024 piezas y se mide también con textos 4 veces más largos.</p>
     <figure>
       <div class="lienzo"></div>
-      <figcaption>Modelos de ~45 millones, 30 millones de piezas, la mejor de dos tasas de aprendizaje. Punto: media
-        de 3 semillas; raya: ± una desviación.</figcaption>
+      <figcaption>Modelos de ~45 millones, 30 millones de piezas, la mejor de dos tasas de
+        aprendizaje. Punto: media de 3 semillas; raya: ± una desviación.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
 
   <section id="copia">
     <h2>Copiar de muy atrás</h2>
-    <p>Una prueba de memoria: el modelo ve una secuencia, después la tiene que repetir. Aprende con textos de 1 024
-      piezas y se prueba con textos 4 y 16 veces más largos, que nunca vio.</p>
+    <p>Una prueba de memoria: el modelo ve una secuencia, después la tiene que repetir. Aprende con textos de
+      1 024 piezas y se prueba con textos 4 y 16 veces más largos, que nunca vio.</p>
     <figure>
       <div class="lienzo"></div>
-      <figcaption>Aciertos al copiar; modelos de ~3 millones, 2 000 pasos, media de 3 semillas. "Solo bloques
-        locales" es ASRN sin sus capas ASRN: muestra que la copia viene de ellas.</figcaption>
+      <figcaption>Aciertos al copiar; modelos de ~3 millones, 2 000 pasos, media de
+        3 semillas. "Solo bloques locales" es ASRN sin sus capas ASRN: muestra que la copia viene de
+        ellas.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
@@ -215,8 +215,8 @@ a { color: var(--enlace); }
       opción (<code>mezcla='memoria'</code>).</p>
     <figure>
       <div class="lienzo"></div>
-      <figcaption>Modelos de 49 millones, una semilla, tasa 3e-3. "Por canal" y "puerta" se quitaron del código
-        después de esta medición.</figcaption>
+      <figcaption>Modelos de ~44 millones, una semilla, tasa 3e-3, A100 de 80 GB, PyTorch 2.11.0. "Por canal" y
+        "puerta" se quitaron del código después de esta medición.</figcaption>
       <details><summary>Ver los números</summary><div class="tabla"></div></details>
     </figure>
   </section>
@@ -229,7 +229,7 @@ a { color: var(--enlace); }
 </div>
 
 <script>
-const D = {"entidades":{"asrn":{"nombre":"ASRN (cada 2)","color":"azul","guion":false},"asrn1":{"nombre":"ASRN (cada 1)","color":"azul_suave","guion":true},"capa":{"nombre":"Capa ASRN","color":"azul","guion":false},"transformer":{"nombre":"Transformer","color":"naranja","guion":false},"flash":{"nombre":"Atención (FlashAttention)","color":"naranja","guion":false},"mamba":{"nombre":"Mamba-2","color":"aqua","guion":false},"rwkv":{"nombre":"RWKV-7","color":"amarillo","guion":false},"ingenua":{"nombre":"Atención ingenua (N×N)","color":"magenta","guion":false},"locales":{"nombre":"Solo bloques locales","color":"gris","guion":false},"antes":{"nombre":"ASRN antes de acelerar","color":"gris","guion":false}},"capa":{"series":{"capa":[[1024,11.12279199992372,0.04261632],[2048,11.132936000194604,0.08432384],[4096,11.244520999980523,0.165641728],[8192,11.436623999998119,0.326835712],[16384,11.47455499994976,0.648569344],[32768,12.84686100007093,1.294787072],[65536,16.879152999990765,2.588533248],[131072,30.457163000164655,5.173273088],[262144,59.71333399998002,10.344980992]],"flash":[[1024,1.5428650001467759,0.018655232],[2048,1.5488980000100128,0.034228224],[4096,1.8310010000277543,0.065964032],[8192,3.244555000037508,0.129042432],[16384,7.794651000040176,0.255461376],[32768,25.92598299997917,0.508299264],[65536,96.31067899999834,1.01397504],[131072,375.79978600001596,2.025326592],[262144,1484.6718859998873,4.048553984]],"ingenua":[[1024,2.1364290000747133,0.148120576],[2048,2.964864999967176,0.562709504],[4096,10.323925999955463,2.204664832],[8192,37.850618999982544,8.735228928],[16384,142.1389500001169,34.781922304],[32768,null,null]],"mamba":[[1024,5.063438999968639,0.054709248],[2048,4.998083000145925,0.105053184],[4096,5.039537999891763,0.20665856],[8192,5.602253000006385,0.4071168],[16384,9.218009000051097,0.80980224],[32768,17.53104199997324,1.616419328],[65536,37.13510700004008,3.22611456],[131072,90.40113600008226,6.44786432],[262144,215.92746299984356,12.89136384]],"rwkv":[[1024,9.05812800010608,0.084786176],[2048,8.925032999968607,0.166288384],[4096,11.3587359999201,0.328768512],[8192,19.60223500009306,0.654121984],[16384,36.78296600014619,1.305222144],[32768,72.13223100006871,2.607029248],[65536,138.54487300000073,5.211298816],[131072,274.4710760000544,10.418658304],[262144,546.7841439999575,20.834163712]]},"sin_memoria":{"ingenua":32768},"d":512,"cabezas":8,"entorno":"A100 de 80 GB, PyTorch 2.11.0"},"modelo":{"series":{"asrn1":[[1024,176422.601044574,22.94124288],[4096,175931.78640151097,22.941571584],[16384,174581.87340300658,22.941455872],[32768,174739.93929104725,22.945916416]],"transformer":[[1024,231544.55367195452,22.241703936],[4096,202325.27234128313,22.247995392],[16384,137311.68749457746,22.279215104],[32768,96203.72830545927,22.309206016]],"asrn":[[1024,200258.16974228955,22.117093888],[4096,201489.25326168168,22.117195776],[16384,199225.43693948243,22.115600896],[32768,199929.6841542215,22.118854144]],"mamba":[[1024,94806.38511171516,34.051815936],[4096,94054.43019543913,34.052619264],[16384,92263.94499294246,34.052481024],[32768,90770.52966332258,34.052457984]],"rwkv":[[1024,53048.16585506459,31.858427904],[4096,52806.79466936904,31.861508096],[16384,51447.41495941607,31.861508096],[32768,49761.86514711447,31.861508096]]},"parametros":{"asrn1":49228176,"transformer":50767488,"asrn":49478250,"mamba":50118954,"rwkv":49107456},"piezas_por_paso":32768,"entorno":"A100 de 80 GB, PyTorch 2.11.0"},"historia":{"filas":[["antes","Antes de acelerar (v89 original)",44878.58288949551],["asrn1","Cada 1",147547.5122869987],["asrn1","Cada 1, compilado",184982.39339408375],["asrn","Cada 2 (por omisión)",171235.1638432505],["asrn","Cada 2, compilado",214535.6899482341],["transformer","Transformer",207572.94491673453],["transformer","Transformer, compilado",271581.84498207737]],"entorno":"A100 de 40 GB, PyTorch 2.14.1"},"texto":{"resumen":{"asrn1":{"1024":[56.48233407779793,0.8626881068961829],"4096":[52.460096451691385,0.9070562702596181]},"transformer":{"1024":[64.26196150054206,1.2346606547983712],"4096":[122.63343331024514,2.459371538454398]},"asrn":{"1024":[57.01853814497359,0.3237608447023565],"4096":[53.060792852369964,0.3599774400617273]},"mamba":{"1024":[59.46335930078037,0.499988448931324],"4096":[58.3405189420713,0.599911019199046]},"rwkv":{"1024":[47.865766103343994,0.1474154089912845],"4096":[45.832447124400275,0.10987825357603674]}},"semillas":3,"piezas":30000000,"fuente":"WikiText-103 (tokenizador GPT-2)","largo":1024},"copia":{"resumen":{"asrn1":{"1024":[0.9998369210697978,7.0615248188553e-05],"4096":[0.9955626119524508,0.007474807525065643],"16384":[0.7994775770154234,0.33359670232797994]},"transformer":{"1024":[0.7076402478799739,0.47282858637677233],"4096":[0.0018624816805080605,3.053248656570591e-05],"16384":[0.0018846905139787572,0.00011845451330927253]},"locales":{"1024":[0.0019569471624266144,0.000533133432429143],"4096":[0.0019337241491613744,0.00024679115072834517],"16384":[0.002022036381394213,9.251278577846217e-05]},"asrn":{"1024":[0.9996738421395955,0.00025460689817344344],"4096":[0.9927027357107963,0.00792275373877956],"16384":[0.7694547877752004,0.22946727329486435]},"mamba":{"1024":[0.002364644487932159,0.0004943067373198851],"4096":[0.002025321608858492,0.0001840410898064762],"16384":[0.0019584503316648354,8.909310975530557e-05]},"rwkv":{"1024":[0.024135681669928244,0.021394089537951414],"4096":[0.002462953916300277,0.00045934229345370286],"16384":[0.0018389085581736052,0.00011845451330927253]}},"semillas":3,"largo":1024,"pasos":2000},"bloques":{"filas":[{"id":"capa","nombre":"Convolución (por omisión)","sigue":true,"texto":{"1024":[56.23810455025735,0.0],"4096":[52.321021956794205,0.0]},"copia":{"1024":[0.9998776908023483,0.0],"4096":[0.9997862725940401,0.0],"16384":[0.9921178732755463,0.0]}},{"id":"locales","nombre":"Memoria","sigue":true,"texto":{"1024":[53.06412927204519,0.0],"4096":[49.206907122041514,0.0]},"copia":{"1024":[0.9997553816046967,0.0],"4096":[0.3537493893502687,0.0],"16384":[0.027018984251007204,0.0]}},{"id":"locales","nombre":"Memoria + puerta","sigue":false,"texto":{"1024":[53.95605865397725,0.0],"4096":[50.06319372694119,0.0]},"copia":{"1024":[0.9997553816046967,0.0],"4096":[0.6257022471910112,0.0],"16384":[0.20362287876938104,0.0]}},{"id":"locales","nombre":"Convolución por canal","sigue":false,"texto":{"1024":[56.02902190496752,0.0],"4096":[52.01549207021132,0.0]},"copia":{"1024":[1.0,0.0],"4096":[0.9961834391792868,0.0],"16384":[0.7687248199243072,0.0]}},{"id":"locales","nombre":"Por canal + puerta","sigue":false,"texto":{"1024":[58.73901576568258,0.0],"4096":[54.64889386945765,0.0]},"copia":{"1024":[0.9987769080234834,0.0],"4096":[0.868038593063019,0.0],"16384":[0.23760835062873886,0.0]}}],"entorno":"A100 de 80 GB, PyTorch 2.11.0"},"fecha":"2026-10-05"};
+const D = {"entidades":{"asrn":{"nombre":"ASRN (cada 2)","color":"azul","guion":false},"asrn1":{"nombre":"ASRN (cada 1)","color":"azul_suave","guion":true},"capa":{"nombre":"Capa ASRN","color":"azul","guion":false},"transformer":{"nombre":"Transformer","color":"naranja","guion":false},"flash":{"nombre":"Atención (FlashAttention)","color":"naranja","guion":false},"mamba":{"nombre":"Mamba-2","color":"aqua","guion":false},"rwkv":{"nombre":"RWKV-7","color":"amarillo","guion":false},"ingenua":{"nombre":"Atención ingenua (N×N)","color":"magenta","guion":false},"locales":{"nombre":"Solo bloques locales","color":"gris","guion":false},"antes":{"nombre":"ASRN antes de acelerar","color":"gris","guion":false}},"capa":{"series":{"capa":[[1024,11.12279199992372,0.04261632],[2048,11.132936000194604,0.08432384],[4096,11.244520999980523,0.165641728],[8192,11.436623999998119,0.326835712],[16384,11.47455499994976,0.648569344],[32768,12.84686100007093,1.294787072],[65536,16.879152999990765,2.588533248],[131072,30.457163000164655,5.173273088],[262144,59.71333399998002,10.344980992]],"flash":[[1024,1.5428650001467759,0.018655232],[2048,1.5488980000100128,0.034228224],[4096,1.8310010000277543,0.065964032],[8192,3.244555000037508,0.129042432],[16384,7.794651000040176,0.255461376],[32768,25.92598299997917,0.508299264],[65536,96.31067899999834,1.01397504],[131072,375.79978600001596,2.025326592],[262144,1484.6718859998873,4.048553984]],"ingenua":[[1024,2.1364290000747133,0.148120576],[2048,2.964864999967176,0.562709504],[4096,10.323925999955463,2.204664832],[8192,37.850618999982544,8.735228928],[16384,142.1389500001169,34.781922304],[32768,null,null]],"mamba":[[1024,5.063438999968639,0.054709248],[2048,4.998083000145925,0.105053184],[4096,5.039537999891763,0.20665856],[8192,5.602253000006385,0.4071168],[16384,9.218009000051097,0.80980224],[32768,17.53104199997324,1.616419328],[65536,37.13510700004008,3.22611456],[131072,90.40113600008226,6.44786432],[262144,215.92746299984356,12.89136384]],"rwkv":[[1024,9.05812800010608,0.084786176],[2048,8.925032999968607,0.166288384],[4096,11.3587359999201,0.328768512],[8192,19.60223500009306,0.654121984],[16384,36.78296600014619,1.305222144],[32768,72.13223100006871,2.607029248],[65536,138.54487300000073,5.211298816],[131072,274.4710760000544,10.418658304],[262144,546.7841439999575,20.834163712]]},"sin_memoria":{"ingenua":32768},"d":512,"cabezas":8,"entorno":"A100 de 80 GB, PyTorch 2.11.0"},"modelo":{"series":{"asrn1":[[1024,176422.601044574,22.94124288],[4096,175931.78640151097,22.941571584],[16384,174581.87340300658,22.941455872],[32768,174739.93929104725,22.945916416]],"transformer":[[1024,231544.55367195452,22.241703936],[4096,202325.27234128313,22.247995392],[16384,137311.68749457746,22.279215104],[32768,96203.72830545927,22.309206016]],"asrn":[[1024,200258.16974228955,22.117093888],[4096,201489.25326168168,22.117195776],[16384,199225.43693948243,22.115600896],[32768,199929.6841542215,22.118854144]],"mamba":[[1024,94806.38511171516,34.051815936],[4096,94054.43019543913,34.052619264],[16384,92263.94499294246,34.052481024],[32768,90770.52966332258,34.052457984]],"rwkv":[[1024,53048.16585506459,31.858427904],[4096,52806.79466936904,31.861508096],[16384,51447.41495941607,31.861508096],[32768,49761.86514711447,31.861508096]]},"parametros":{"asrn1":49228176,"transformer":50767488,"asrn":49478250,"mamba":50118954,"rwkv":49107456},"piezas_por_paso":32768,"entorno":"A100 de 80 GB, PyTorch 2.11.0"},"historia":{"filas":[["antes","Antes de acelerar (v89 original)",44878.58288949551],["asrn1","Cada 1",147547.5122869987],["asrn1","Cada 1, compilado",184982.39339408375],["asrn","Cada 2 (por omisión)",171235.1638432505],["asrn","Cada 2, compilado",214535.6899482341],["transformer","Transformer",207572.94491673453],["transformer","Transformer, compilado",271581.84498207737]],"entorno":"A100 de 40 GB, PyTorch 2.14.1"},"texto":{"resumen":{"asrn1":{"1024":[56.48233407779793,0.8626881068961829],"4096":[52.460096451691385,0.9070562702596181]},"transformer":{"1024":[64.26196150054206,1.2346606547983712],"4096":[122.63343331024514,2.459371538454398]},"asrn":{"1024":[57.01853814497359,0.3237608447023565],"4096":[53.060792852369964,0.3599774400617273]},"mamba":{"1024":[59.46335930078037,0.499988448931324],"4096":[58.3405189420713,0.599911019199046]},"rwkv":{"1024":[47.865766103343994,0.1474154089912845],"4096":[45.832447124400275,0.10987825357603674]}},"semillas":3,"piezas":30000000,"fuente":"WikiText-103 (tokenizador GPT-2)","largo":1024,"millones":45},"copia":{"resumen":{"asrn1":{"1024":[0.9998369210697978,7.0615248188553e-05],"4096":[0.9955626119524508,0.007474807525065643],"16384":[0.7994775770154234,0.33359670232797994]},"transformer":{"1024":[0.7076402478799739,0.47282858637677233],"4096":[0.0018624816805080605,3.053248656570591e-05],"16384":[0.0018846905139787572,0.00011845451330927253]},"locales":{"1024":[0.0019569471624266144,0.000533133432429143],"4096":[0.0019337241491613744,0.00024679115072834517],"16384":[0.002022036381394213,9.251278577846217e-05]},"asrn":{"1024":[0.9996738421395955,0.00025460689817344344],"4096":[0.9927027357107963,0.00792275373877956],"16384":[0.7694547877752004,0.22946727329486435]},"mamba":{"1024":[0.002364644487932159,0.0004943067373198851],"4096":[0.002025321608858492,0.0001840410898064762],"16384":[0.0019584503316648354,8.909310975530557e-05]},"rwkv":{"1024":[0.024135681669928244,0.021394089537951414],"4096":[0.002462953916300277,0.00045934229345370286],"16384":[0.0018389085581736052,0.00011845451330927253]}},"semillas":3,"largo":1024,"pasos":2000,"millones":3},"bloques":{"filas":[{"id":"capa","nombre":"Convolución (por omisión)","sigue":true,"texto":{"1024":[56.23810455025735,0.0],"4096":[52.321021956794205,0.0]},"copia":{"1024":[0.9998776908023483,0.0],"4096":[0.9997862725940401,0.0],"16384":[0.9921178732755463,0.0]}},{"id":"locales","nombre":"Memoria","sigue":true,"texto":{"1024":[53.06412927204519,0.0],"4096":[49.206907122041514,0.0]},"copia":{"1024":[0.9997553816046967,0.0],"4096":[0.3537493893502687,0.0],"16384":[0.027018984251007204,0.0]}},{"id":"locales","nombre":"Memoria + puerta","sigue":false,"texto":{"1024":[53.95605865397725,0.0],"4096":[50.06319372694119,0.0]},"copia":{"1024":[0.9997553816046967,0.0],"4096":[0.6257022471910112,0.0],"16384":[0.20362287876938104,0.0]}},{"id":"locales","nombre":"Convolución por canal","sigue":false,"texto":{"1024":[56.02902190496752,0.0],"4096":[52.01549207021132,0.0]},"copia":{"1024":[1.0,0.0],"4096":[0.9961834391792868,0.0],"16384":[0.7687248199243072,0.0]}},{"id":"locales","nombre":"Por canal + puerta","sigue":false,"texto":{"1024":[58.73901576568258,0.0],"4096":[54.64889386945765,0.0]},"copia":{"1024":[0.9987769080234834,0.0],"4096":[0.868038593063019,0.0],"16384":[0.23760835062873886,0.0]}}],"entorno":"A100 de 80 GB, PyTorch 2.11.0","semillas":1,"millones":44},"fecha":"2026-10-05","entorno":"A100 de 80 GB, PyTorch 2.11.0"};
 const NS = 'http://www.w3.org/2000/svg';
 const ES = 'es-MX';
 
@@ -463,7 +463,7 @@ const figuras = document.querySelectorAll('figure');
 
 // 1. Una capa sola: tiempo o memoria
 (() => {
-  const fig = figuras[0], orden = ['capa', 'flash', 'mamba', 'rwkv', 'ingenua'];
+  const fig = figuras[0], orden = ['capa', 'flash', 'mamba', 'rwkv', 'ingenua'].filter(id => D.capa.series[id]);
   let medida = 1;
   const titulos = { 1: 'milisegundos por ida y vuelta (escala logarítmica; más bajo es mejor)', 2: 'GB de memoria de la GPU (escala logarítmica; más bajo es mejor)' };
   const sm = D.capa.sin_memoria;
@@ -485,13 +485,16 @@ const figuras = document.querySelectorAll('figure');
   }));
   const largos = D.capa.series.capa.map(p => p[0]);
   tabla(fig.querySelector('.tabla'), ['Largo', ...orden.map(id => ent(id).nombre + ' (ms)'), ...orden.map(id => ent(id).nombre + ' (GB)')],
-    largos.map((L, k) => [num(L), ...orden.map(id => { const p = D.capa.series[id][k]; return p && p[1] != null ? num(p[1], 2) : 'sin memoria'; }),
-      ...orden.map(id => { const p = D.capa.series[id][k]; return p && p[2] != null ? num(p[2], 2) : '—'; })]));
+    largos.map(L => {
+      const p = id => D.capa.series[id].find(q => q[0] === L);
+      return [num(L), ...orden.map(id => p(id) && p(id)[1] != null ? num(p(id)[1], 2) : 'sin memoria'),
+        ...orden.map(id => p(id) && p(id)[2] != null ? num(p(id)[2], 2) : '—')];
+    }));
 })();
 
 // 2. Entrenar el modelo de 50 millones
 (() => {
-  const fig = figuras[1], orden = ['asrn', 'asrn1', 'transformer', 'mamba', 'rwkv'];
+  const fig = figuras[1], orden = ['asrn', 'asrn1', 'transformer', 'mamba', 'rwkv'].filter(id => D.modelo.series[id]);
   lineas(fig, {
     aria: 'Piezas por segundo al entrenar contra el largo de cada texto',
     series: () => orden.map(id => ({ id, puntos: D.modelo.series[id].map(p => [p[0], p[1] / 1e3]) })),
