@@ -6,3 +6,11 @@ __pycache__/
 *.u16
 *.tmp
 .ipynb_checkpoints/
+# LaTeX (articulo/)
+*.aux
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.out
+articulo/*.log

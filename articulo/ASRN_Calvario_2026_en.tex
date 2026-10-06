@@ -1,0 +1,505 @@
+% ASRN: Adaptive Sparse Recurrence Network -- preprint for Zenodo
+% Author: Alexis Calvario. Text and figures: CC BY 4.0. Code: Apache 2.0.
+% Build: latexmk -pdf ASRN_Calvario_2026_en.tex   (figures: python articulo/hacer_figuras.py)
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{microtype}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+\graphicspath{{figuras/en/}}
+
+% Zenodo DOI: fill in after reserving it on Zenodo ("Reserve DOI"); leave empty to omit.
+\def\zenododoi{}
+
+\newcommand{\B}{B}
+\newcommand{\Nset}{\mathcal{N}}
+\DeclareMathOperator{\softplus}{softplus}
+\DeclareMathOperator{\LN}{LN}
+\DeclareMathOperator{\GELU}{GELU}
+\DeclareMathOperator{\softmax}{softmax}
+
+\title{\textbf{ASRN: Adaptive Sparse Recurrence Networks}\\[4pt]
+\large Linear-memory long-range copying with a learned proper-time clock\\ and a Hawkes-gated copy gate}
+\author{Alexis Calvario\\ \small Independent researcher}
+\date{\small Preprint, version 1.0 --- October 2026%
+\ifx\zenododoi\empty\else\\ DOI: \href{https://doi.org/\zenododoi}{\zenododoi}\fi}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Self-attention compares every token with every previous one, so its time grows quadratically with
+sequence length. Linear-time alternatives such as selective state-space models and modern recurrent networks remove
+that cost by compressing the past into a fixed-size state, and with it lose the ability to retrieve and copy exact
+spans from far back. We present \emph{ASRN} (Adaptive Sparse Recurrence Network), a layer that keeps exact long-range
+retrieval with $O(N)$ memory and $O(N\log N)$ time. ASRN (i) groups positions into buckets with learned sign hashes and
+lets each token attend only to its $C$ most recent bucket mates, copying the token that \emph{followed} each match;
+(ii) measures time on a data-dependent \emph{proper-time clock} $B_t=\sum_{u\le t}\beta_u$ that sets the decay of a
+continuous memory kernel $\alpha_s e^{-\kappa(B_t-B_s)}$, shared by the retrieval scores and by a self-exciting
+(Hawkes) intensity over repeated $n$-grams; and (iii) controls copying with a gate that reads those Hawkes intensities
+and a repetition-streak counter through a learned \emph{non-monotonic} response, so the gate learns from data when a
+quotation should stop. All recurrences run as one segmented associative scan. On an A100 GPU, one ASRN layer
+processes 262{,}144 tokens in 60\,ms (FlashAttention 1{,}485\,ms, Mamba-2 216\,ms, RWKV-7 547\,ms), and a
+50M-parameter ASRN trains at $\approx$200k tokens/s at every sequence length from 1k to 32k (Transformer: 232k at 1k,
+96k at 32k). On a long-range copy task ASRN learns verbatim copying in every seed and is the only model of the
+comparison that keeps copying on inputs 4$\times$ longer than in training (99.3\%; Transformer, Mamba-2 and RWKV-7:
+$\le$0.25\%). On WikiText-103 at $\approx$45M parameters, ASRN (perplexity 57.0) improves on a same-size Transformer
+(64.3) and Mamba-2 (59.5) and keeps improving on 4$\times$ longer inputs, while RWKV-7 is better (47.9). Code, tests and
+all measurements are public.
+\end{abstract}
+
+\noindent\textbf{Resumen (español).} La autoatención compara cada pieza con todas las anteriores y su tiempo crece al
+cuadrado con el largo del texto. Las alternativas lineales (modelos de espacio de estados y redes recurrentes modernas)
+comprimen el pasado en un estado de tamaño fijo y pierden la capacidad de copiar trozos exactos de muy atrás. ASRN es
+una capa que conserva esa recuperación exacta con memoria $O(N)$ y tiempo $O(N\log N)$: busca coincidencias con tablas
+de hash aprendidas, mide el tiempo con un \emph{reloj de tiempo propio} aprendido que gobierna el olvido de su memoria,
+y decide cuándo copiar con una puerta que lee una intensidad de Hawkes por grupos de piezas y una racha de repetición
+mediante una respuesta no monótona aprendida. En una A100, una capa ASRN procesa 262{,}144 piezas en 60\,ms (FlashAttention
+1{,}485\,ms), y es el único modelo de la comparación que copia de muy atrás también en textos 4 veces más largos que
+los de entrenamiento.
+
+\section{Introduction}
+
+Transformers~\cite{vaswani2017attention} compute, for every position, a softmax over all previous positions. The
+memory of that computation can be made linear by recomputation~\cite{dao2022flashattention}, but the work cannot: on an
+A100, the time of one FlashAttention layer grows with a fitted exponent of 1.90 in the sequence length
+(Section~\ref{sec:layer}), and the layer that takes 1.5\,ms at 1k tokens takes 1.5\,s at 262k. This quadratic term is the
+\emph{bottleneck} that limits context length in training and inference.
+
+Linear-time models remove it by maintaining a fixed-size state: linear attention~\cite{katharopoulos2020transformers},
+selective state spaces (Mamba, Mamba-2)~\cite{gu2023mamba,dao2024transformers} and modern RNNs such as
+RWKV-7~\cite{peng2025rwkv7}. A fixed state, however, cannot store an arbitrary long span verbatim: such models are
+provably and empirically weaker at copying and associative recall~\cite{jelassi2024repeat,arora2023zoology}. Copying
+is not a niche skill; it is how language models reuse names, numbers, code identifiers and quotations from their
+context, the mechanism that induction heads implement inside Transformers~\cite{olsson2022induction}.
+
+ASRN takes a third route. It keeps \emph{exact} access to individual past tokens, as attention does, but only to a
+constant number of candidates per token, selected by learned hashing; and it adds a small, explicit model of
+\emph{repetition}---how often and how recently the current $n$-gram occurred, and how long the current quotation has
+been running---so that a gate can decide whether to copy at all. Both parts share one notion of time, a learned
+proper-time clock.
+
+\paragraph{Contributions.} To the best of our knowledge, the following are introduced in this work:
+\begin{enumerate}[label=(\arabic*)]
+\item \textbf{A learned proper-time clock for a sparse retrieval layer.} Each token advances a clock by a data-dependent
+  amount $\beta_t\ge0$; the cumulative proper time $B_t$ defines a continuous memory kernel
+  $K_\kappa(t,s)=\alpha_s e^{-\kappa(B_t-B_s)}$ that is used in two roles at once: \emph{normalized}, as a per-table
+  recency term in the retrieval scores, and \emph{unnormalized}, as the excitation kernel of a Hawkes intensity.
+\item \textbf{Hawkes-gated copying with a learned non-monotonic stopping response.} A per-$n$-gram Hawkes
+  intensity~\cite{hawkes1971spectra} and a decaying repetition-streak counter, both computed by a parallel scan, feed
+  the copy gate; the streak enters through a piecewise-linear response parametrized by increments, which lets the gate
+  learn ``keep copying up to the usual quotation length, then stop'' and extrapolate that brake flatly beyond the data.
+\item \textbf{A hashed copy layer} with learned sign-hash buckets, a constant window of the $C$ most recent bucket
+  mates, exact-suffix confirmation, and \emph{copy-next} values (the embedding of the token that followed the match),
+  stacked with short-convolution local blocks (one ASRN layer every two blocks) and initialized so that every new
+  component starts with no effect.
+\item \textbf{An efficient implementation}: one segmented associative scan for all recurrences ($O(N)$ work,
+  $O(\log N)$ depth), and Triton~\cite{tillet2019triton} kernels for the bucket attention with recomputation in the
+  backward pass and no atomic additions; with the final shape and compilation, training is 4.8$\times$ faster than
+  the first version.
+\item \textbf{An evaluation} against a Transformer with FlashAttention, Mamba-2 and RWKV-7 at equal width and parameter
+  count, reporting where ASRN wins and where it does not.
+\end{enumerate}
+
+\section{The ASRN layer}
+\label{sec:method}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{capa_diagrama.pdf}
+\caption{Inside an ASRN layer. Green: \emph{where to copy}---learned hash buckets, candidate search and scoring.
+Orange: \emph{whether to copy}---$n$-gram repetition memory (seen flags, Hawkes intensity, streak) computed by an
+associative scan and read by the gate. The proper-time clock (top) feeds both.}
+\label{fig:diagram}
+\end{figure}
+
+Tokens $x_t\in\{0,\dots,V-1\}$ are embedded as $E_t=\mathrm{Emb}[x_t]\in\mathbb{R}^d$. The model alternates causal
+\emph{local blocks}, each a short causal convolution over the current and $k-1=3$ previous positions followed by an MLP,
+\begin{equation}
+h\leftarrow h+\GELU\!\big(\mathrm{Conv}^{\mathrm{causal}}_k(\LN_1 h)\big),\qquad
+h\leftarrow h+W_2\,\GELU(W_1\LN_2 h),
+\end{equation}
+with ASRN layers, one after every two local blocks. The output reuses the embedding matrix,
+$p(x_{t+1}\mid x_{\le t})=\softmax(\mathrm{Emb}\,\LN_f h_t)$. There is no positional table: order enters through the
+convolutions and the clock. An ASRN layer maps the state $h$ to
+\begin{equation}
+\boxed{\;h'_t=h_t+g_t\,W_o\,c_t\;}
+\label{eq:layer}
+\end{equation}
+where $c_t$ is what is \emph{copied} (Sec.~\ref{sec:search}) and $g_t\in(0,1)$ is the copy \emph{gate}
+(Sec.~\ref{sec:gate}). Figure~\ref{fig:diagram} shows the data flow. Default sizes: $T=8$ tables of $b=14$ bits,
+$C=32$ candidates, a 16-dimensional confirmation, suffixes up to 4 tokens and $n$-grams of 1 to 4 tokens.
+
+\subsection{Proper-time clock}
+\label{sec:clock}
+From the normalized state $\hat h_t=\LN(h_t)$ each layer computes two scalars per token:
+\begin{equation}
+\beta_t=\softplus(w_\beta^\top\hat h_t+b_\beta)\ge0,\qquad
+\alpha_t=2\,\sigma(w_\alpha^\top\hat h_t)\in(0,2),\qquad
+B_t=\sum_{u\le t}\beta_u .
+\label{eq:clock}
+\end{equation}
+$B_t$ is a monotone, data-dependent reparametrization of time: a token may advance the clock a lot (a topic change) or
+almost nothing (filler), and $\alpha_s$ says how memorable occurrence $s$ is. Memory decays with the continuous kernel
+\begin{equation}
+K_\kappa(t,s)=\alpha_s\,e^{-\kappa\,(B_t-B_s)},
+\label{eq:kernel}
+\end{equation}
+i.e.\ an exponential kernel $\alpha e^{-\kappa n}$ whose ``distance'' $n$ is proper time rather than token count. At
+initialization $\beta_t=1$ and $\alpha_t=1$, so the clock counts tokens.
+
+\subsection{Where to copy: hashed sparse retrieval}
+\label{sec:search}
+Two small MLPs produce $T\cdot b$ hash coordinates per token; half of the tables also see the previous token:
+\begin{equation}
+\varphi_t=\big[f_{\mathrm{word}}(E_t)\,;\,f_{\mathrm{ctx}}([E_t;E_{t-1}])\big]\in\mathbb{R}^{Tb},\qquad
+\kappa_\tau(t)=\sum_{j=0}^{b-1}2^j\,\mathbf{1}[\varphi_{t,\tau,j}>0].
+\end{equation}
+In table $\tau$, token $t$ considers only earlier tokens in its own bucket, at most the $C$ most recent:
+$\Nset_\tau(t)=\{$the $C$ largest $s<t$ with $\kappa_\tau(s)=\kappa_\tau(t)\}$. These sets are obtained by a stable
+sort of positions by bucket followed by a fixed window, so the work per token is constant and causality holds by
+construction ($s<t$). Each candidate is scored by
+\begin{equation}
+\mathrm{score}_\tau(t,s)=
+\underbrace{\frac{\langle\varphi_t,\varphi_s\rangle}{\sqrt{Tb}}}_{\text{hash similarity}}
++\underbrace{\frac{\langle W_q\hat h_t,W_k\hat h_s\rangle}{\sqrt{16}}}_{\text{confirmation}}
++\underbrace{w^{\mathrm{suf}}_{\ell(t,s)}}_{\text{exact suffix}}
++\underbrace{\log\alpha_s-\frac{\gamma_\tau}{C}\,(B_t-B_s)}_{\text{proper-time kernel}},
+\label{eq:score}
+\end{equation}
+where $\ell(t,s)\in\{0,\dots,4\}$ is the length of the exact common suffix ($x_{t-1}=x_{s-1}$, $x_{t-2}=x_{s-2}$,
+\dots) and $\gamma_\tau\ge0$ is a learned per-table time scale. The last term is the logarithm of
+kernel~\eqref{eq:kernel}: after the softmax it is a \emph{normalized} proper-time kernel. The layer copies the token
+that came \emph{after} each match:
+\begin{equation}
+a_\tau(t,s)=\softmax_{s\in\Nset_\tau(t)}\mathrm{score}_\tau(t,s),\qquad
+o_\tau(t)=\sum_{s\in\Nset_\tau(t)}a_\tau(t,s)\,W_vE_{s+1},\qquad
+c_t=\frac{\sum_\tau o_\tau(t)}{\max(1,n_t)},
+\end{equation}
+with $n_t$ the number of tables in which $t$ has at least one candidate ($o_\tau(t)=0$ otherwise).
+
+\subsection{Whether to copy: Hawkes intensity and repetition streak}
+\label{sec:repetition}
+Retrieval says \emph{where} a continuation could come from; it does not say whether the text is currently quoting. For
+the $n$-gram ending at $t$, $G_n(t)=(x_{t-n+1},\dots,x_t)$, $n=1,\dots,4$, the layer computes
+\begin{align}
+v_n(t)&=\mathbf{1}\big[\exists\,s<t:\,G_n(s)=G_n(t)\big] &&\text{(seen)}\\
+\lambda_n(t)&=\sum_{s<t,\;G_n(s)=G_n(t)}\alpha_s\,e^{-\kappa_n(B_t-B_s)} &&\text{(Hawkes intensity)}\label{eq:hawkes}\\
+\ell_t&=v_4(t)\,\big(e^{-\kappa_r\beta_t}\,\ell_{t-1}+1\big),\quad\ell_0=0 &&\text{(repetition streak)}\label{eq:streak}
+\end{align}
+Equation~\eqref{eq:hawkes} is the intensity of a self-exciting point process~\cite{hawkes1971spectra} whose events are
+the past occurrences of the same $n$-gram, with the \emph{unnormalized} proper-time kernel~\eqref{eq:kernel} as
+excitation: it grows with how many times, how recently (in proper time) and how memorable the earlier occurrences were.
+The streak $\ell_t$ measures the length of the quotation in progress. The rates $\kappa_n,\kappa_r>0$ are learned,
+starting from the geometric spectrum $\kappa_n=1/(C\,4^{\,n-1})$ and $\kappa_r=1/(8C)$: short $n$-grams forget quickly,
+long ones remember longer.
+
+\subsection{The gate and its non-monotonic response}
+\label{sec:gate}
+\begin{equation}
+g_t=\sigma\Big(w_g^\top h_t+w_{\mathrm{conf}}^\top\mathrm{conf}_t+b
++\sum_{n=1}^{4}w_n\,v_n(t)+\sum_{n=1}^{4}u_n\log\!\big(1+\lambda_n(t)\big)+f(\ell_t)\Big),
+\end{equation}
+where $\mathrm{conf}_t$ are four retrieval-confidence signals (fraction of tables with candidates, best score, peak
+attention, fraction of context tables with candidates). The streak response $f$ is piecewise linear on 16 nodes equally
+spaced in $\log(1+\ell)$ up to $\ell=256$, parametrized by \emph{increments}:
+\begin{equation}
+z=\frac{\log(1+\ell)}{\Delta},\;\;\Delta=\frac{\log 257}{15},\;\;i=\lfloor z\rfloor,\qquad
+f(\ell)=U_i+(z-i)(U_{i+1}-U_i),\qquad U_i=\sum_{j\le i}\delta_j .
+\label{eq:response}
+\end{equation}
+A monotone response (e.g.\ $u\log(1+\ell)$) cannot express ``continue up to the usual length of a quotation, then
+stop''. With~\eqref{eq:response} it can, and because nodes that never see data receive zero gradient, their increments
+stay at zero and the curve extrapolates \emph{flatly} from the last observed node, so a learned brake does not vanish
+for streaks longer than any seen in training.
+
+\paragraph{Why this matters.} Under teacher forcing, a gate that only sees saturating signals (seen flags, suffixes up
+to 4 tokens) cannot distinguish a quotation of 5 tokens from one of 50. It applies one average continuation
+probability, so in free generation quotation lengths become geometric with a long tail. Making the quotation state
+observable (Hawkes and streak) and the response non-monotonic is enough for the stopping rule to be \emph{learned};
+Section~\ref{sec:quote} measures it.
+
+\subsection{One associative scan for every recurrence}
+\label{sec:scan}
+Seen flags, Hawkes intensities and the streak are linear recurrences $S_i=a_iS_{i-1}+b_i$ with $a_i\in[0,1]$. Affine
+maps compose associatively, $(a_1,b_1)\circ(a_2,b_2)=(a_1a_2,\,a_2b_1+b_2)$, so all positions are solved in parallel
+by an even--odd scan~\cite{blelloch1990prefix,martin2018parallelizing}: $O(N)$ work, $O(\log N)$ depth, constant saved
+memory per element, and only products in $[0,1]$ and sums (stable in fp32 and bf16). Setting $a_i=0$ restarts the
+recurrence, so many independent segments are scanned at once. The Hawkes intensity reuses the bucket order of the seen
+flags: in the order sorted by $n$-gram key, the previous occurrence of the same $n$-gram is the previous element and
+\begin{equation}
+S_i=a_i\,(S_{i-1}+\alpha_{i-1}),\qquad
+a_i=\begin{cases}e^{-\kappa_n(B_i-B_{i-1})}&\text{same }n\text{-gram as }i-1\\0&\text{otherwise.}\end{cases}
+\end{equation}
+Viewed as a graph, each table and each $n$-gram order partitions positions into classes whose occurrences form time
+chains; the layer's memory is a forest of chains and the scan performs exact message passing on all of them at
+once---the ``sparse recurrence'' of the name.
+
+\paragraph{Neutral initialization.} $w_\alpha$, $\gamma$, $w_n$, $u_n$, $\delta_j$, $w^{\mathrm{suf}}$,
+$w_{\mathrm{conf}}$ and $W_q$ start at zero, so a new layer initially computes exactly the simpler base layer and
+uses each component only if training finds it useful. Earlier checkpoints therefore load and reproduce their outputs.
+
+\subsection{Complexity}
+Per token and table, ASRN scores at most $C$ candidates of dimension $Tb+16$ and averages $C$ value vectors of
+dimension $d$: constant work. The only super-linear step is sorting positions by bucket, $O(N\log N)$; saved memory is
+$O(N)$ (about 31 floats per token and unit of $d$ per layer after removing redundant copies, 44\% less than the first
+version). Attention needs $O(N^2)$ time.
+
+\paragraph{Generation.} At inference, each layer caches buckets, values, the clock, $n$-gram keys and the streak (a
+single number per layer), and processes each new token against that memory with the same formulas. By default the
+candidates are restricted to positions whose continuation lies inside the prompt (\emph{memory of the other}), so the
+model cannot get trapped copying its own output. Temperature is applied so that it does not distort the learned
+quotation-length law: if $\mathcal{C}_t$ is the set of tokens that would close an already-seen 4-gram, $p$ the model's
+distribution at $T=1$ and $q$ the distribution after temperature and top-$k$, sampling uses
+$q'_w=q_w\,p(\mathcal{C}_t)/q(\mathcal{C}_t)$ for $w\in\mathcal{C}_t$ and $q'_w=q_w\,(1-p(\mathcal{C}_t))/(1-q(\mathcal{C}_t))$
+otherwise (\emph{quotation-preserving temperature}): the probability of continuing a quotation is the model's own, and
+temperature only sharpens the choice within each part.
+
+\section{Experiments}
+\label{sec:experiments}
+
+\paragraph{Setup.} All GPU measurements were made on NVIDIA A100 GPUs in Google Colab with bf16 autocast (PyTorch 2.11;
+the speed-history measurement used PyTorch 2.14, which \texttt{torch.compile} requires). Baselines have the same width
+and nearly the same number of parameters as ASRN: a pre-norm Transformer with RoPE~\cite{su2024roformer} and
+FlashAttention (PyTorch SDPA), and our reimplementations of Mamba-2 and RWKV-7 that use the Triton kernels of
+flash-linear-attention~\cite{yang2024fla} for their recurrences (the rest is unfused PyTorch, so their speed here does
+not represent their official, optimized versions). Every model uses the same training loop: AdamW (weight decay 0.1 on
+matrices), warm-up and cosine decay to 1/10, gradient clipping at 1.0, identical batches. For each model the better of
+two learning rates ($10^{-3}$, $3\cdot10^{-3}$) is chosen on seed 0 and repeated with 3 seeds; we report mean $\pm$
+standard deviation. ``ASRN (every 2)'' is the default shape (one ASRN layer every two local blocks); ``ASRN (every 1)''
+is the earlier shape with one ASRN layer per block.
+
+\subsection{The bottleneck: one layer from 1k to 262k tokens}
+\label{sec:layer}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{capa.pdf}
+\caption{One layer ($d=512$, 8 heads, batch 1, forward + backward, bf16, A100 80\,GB). Left: time; right: peak memory;
+both axes logarithmic. Naive attention (explicit $N\times N$ matrix) runs out of memory from 32{,}768 tokens.}
+\label{fig:layer}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrrrrr}
+\toprule
+& \multicolumn{3}{c}{time (ms)} & \multicolumn{2}{c}{memory (GB)} & fitted \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+Layer & 1{,}024 & 32{,}768 & 262{,}144 & 32{,}768 & 262{,}144 & time exponent\\
+\midrule
+ASRN & 11.1 & \textbf{12.8} & \textbf{59.7} & 1.29 & 10.34 & \textbf{0.60}\\
+FlashAttention & \textbf{1.5} & 25.9 & 1{,}484.7 & \textbf{0.51} & \textbf{4.05} & 1.90\\
+Mamba-2 & 5.1 & 17.5 & 215.9 & 1.62 & 12.89 & 1.15\\
+RWKV-7 & 9.1 & 72.1 & 546.8 & 2.61 & 20.83 & 0.97\\
+\bottomrule
+\end{tabular}
+\caption{One layer, forward + backward. The time exponent is fitted on the longest sequences ($1$ = linear,
+$2$ = quadratic). ASRN is the fastest layer from 32k tokens on and 24.9$\times$ faster than FlashAttention at 262k.}
+\label{tab:layer}
+\end{table}
+
+Figure~\ref{fig:layer} and Table~\ref{tab:layer} show the bottleneck directly. FlashAttention has linear memory but
+quadratic time (fitted exponent 1.90). ASRN's time is almost flat up to 16k tokens---a fixed cost of $\approx$11\,ms per
+call dominates---and then grows linearly: at 262{,}144 tokens it takes 59.7\,ms, 24.9$\times$ less than FlashAttention,
+3.6$\times$ less than Mamba-2 and 9.2$\times$ less than RWKV-7. With short inputs FlashAttention and Mamba-2 are faster.
+ASRN's memory is linear but about 2.6$\times$ that of FlashAttention (it is below Mamba-2 and RWKV-7 in our
+implementations).
+
+\subsection{Training throughput}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.72\linewidth]{modelo.pdf}
+\caption{Training throughput of $\approx$50M-parameter models with 32{,}768 tokens per step (batch $\times$ length),
+bf16, not compiled, A100 80\,GB. ASRN's throughput does not depend on sequence length.}
+\label{fig:throughput}
+\end{figure}
+
+With the number of tokens per step fixed, a length-independent model should process tokens at the same rate whatever
+the sequence length. ASRN does (Fig.~\ref{fig:throughput}): 200.3k, 201.5k, 199.2k and 199.9k tokens/s at 1k, 4k, 16k
+and 32k tokens. The Transformer is 1.16$\times$ faster at 1{,}024 tokens, ties at 4{,}096, and is 1.45$\times$ and
+2.08$\times$ slower at 16k and 32k. Compiling both with \texttt{torch.compile} (A100 40\,GB, PyTorch 2.14), ASRN trains
+at 214.5k tokens/s and the Transformer at 271.6k at 1{,}024 tokens but 103.9k at 32{,}768 (ASRN 212.4k, 2.04$\times$
+faster). Memory at 32k: ASRN 22.1\,GB, Transformer 22.3\,GB, Mamba-2 34.1\,GB, RWKV-7 31.9\,GB.
+
+\subsection{Long-range copying and length generalization}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{copia.pdf}
+\caption{Copy accuracy (mean of 3 seeds). Each training sequence of 1{,}024 tokens is a random half followed by its
+exact repetition, so the second half can only be predicted by copying from 512 tokens back. Evaluation also on
+sequences 4$\times$ and 16$\times$ longer, never seen in training. Chance: 0.2\%.}
+\label{fig:copy}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+Model ($\approx$2.2--2.8M parameters) & 1{,}024 (1$\times$) & 4{,}096 (4$\times$) & 16{,}384 (16$\times$)\\
+\midrule
+ASRN (every 2) & $\mathbf{99.97\pm0.03}$ & $\mathbf{99.3\pm0.8}$ & $\mathbf{76.9\pm22.9}$\\
+ASRN (every 1) & $\mathbf{99.98\pm0.01}$ & $\mathbf{99.6\pm0.7}$ & $\mathbf{79.9\pm33.4}$\\
+Transformer (RoPE, FlashAttention) & $70.8\pm47.3$ & $0.19\pm0.00$ & $0.19\pm0.01$\\
+Mamba-2 & $0.24\pm0.05$ & $0.20\pm0.02$ & $0.20\pm0.01$\\
+RWKV-7 & $2.4\pm2.1$ & $0.25\pm0.05$ & $0.18\pm0.01$\\
+Local blocks only (ASRN without its ASRN layers) & $0.20\pm0.05$ & $0.19\pm0.02$ & $0.20\pm0.01$\\
+\bottomrule
+\end{tabular}
+\caption{Copy accuracy (\%), 2{,}000 training steps, vocabulary 512, mean $\pm$ std over 3 seeds.}
+\label{tab:copy}
+\end{table}
+
+This is the task ASRN was designed for (Fig.~\ref{fig:copy}, Table~\ref{tab:copy}). ASRN learns it in every seed and keeps
+copying on 4$\times$ longer inputs (99.3\%); at 16$\times$ the result varies across seeds. The Transformer learns it in
+some seeds but fails completely beyond its training length, as positional encodings do not
+extrapolate~\cite{press2022alibi}. Mamba-2 and RWKV-7 stay at chance: a fixed-size state cannot store 512 random tokens
+verbatim~\cite{jelassi2024repeat}. Removing the ASRN layers removes the ability entirely, so the copying comes from them.
+
+\subsection{Language modeling}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{texto.pdf}
+\caption{WikiText-103 validation perplexity (lower is better) after training on the same 30M tokens with sequences of
+1{,}024 tokens; evaluation at 1{,}024 and 4{,}096 tokens. Dot: mean of 3 seeds; bar: $\pm1$ std.}
+\label{fig:text}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+Model & Parameters & Perplexity at 1{,}024 & Perplexity at 4{,}096 & Minutes per run\\
+\midrule
+ASRN (every 2) & 45.1M & $57.02\pm0.32$ & $53.06\pm0.36$ & 3.5\\
+ASRN (every 1) & 44.3M & $56.48\pm0.86$ & $52.46\pm0.91$ & 3.9\\
+Transformer & 44.6M & $64.26\pm1.23$ & $122.6\pm2.5$ & 2.8\\
+Mamba-2 & 43.9M & $59.46\pm0.50$ & $58.34\pm0.60$ & 4.8\\
+RWKV-7 & 43.0M & $\mathbf{47.87\pm0.15}$ & $\mathbf{45.83\pm0.11}$ & 7.5\\
+\bottomrule
+\end{tabular}
+\caption{WikiText-103~\cite{merity2016pointer} (GPT-2 tokenizer), $d=512$, 30M training tokens, 3 seeds.}
+\label{tab:text}
+\end{table}
+
+At equal data and size (Fig.~\ref{fig:text}, Table~\ref{tab:text}), ASRN reaches a perplexity of 57.0, 11\% below the
+Transformer (64.3) and 4\% below Mamba-2 (59.5). RWKV-7 is clearly better (47.9). All linear-time models improve on
+4$\times$ longer inputs (they use the extra context), while the Transformer degrades to 122.6. The comparison is at
+equal data, not equal compute.
+
+\subsection{Learning when to stop copying}
+\label{sec:quote}
+
+\input{seccion_citas_en.tex}
+
+\subsection{Shape and engineering}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\linewidth]{historia.pdf}
+\caption{Training throughput of the 50M model (1{,}024 tokens, batch 32, A100 40\,GB, PyTorch 2.14), all measured in
+the same session: the first version, after the engineering work, with one ASRN layer every two blocks, and with
+\texttt{torch.compile}; Transformer for reference. Thousand tokens per second.}
+\label{fig:history}
+\end{figure}
+
+\paragraph{One ASRN layer every two blocks.} Spending the same parameters on more local blocks and half as many ASRN
+layers keeps quality within seed variation (Tables~\ref{tab:copy} and~\ref{tab:text}) and trains 13--18\% faster; it
+is the default shape. \paragraph{Local blocks.} Replacing the local convolution by a per-channel fading memory computed
+with the same scan lowers perplexity by 5.7\% (56.2\,$\to$\,53.1, one seed) but breaks length generalization of
+copying (35\% at 4$\times$ instead of 100\%), so the convolution remains the default. \paragraph{Kernels.} A
+segmented scan kernel, fused bucket-attention kernels with recomputation, an atomic-free backward pass and fewer dtype
+conversions (43\% fewer converted numbers per layer), together with the every-two shape and compilation, took
+training from 44.9k to 214.5k tokens/s (Fig.~\ref{fig:history}), with outputs identical to the reference
+implementation up to rounding.
+
+\section{Related work}
+
+\paragraph{Efficient attention.} Sparse attention by locality-sensitive hashing (Reformer~\cite{kitaev2020reformer})
+or clustering (Routing Transformer~\cite{roy2021routing}) also restricts each query to similar keys. ASRN differs in what
+it computes: values are the embeddings of the \emph{next} tokens (a copy operation, as in induction
+heads~\cite{olsson2022induction}), candidates are the most recent bucket mates under a learned sign hash, scores
+include exact-suffix matches and a proper-time decay, and the output passes through a repetition-aware gate.
+FlashAttention~\cite{dao2022flashattention} makes exact attention memory-linear but keeps quadratic time.
+
+\paragraph{Linear-time sequence models.} Linear attention~\cite{katharopoulos2020transformers}, selective state
+spaces~\cite{gu2023mamba,dao2024transformers} and RWKV-7~\cite{peng2025rwkv7} use a fixed-size state. Data-dependent
+decay is central to them (Mamba's input-dependent step size, RWKV's dynamic decay). ASRN's clock is related in spirit
+but different in use: the learned increments are accumulated into one proper time per layer, shared by all memories of
+that layer, and applied to \emph{sparse, exact matches}---both as a normalized retrieval bias and as the kernel of a
+point-process intensity---rather than to the transition of a dense state. Fixed-state models are limited at copying and
+recall~\cite{jelassi2024repeat,arora2023zoology}; our copy results agree.
+
+\paragraph{Copy mechanisms and point processes.} Pointer and copy mechanisms~\cite{vinyals2015pointer,gu2016copynet,
+see2017pointergen} mix generating and copying from an encoded source. Hawkes processes~\cite{hawkes1971spectra} have
+been combined with neural networks to model event sequences~\cite{mei2017neural,zuo2020transformer}. In ASRN the
+Hawkes intensity is not the model's output: it is an internal feature of repetition inside a language model, computed
+over $n$-gram occurrences in proper time, that tells the copy gate how established the current repetition is.
+
+\paragraph{Parallel scans.} Associative scans~\cite{blelloch1990prefix} parallelize linear
+recurrences~\cite{martin2018parallelizing,smith2023s5}; ASRN uses one segmented scan for all its repetition
+recurrences.
+
+\section{Limitations}
+
+\begin{itemize}
+\item \textbf{Scale.} Models up to $\approx$50M parameters and 30M training tokens. A 103M-parameter model trained on
+  FineWeb~\cite{penedo2024fineweb} is prepared in the repository but not yet run; scaling behaviour is unknown.
+\item \textbf{Quality.} RWKV-7 models text better at this scale; ASRN's advantage is copying and long-context speed.
+  On text that never repeats, earlier experiments found ASRN slightly worse than a local-only baseline.
+\item \textbf{Speed.} With short sequences the Transformer trains faster (1.16$\times$ uncompiled, 1.27$\times$
+  compiled at 1k tokens); ASRN's fixed cost per call ($\approx$11\,ms per layer) dominates there. Its memory is
+  $\approx$2.6$\times$ that of FlashAttention.
+\item \textbf{Baselines.} Mamba-2 and RWKV-7 are reimplementations with optimized recurrences only; comparisons are at
+  equal data, not equal compute; only two learning rates were tried per model; 16$\times$ length generalization of
+  copying varies across seeds.
+\end{itemize}
+
+\section{Conclusion}
+
+ASRN removes the quadratic term of attention for the job that most needs exact access to the past---finding and
+reusing what already appeared---while keeping that access exact. A learned proper-time clock gives the layer one
+data-dependent notion of time for both retrieval and repetition; a Hawkes intensity and a streak, read through a
+learned non-monotonic response, let the gate learn when copying should stop. At the scale tested, ASRN is the fastest
+layer for long inputs, trains at a speed independent of sequence length, and is the only model of the comparison that
+copies from far back and generalizes that skill to longer inputs.
+
+\section*{Reproducibility}
+The complete implementation (one file, \texttt{asrn\_v89.py}), 62 automated tests, the GPU notebooks that produced every
+number in this paper, the raw results (\nolinkurl{resultados/*/resultados.json}) and the scripts that draw the figures are
+public~\cite{calvario2026asrncode} under the Apache 2.0 license and archived together with this preprint. The synthetic
+quotation experiment is \nolinkurl{experimentos/experimento_cita_v87.py}; the GPU comparison is
+\nolinkurl{experimentos/pruebas_gpu_a100.ipynb}.
+
+\section*{Author contributions and use of AI}
+ASRN was conceived and directed by Alexis Calvario: the idea of a copy layer that finds earlier occurrences of the
+current context, the proper-time clock, the use of a Hawkes intensity and a streak to decide when to copy, and the
+direction of every version (what to try, which results to keep and which to discard). The code, tests, optimizations
+and parts of this text were written with the assistance of an AI system (Claude, by Anthropic) working under the
+author's direction. Every claim is backed by code that can be run and by the published measurements.
+
+\section*{License and citation}
+This preprint (text and figures) is distributed under CC BY 4.0: it may be shared and adapted with attribution to the
+author. The code is distributed under Apache 2.0. Please cite as: A.~Calvario, \emph{ASRN: Adaptive Sparse Recurrence
+Networks---linear-memory long-range copying with a learned proper-time clock and a Hawkes-gated copy gate}, preprint,
+Zenodo, 2026\ifx\zenododoi\empty\else, doi:\zenododoi\fi.
+
+\bibliographystyle{unsrtnat}
+\bibliography{referencias}
+
+\end{document}
