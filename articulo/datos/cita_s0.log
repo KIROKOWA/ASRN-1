@@ -1,0 +1,32 @@
+semilla 0 | v85: entrenado en 996s | perdida de validacion 3.7072
+semilla 0 | v87: entrenado en 1192s | perdida de validacion 3.7069
+   v87, respuesta de la puerta a la racha (racha: valor): 0: -0.21  0: +0.26  1: +0.68  2: +0.58  3: -0.08  5: -0.83  8: -2.49  12: -9.18  18: -9.17  27: -9.17  39: -9.17  58: -9.17  84: -9.17  122: -9.17  177: -9.17  256: -9.17
+
+--- temperatura 1.0, top_k 0, memoria_de_lo_ajeno=True | semillas [0]: 128 piezas despues de 128 de inicio ---
+texto real                   citado  15.6% | rachas  228 | media  5.60 | max   10 | > 9:   0.9%
+v85 (escala_vistos=1.0)      citado   9.8% | rachas  153 | media  5.25 | max   14 | > 9:   7.8%
+v85 (escala_vistos=0.5)      citado   1.3% | rachas   21 | media  5.00 | max   10 | > 9:   9.5%
+v87 (conservar_cita=False)   citado   9.8% | rachas  143 | media  5.61 | max   50 | > 9:   0.7%
+v87                          citado   9.8% | rachas  143 | media  5.61 | max   50 | > 9:   0.7%
+
+--- temperatura 1.0, top_k 0, memoria_de_lo_ajeno=False | semillas [0]: 128 piezas despues de 128 de inicio ---
+texto real                   citado  15.6% | rachas  228 | media  5.60 | max   10 | > 9:   0.9%
+v85 (escala_vistos=1.0)      citado  11.3% | rachas  176 | media  5.26 | max   16 | > 9:   8.0%
+v85 (escala_vistos=0.5)      citado   2.2% | rachas   28 | media  6.32 | max   15 | > 9:  21.4%
+v87 (conservar_cita=False)   citado  10.9% | rachas  166 | media  5.36 | max    9 | > 9:   0.0%
+v87                          citado  10.9% | rachas  166 | media  5.36 | max    9 | > 9:   0.0%
+
+--- temperatura 0.8, top_k 40, memoria_de_lo_ajeno=True | semillas [0]: 128 piezas despues de 128 de inicio ---
+texto real                   citado  15.6% | rachas  228 | media  5.60 | max   10 | > 9:   0.9%
+v85 (escala_vistos=1.0)      citado  37.5% | rachas  274 | media 11.22 | max   80 | > 9:  43.8%
+v85 (escala_vistos=0.5)      citado   6.1% | rachas   45 | media 11.02 | max   46 | > 9:  40.0%
+v87 (conservar_cita=False)   citado  26.1% | rachas  294 | media  7.26 | max   10 | > 9:   3.1%
+v87                          citado  19.2% | rachas  299 | media  5.27 | max   10 | > 9:   0.3%
+
+--- temperatura 0.8, top_k 40, memoria_de_lo_ajeno=False | semillas [0]: 128 piezas despues de 128 de inicio ---
+texto real                   citado  15.6% | rachas  228 | media  5.60 | max   10 | > 9:   0.9%
+v85 (escala_vistos=1.0)      citado  40.7% | rachas  290 | media 11.50 | max   67 | > 9:  45.9%
+v85 (escala_vistos=0.5)      citado   9.4% | rachas   58 | media 13.29 | max   48 | > 9:  50.0%
+v87 (conservar_cita=False)   citado  28.2% | rachas  305 | media  7.58 | max   11 | > 9:   6.2%
+v87                          citado  21.4% | rachas  327 | media  5.35 | max   10 | > 9:   1.2%
+fin 0

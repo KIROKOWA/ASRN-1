@@ -1,0 +1,233 @@
+{
+ "perdida_validacion": {
+  "v85": {
+   "0": 3.7072
+  },
+  "v87": {
+   "0": 3.7069
+  }
+ },
+ "respuesta_racha": {
+  "0": [
+   [
+    0.0,
+    -0.21
+   ],
+   [
+    0.0,
+    0.26
+   ],
+   [
+    1.0,
+    0.68
+   ],
+   [
+    2.0,
+    0.58
+   ],
+   [
+    3.0,
+    -0.08
+   ],
+   [
+    5.0,
+    -0.83
+   ],
+   [
+    8.0,
+    -2.49
+   ],
+   [
+    12.0,
+    -9.18
+   ],
+   [
+    18.0,
+    -9.17
+   ],
+   [
+    27.0,
+    -9.17
+   ],
+   [
+    39.0,
+    -9.17
+   ],
+   [
+    58.0,
+    -9.17
+   ],
+   [
+    84.0,
+    -9.17
+   ],
+   [
+    122.0,
+    -9.17
+   ],
+   [
+    177.0,
+    -9.17
+   ],
+   [
+    256.0,
+    -9.17
+   ]
+  ]
+ },
+ "escritura": {
+  "T=1.0, top_k=0, memoria_de_lo_ajeno=True": {
+   "texto real": {
+    "citado_pct": 15.6,
+    "rachas": 228,
+    "media": 5.6,
+    "max": 10,
+    "mayores_de_9_pct": 0.9
+   },
+   "v85 (escala_vistos=1.0)": {
+    "citado_pct": 9.8,
+    "rachas": 153,
+    "media": 5.25,
+    "max": 14,
+    "mayores_de_9_pct": 7.8
+   },
+   "v85 (escala_vistos=0.5)": {
+    "citado_pct": 1.3,
+    "rachas": 21,
+    "media": 5.0,
+    "max": 10,
+    "mayores_de_9_pct": 9.5
+   },
+   "v87 (conservar_cita=False)": {
+    "citado_pct": 9.8,
+    "rachas": 143,
+    "media": 5.61,
+    "max": 50,
+    "mayores_de_9_pct": 0.7
+   },
+   "v87": {
+    "citado_pct": 9.8,
+    "rachas": 143,
+    "media": 5.61,
+    "max": 50,
+    "mayores_de_9_pct": 0.7
+   }
+  },
+  "T=1.0, top_k=0, memoria_de_lo_ajeno=False": {
+   "texto real": {
+    "citado_pct": 15.6,
+    "rachas": 228,
+    "media": 5.6,
+    "max": 10,
+    "mayores_de_9_pct": 0.9
+   },
+   "v85 (escala_vistos=1.0)": {
+    "citado_pct": 11.3,
+    "rachas": 176,
+    "media": 5.26,
+    "max": 16,
+    "mayores_de_9_pct": 8.0
+   },
+   "v85 (escala_vistos=0.5)": {
+    "citado_pct": 2.2,
+    "rachas": 28,
+    "media": 6.32,
+    "max": 15,
+    "mayores_de_9_pct": 21.4
+   },
+   "v87 (conservar_cita=False)": {
+    "citado_pct": 10.9,
+    "rachas": 166,
+    "media": 5.36,
+    "max": 9,
+    "mayores_de_9_pct": 0.0
+   },
+   "v87": {
+    "citado_pct": 10.9,
+    "rachas": 166,
+    "media": 5.36,
+    "max": 9,
+    "mayores_de_9_pct": 0.0
+   }
+  },
+  "T=0.8, top_k=40, memoria_de_lo_ajeno=True": {
+   "texto real": {
+    "citado_pct": 15.6,
+    "rachas": 228,
+    "media": 5.6,
+    "max": 10,
+    "mayores_de_9_pct": 0.9
+   },
+   "v85 (escala_vistos=1.0)": {
+    "citado_pct": 37.5,
+    "rachas": 274,
+    "media": 11.22,
+    "max": 80,
+    "mayores_de_9_pct": 43.8
+   },
+   "v85 (escala_vistos=0.5)": {
+    "citado_pct": 6.1,
+    "rachas": 45,
+    "media": 11.02,
+    "max": 46,
+    "mayores_de_9_pct": 40.0
+   },
+   "v87 (conservar_cita=False)": {
+    "citado_pct": 26.1,
+    "rachas": 294,
+    "media": 7.26,
+    "max": 10,
+    "mayores_de_9_pct": 3.1
+   },
+   "v87": {
+    "citado_pct": 19.2,
+    "rachas": 299,
+    "media": 5.27,
+    "max": 10,
+    "mayores_de_9_pct": 0.3
+   }
+  },
+  "T=0.8, top_k=40, memoria_de_lo_ajeno=False": {
+   "texto real": {
+    "citado_pct": 15.6,
+    "rachas": 228,
+    "media": 5.6,
+    "max": 10,
+    "mayores_de_9_pct": 0.9
+   },
+   "v85 (escala_vistos=1.0)": {
+    "citado_pct": 40.7,
+    "rachas": 290,
+    "media": 11.5,
+    "max": 67,
+    "mayores_de_9_pct": 45.9
+   },
+   "v85 (escala_vistos=0.5)": {
+    "citado_pct": 9.4,
+    "rachas": 58,
+    "media": 13.29,
+    "max": 48,
+    "mayores_de_9_pct": 50.0
+   },
+   "v87 (conservar_cita=False)": {
+    "citado_pct": 28.2,
+    "rachas": 305,
+    "media": 7.58,
+    "max": 11,
+    "mayores_de_9_pct": 6.2
+   },
+   "v87": {
+    "citado_pct": 21.4,
+    "rachas": 327,
+    "media": 5.35,
+    "max": 10,
+    "mayores_de_9_pct": 1.2
+   }
+  }
+ },
+ "semillas": [
+  0
+ ],
+ "comando": "python experimentos/experimento_cita_v87.py --pasos 6000 --semillas S (S = 0 y 1)",
+ "nota": "Texto sintetico: piezas al azar (V = 64) con citas de largo uniforme 6-12; modelos de 2 capas, d = 64, L = 256, 6000 pasos con datos frescos. Escritura: 64 inicios de 128 piezas, 128 piezas nuevas. v85 es la capa base sin reloj, Hawkes ni racha; v87 tiene las mismas cuentas que la capa de asrn_v89."
+}
