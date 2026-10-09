@@ -36,6 +36,12 @@ v89 (las cuentas del modelo no cambian):
     con lo que fijes (d, n_capas, ...) respetado; en la linea de comandos --parametros 50m. TALLAS quedan solo como
     ejemplos (la de ~12 millones se llama ahora '12m', mismo modelo)
 
+v89.1 (las cuentas no cambian: misma salida bit a bit):
+  - La atencion por casilleros en Triton usa una cuadricula de un solo eje (fila * bloques + bloque). Con dos ejes,
+    el segundo (los bloques del texto) llega solo a 65 535 en CUDA: con chunk=32, un texto de mas de 2 097 120
+    piezas hacia fallar el kernel en la GPU. Ademas, los bloques vecinos de una fila, que comparten llaves, quedan
+    seguidos (a medir si eso acelera)
+
 Lo nuevo de v88 / ASRN 1.0 (mismas cuentas que v87: los modelos de v87 cargan y dan los mismos numeros):
   - ConfigASRN: un solo objeto con todo lo que define al modelo (validar(), contar_parametros() sin gastar memoria,
     a_dict()/desde_dict()) y TALLAS con configuraciones listas, de 'nano-3k' a '27b'.
@@ -324,14 +330,16 @@ if triton is not None:
         return att, hay, m
 
     @triton.jit
-    def _casilleros_ida(PHI, QC, KC, V, PF, BT_, LA, ORDEN, IDS, W, GAMMA, OUT, SEN, L, T, P, CF, D,
+    def _casilleros_ida(PHI, QC, KC, V, PF, BT_, LA, ORDEN, IDS, W, GAMMA, OUT, SEN, L, T, P, CF, D, NB,
                         escala_phi, escala_c, C: tl.constexpr, PP: tl.constexpr, CFP: tl.constexpr,
                         BD: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr,
                         A32: tl.constexpr):
         """Un programa por (fila r, bloque j): salida de cada pregunta, escrita en su posicion del texto en
-        OUT (B*T, L, D), y las senales (hay, maximo, pico) en SEN (B*T, L, 3)."""
-        r = tl.program_id(0)
-        j = tl.program_id(1)
+        OUT (B*T, L, D), y las senales (hay, maximo, pico) en SEN (B*T, L, 3). Cuadricula de un solo eje
+        (r * NB + j): el segundo eje de CUDA llega solo a 65 535 (textos de mas de ~2 millones de piezas)."""
+        pid = tl.program_id(0)
+        r = pid // NB
+        j = pid % NB
         (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos,
          tau) = _cas_puntajes(PHI, QC, KC, PF, BT_, LA, ORDEN, IDS, W, GAMMA, r, j, L, T, P, CF, escala_phi,
                               escala_c, C, PP, CFP, K, IEEE, A32)
@@ -361,8 +369,9 @@ if triton is not None:
         (lugar 1, la escribe el programa de su bloque) y como bloque anterior (lugar 0, la escribe el programa del
         bloque siguiente; si no hay siguiente, el ultimo programa escribe ceros): G*_K (2, B*T, L, .). Lo de gamma y
         w_sufijo va a PARTES, un renglon por programa."""
-        r = tl.program_id(0)
-        j = tl.program_id(1)
+        pid = tl.program_id(0)                               # un solo eje, como la ida
+        r = pid // NB
+        j = pid % NB
         (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos,
          tau) = _cas_puntajes(PHI, QC, KC, PF, BT_, LA, ORDEN, IDS, W, GAMMA, r, j, L, T, P, CF, escala_phi,
                               escala_c, C, PP, CFP, K, IEEE, A32)
@@ -440,8 +449,8 @@ class _CasillerosTriton(torch.autograd.Function):
         NB = triton.cdiv(L, C)
         cfg = dict(C=C, PP=max(16, triton.next_power_of_2(P)), CFP=max(16, triton.next_power_of_2(CF)), BD=64, K=K,
                    IEEE=V.dtype == torch.float32, A32=os.environ.get('TRITON_INTERPRET') == '1')
-        _casilleros_ida[(B * T, NB)](ent[0], ent[1], ent[2], ent[3], ent[4], ent[5], ent[6], orden, ids_o, w,
-                                     gamma, OUT, SEN, L, T, P, CF, D, escala_phi, escala_c, **cfg)
+        _casilleros_ida[(B * T * NB,)](ent[0], ent[1], ent[2], ent[3], ent[4], ent[5], ent[6], orden, ids_o, w,
+                                       gamma, OUT, SEN, L, T, P, CF, D, NB, escala_phi, escala_c, **cfg)
         ctx.save_for_backward(*ent, orden, ids_o, w, gamma)
         ctx.datos = (B, L, P, D, CF, K, T, C, NB, escala_phi, escala_c, cfg,
                      [x.dtype for x in (phi, Qc, Kc, V, Bt, log_alfa)])
@@ -462,7 +471,7 @@ class _CasillerosTriton(torch.autograd.Function):
                  GV=torch.empty((2, BT, L, D), dtype=V.dtype, device=dv),
                  GLA=torch.empty((2, BT, L), **f32), GB_K=torch.empty((2, BT, L), **f32))
         PARTES = torch.empty((BT, NB, K + 2), **f32)
-        _casilleros_vuelta[(BT, NB)](phi, Qc, Kc, V, Pf, Bt, la, orden, ids_o, w, gamma, dsalida.contiguous(),
+        _casilleros_vuelta[(BT * NB,)](phi, Qc, Kc, V, Pf, Bt, la, orden, ids_o, w, gamma, dsalida.contiguous(),
                                      *G.values(), PARTES, L, T, BT, P, CF, D, NB, escala_phi, escala_c, **cfg)
 
         def sumar(q, k):                # tablas (y los dos lugares de cada llave) -> (B, L, ...), en 32 bits

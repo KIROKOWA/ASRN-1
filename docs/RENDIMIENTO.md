@@ -553,6 +553,23 @@ Siguiente prueba (lista, sin correr): memoria con escalas de tiempo más cortas,
 cualquier largo y la memoria larga quede a cargo de la capa ASRN. `memoria_max` (por omisión 1 024) fija la escala más
 larga; el cuaderno grande con `BLOQUES = True` compara ASRN con memoria de 1 024, 128 y 32 piezas.
 
+## 5j. Textos de más de 2 millones de piezas (v89.1)
+
+Los dos kernels de la atención por casilleros se lanzaban con una cuadrícula de dos ejes: (fila de lote y tabla,
+bloque del texto). En CUDA el segundo eje llega solo a **65 535**, así que con `chunk = 32` un texto de más de
+**2 097 120 piezas** hacía fallar el kernel en la GPU (el intérprete de Triton no tiene ese límite, por eso las
+pruebas en CPU no lo veían).
+
+- **Arreglo:** un solo eje, `programa = fila × bloques + bloque`, que llega a 2³¹ − 1. Cada programa hace exactamente
+  las mismas cuentas: la salida y los gradientes son **iguales bit a bit** a los de antes, y pasan las 62 pruebas.
+- **De paso:** ahora el bloque es el eje rápido, así que los bloques vecinos de una misma fila, que comparten la mitad
+  de sus llaves, corren seguidos y pueden aprovechar la caché L2. **A medir** en la A100 con
+  `medir_velocidad_a100.ipynb`.
+- **Revisado en esta misma pasada** (intérprete de Triton en CPU): largos múltiplos exactos del bloque, lotes impares,
+  todo en un solo casillero o nada repetido, 4 tablas, `chunk = 64` y escaneos de 1 a 3 000 elementos. Contra la
+  cuenta en 64 bits, el kernel queda igual de cerca o más cerca que `_acumular` en 32 bits, y repetir da siempre el
+  mismo resultado.
+
 ## 6. Plan
 
 | Paso | Qué | Cómo se comprueba |
@@ -569,5 +586,6 @@ larga; el cuaderno grande con `BLOQUES = True` compara ASRN con memoria de 1 024
 | 6b (hecho) | "Cada 2" compilado por partes (sección 5f) | 214 908 piezas/s con 1 024: no llega a la meta de 215 mil (Transformer compilado: 271 307) |
 | 7 (hecho) | Cada tabla copia solo su parte del vector (`partir_valores`, sección 5g) | +2% (218 788 piezas/s con 1 024): no vale cambiar el modelo; se quitó del código |
 | 8 (hecho en CPU) | Menos conversiones de tipo (sección 5h) | −43% de números convertidos por capa (contado en CPU); velocidad en GPU: `medir_velocidad_a100.ipynb` |
+| 8b (hecho en CPU) | Cuadrícula de un solo eje en la atención por casilleros (sección 5j, v89.1) | Igual bit a bit, 62 pruebas; textos de más de 2 millones de piezas ya no fallan. Velocidad: a medir en la A100 |
 | 9 (en curso) | Bloques locales mejores (sección 5i) | Memoria: −5.7% de perplejidad pero rompe la copia larga. Siguiente: `memoria_max` 128 y 32 (`pruebas_gpu_a100.ipynb` con `BLOQUES = True`) |
 | 10 | Un modelo de 100 millones con FineWeb (`entrenar_100m/`) | Curvas de pérdida, perplejidad con 1 024 y 4 096 piezas y texto de ejemplo |
