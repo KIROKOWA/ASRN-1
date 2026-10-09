@@ -466,5 +466,11 @@ python experimentos/banco_asrn.py calidad ablacion              # horas en CPU; 
 python experimentos/banco_asrn.py resumir                       # tablas en resultados/banco_cpu/RESUMEN.md
 ```
 
-En una GPU el mismo script usa los kernels Triton de ASRN y, si está instalada `flash-linear-attention`, los de Mamba-2
-y RWKV-7; conviene subir `d`, los pasos y los largos para acercarse a un modelo real (`--salida resultados/banco_gpu`).
+**En una A100 (Colab):** [`experimentos/banco_a100.ipynb`](../experimentos/banco_a100.ipynb) corre todo lo anterior a
+escala de GPU (`--perfil a100` de `banco_asrn.py`, más `banco_gpu.py`) contra los **originales** en su versión más
+rápida ([`modelos_oficiales.py`](../experimentos/modelos_oficiales.py)): Transformer++ (receta de Llama con
+FlashAttention-2), Mamba-2 de `mamba_ssm` y RWKV-7 de `flash-linear-attention`. Agrega la estabilidad en la GPU de
+verdad (el `cumsum` de CUDA, el kernel `ESTABLE` compilado, una capa con un millón de piezas), la velocidad de
+entrenar modelos de ~50 M y de escribir con hasta 64 mil piezas de contexto, copia de 1 024 piezas (evaluada con
+16 mil), MQAR con 64 pares y WikiText-103. Unas 3 h 20 min en modo completo (~43 unidades de Colab) o 1 h 20 min en
+modo rápido; guarda cada resultado en Drive y retoma solo si Colab se desconecta.

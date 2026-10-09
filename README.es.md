@@ -214,6 +214,12 @@ usen una corrida nueva: descomprímela en `resultados/corrida_N/` y corre
 
 [![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/pruebas_gpu_a100.ipynb)
 
+**Todo contra los rivales originales:** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) corre el banco
+completo de [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) en una A100 contra Transformer++ (receta de
+Llama, FlashAttention-2), Mamba-2 oficial (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`): las protecciones en la GPU
+de verdad, el costo por capa, la velocidad de entrenar y de escribir, copia, MQAR, WikiText-103 y la ablación (~3 h 20
+min; guarda en Google Drive después de cada corrida y retoma solo si Colab se desconecta).
+
 **Velocidad:** [`experimentos/medir_velocidad_a100.ipynb`](experimentos/medir_velocidad_a100.ipynb) (unos 10 minutos en
 una A100) compara la versión actual de la capa con la anterior en la misma sesión y muestra dónde se va el tiempo.
 

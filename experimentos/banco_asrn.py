@@ -236,12 +236,12 @@ def tarea_copia(n, L, V, semilla):
     return x, y
 
 
-def tarea_mqar(n, L, V, semilla):
-    """Recuerdo asociativo (MQAR, Zoology), largo L con p = L/16 pares: [k1 v1 ... kp vp] y despues (L - 2p)/2 preguntas
-    [k v] con llaves al azar de las p. Llaves en [0, V/2), valores en [V/2, V). Solo cuentan los valores de las
-    preguntas (el resto del objetivo es -100)."""
+def tarea_mqar(n, L, V, semilla, div_pares=16):
+    """Recuerdo asociativo (MQAR, Zoology), largo L con p = L/div_pares pares: [k1 v1 ... kp vp] y despues (L - 2p)/2
+    preguntas [k v] con llaves al azar de las p. Llaves en [0, V/2), valores en [V/2, V). Solo cuentan los valores de
+    las preguntas (el resto del objetivo es -100)."""
     g = torch.Generator().manual_seed(semilla)
-    p = L // 16
+    p = L // div_pares
     nq = (L - 2 * p) // 2
     assert p <= V // 2, (L, V)
     llaves = torch.argsort(torch.rand(n, V // 2, generator=g), -1)[:, :p]
@@ -281,32 +281,135 @@ def lote_texto(n, L, semilla):
     return w[:, :-1], w[:, 1:]
 
 
-TAREAS = {
-    'copia': dict(V=128, largo=256, evaluar=(256, 1024, 4096), pasos=400),
-    'mqar': dict(V=128, largo=256, evaluar=(256, 512, 1024), pasos=600),
-    'texto': dict(V=256, largo=256, evaluar=(256, 1024), pasos=400),
+_WIKI = {}
+
+
+def corpus_wikitext(piezas_entrenar):
+    """WikiText-103 con el tokenizador de GPT-2 (como pruebas_gpu_a100.ipynb): las primeras `piezas_entrenar` piezas
+    de entrenamiento y la validacion entera. Necesita internet y los paquetes datasets y tiktoken."""
+    if _WIKI.get('n', 0) < piezas_entrenar:
+        import datasets
+        import numpy as np
+        import tiktoken
+        enc = tiktoken.get_encoding('gpt2')
+        ds = datasets.load_dataset('Salesforce/wikitext', 'wikitext-103-raw-v1')
+
+        def tokenizar(parte, tope=None):
+            partes, total = [], 0
+            for bloque in parte.iter(batch_size=20000):
+                for ids in enc.encode_ordinary_batch(bloque['text'], num_threads=8):
+                    partes.append(np.asarray(ids, dtype=np.int32))
+                    total += len(ids)
+                if tope and total >= tope:
+                    break
+            todo = np.concatenate(partes)
+            return torch.from_numpy(todo[:tope] if tope else todo).long()
+        _WIKI.update(entrenar=tokenizar(ds['train'], piezas_entrenar), validar=tokenizar(ds['validation']),
+                     n=piezas_entrenar)
+    return _WIKI
+
+
+# Tareas de cada perfil. 'cpu': lo que corre en esta maquina sin GPU (d = 128). 'a100': banco_a100.ipynb, las escalas
+# de las corridas en A100 del proyecto (copia de 1 024, MQAR con 64 pares como el mas dificil de Zoology, WikiText-103
+# con modelos de ~45 M), con los rivales en su version original (modelos_oficiales.py).
+PERFILES = {
+    'cpu': dict(d=128, n_capas=4, semillas=3, tasas=(1e-3, 3e-3), modelos=MODELOS, base_ablacion='receta',
+                tareas={'copia': dict(V=128, largo=256, evaluar=(256, 1024, 4096), pasos=400, lote=16),
+                        'mqar': dict(V=128, largo=256, evaluar=(256, 512, 1024), pasos=600, lote=16),
+                        'texto': dict(V=256, largo=256, evaluar=(256, 1024), pasos=400, lote=16)}),
+    'a100': dict(d=256, n_capas=4, semillas=3, tasas=(1e-3, 3e-3), base_ablacion='estable_A',
+                 modelos=('ASRN', 'Transformer++', 'Mamba-2', 'RWKV-7'),
+                 tareas={'copia': dict(V=512, largo=1024, evaluar=(1024, 4096, 16384), pasos=2000, lote=32),
+                         'mqar': dict(V=8192, largo=512, evaluar=(512, 1024, 2048), pasos=2000, lote=64,
+                                      div_pares=8),
+                         'wikitext': dict(V=50257, largo=1024, evaluar=(1024, 4096), pasos=1220, lote=16, d=512,
+                                          parametros='45m')}),
 }
-# en la ablacion no va 'estable_A': calcula lo mismo que la receta salvo el redondeo (test_asrn_estable.py)
+PERFIL = dict(PERFILES['cpu'], nombre='cpu')
+TAREAS = dict(PERFIL['tareas'])
+# en la ablacion no va 'estable_A' en CPU: calcula lo mismo que la receta salvo el redondeo (test_asrn_estable.py)
 ABLACION = tuple(v for v in bm.VARIANTES if v != 'estable_A')
+
+
+def usar_perfil(nombre, **cambios):
+    """Cambia el perfil ('cpu' o 'a100'). cambios: lo que se quiera ajustar (semillas=2, o tareas con otros pasos)."""
+    global ABLACION
+    PERFIL.clear()
+    PERFIL.update(PERFILES[nombre], nombre=nombre, **{k: v for k, v in cambios.items() if k != 'tareas'})
+    TAREAS.clear()
+    TAREAS.update({k: dict(v) for k, v in PERFILES[nombre]['tareas'].items()})
+    for t, c in cambios.get('tareas', {}).items():
+        TAREAS.setdefault(t, {}).update(c)
+    base = PERFIL['base_ablacion']
+    ABLACION = (base,) + tuple(v for v in bm.VARIANTES if v not in (base, 'receta', 'estable_A'))
+    return PERFIL
+
+
+def forma_de(tarea):
+    """(d, n_capas) del modelo ASRN de esa tarea en el perfil."""
+    t = TAREAS[tarea]
+    d = t.get('d', PERFIL['d'])
+    if 'parametros' in t:
+        return d, asrn.ConfigASRN.para_parametros(t['parametros'], V=t['V'], d=d).n_capas
+    return d, t.get('n_capas', PERFIL['n_capas'])
+
+
+def construir_modelo(nombre, tarea, semilla):
+    """El modelo `nombre` para la tarea: ASRN (y sus variantes 'ASRN:...') o un rival con casi los mismos parametros.
+    En el perfil 'a100', 'ASRN' es la capa estable (grupo A) y los rivales son los originales (modelos_oficiales),
+    con la reimplementacion de rivales_lineales si el original no esta disponible. Devuelve (modelo, implementacion)."""
+    t = TAREAS[tarea]
+    d, n = forma_de(tarea)
+    if nombre == 'ASRN' and PERFIL['nombre'] != 'cpu':
+        nombre = 'ASRN:estable_A'
+    if nombre.startswith('ASRN'):
+        return bm.construir(nombre, t['V'], d, n, semilla, t['largo']), 'asrn'
+    objetivo = asrn.crear_modelo(t['V'], d=d, n_capas=n).num_parametros()
+    if nombre in ('Transformer++', 'Mamba-2', 'RWKV-7') and PERFIL['nombre'] != 'cpu':
+        import modelos_oficiales as mo
+        if mo.disponibles().get(nombre, 'no').startswith('si'):
+            return mo.parecido(nombre, objetivo, t['V'], d, semilla), 'original'
+    reimpl = {'Transformer++': 'Transformer'}.get(nombre, nombre)
+    return bm.construir(reimpl, t['V'], d, n, semilla, t['largo']), 'reimplementacion'
 
 
 def lote_de(tarea, n, L, semilla):
     V = TAREAS[tarea]['V']
+    if tarea == 'wikitext':
+        t = corpus_wikitext(TAREAS[tarea]['pasos'] * TAREAS[tarea]['lote'] * TAREAS[tarea]['largo'])['entrenar']
+        g = torch.Generator().manual_seed(semilla)
+        ini = torch.randint(0, t.numel() - L - 1, (n,), generator=g)
+        w = t[ini.unsqueeze(1) + torch.arange(L + 1)]
+        return w[:, :-1], w[:, 1:]
     if tarea == 'copia':                               # como pruebas_gpu_a100: textos de L, entrada de L - 1
         x, y = tarea_copia(n, L, V, semilla)
         y = y[:, 1:].clone()
         y[:, :L // 2] = -100                           # la primera mitad es azar: solo cuenta la copia (como Zoology)
         return x[:, :-1], y
     if tarea == 'mqar':
-        x, y = tarea_mqar(n, L + 1 if (L + 1) % 2 == 0 else L + 2, V, semilla)
+        x, y = tarea_mqar(n, L + 1 if (L + 1) % 2 == 0 else L + 2, V, semilla, TAREAS[tarea].get('div_pares', 16))
         return x[:, :L], y[:, 1:L + 1]
     return lote_texto(n, L, semilla)
 
 
 @torch.no_grad()
 def evaluar(modelo, tarea, L, n=16, lote=4):
-    """copia/mqar: exactitud (en la segunda mitad / en los valores de las preguntas). texto: bits por byte."""
+    """copia/mqar: exactitud (en la segunda mitad / en los valores de las preguntas). texto: bits por byte. wikitext:
+    perplejidad en la validacion (ventanas seguidas sin solaparse, hasta ~245 mil piezas)."""
     modelo.eval()
+    if tarea == 'wikitext':
+        t = _WIKI['validar']
+        n_vent = min((t.numel() - 1) // L, 245_760 // L)
+        total, cuenta = 0.0, 0
+        for i in range(0, n_vent, lote):
+            idx = torch.arange(i, min(n_vent, i + lote)).unsqueeze(1) * L + torch.arange(L + 1)
+            w = t[idx].to(DISP)
+            with torch.autocast(DISP.type, dtype=torch.bfloat16, enabled=GPU):
+                lg = modelo(w[:, :-1])
+            total += F.cross_entropy(lg.float().reshape(-1, lg.shape[-1]), w[:, 1:].reshape(-1),
+                                     reduction='sum').item()
+            cuenta += w[:, 1:].numel()
+        return {'perplejidad': math.exp(total / cuenta)}
     if tarea == 'texto':
         res = {}
         for parte, maximo in (('validar', 192 if L <= 256 else 48), ('opticks', 192 if L <= 256 else 48)):
@@ -328,7 +431,8 @@ def evaluar(modelo, tarea, L, n=16, lote=4):
     for i in range(0, n, lote):
         x, y = lote_de(tarea, min(lote, n - i), L, semilla=999_000 + i)
         x, y = x.to(DISP), y.to(DISP)
-        lg = modelo(x)
+        with torch.autocast(DISP.type, dtype=torch.bfloat16, enabled=GPU):
+            lg = modelo(x)
         if tarea == 'copia':
             lg, y = lg[:, L // 2:], y[:, L // 2:]
         cuenta = y != -100
@@ -337,10 +441,11 @@ def evaluar(modelo, tarea, L, n=16, lote=4):
     return {'exactitud': aciertos / max(total, 1)}
 
 
-def entrenar(modelo, tarea, semilla, lr, pasos, lote=16):
+def entrenar(modelo, tarea, semilla, lr, pasos, lote=None):
     """El mismo bucle para todos: AdamW (decaimiento 0.1 en matrices, betas 0.9/0.95), calentamiento 2% y coseno hasta
     lr/10, recorte del gradiente en 1, fp32 (bf16 con autocast en GPU). Los mismos lotes para todos los modelos."""
     L = TAREAS[tarea]['largo']
+    lote = lote or TAREAS[tarea].get('lote', 16)
     opt = asrn.crear_optimizador(modelo, lr, 0.1, (0.9, 0.95))
     cal = max(1, pasos // 50)
     modelo.train()
@@ -363,17 +468,24 @@ def entrenar(modelo, tarea, semilla, lr, pasos, lote=16):
     return curva, time.perf_counter() - t0
 
 
-def correr(nombre, tarea, semilla, lr, pasos, d, n_capas):
+def correr(nombre, tarea, semilla, lr, pasos=None, d=None, n_capas=None):
+    """Entrena y evalua un modelo. (d y n_capas: los del perfil; se aceptan por compatibilidad.)"""
     pasos = pasos or TAREAS[tarea]['pasos']
     torch.manual_seed(semilla)
-    m = bm.construir(nombre, TAREAS[tarea]['V'], d, n_capas, semilla, TAREAS[tarea]['largo']).to(DISP)
+    m, impl = construir_modelo(nombre, tarea, semilla)
+    m = m.to(DISP)
     curva, seg = entrenar(m, tarea, semilla, lr, pasos)
     ev = {}
     for L in TAREAS[tarea]['evaluar']:
-        r = evaluar(m, tarea, L, n=16 if L <= 1024 else 8, lote=4 if L <= 1024 else 1)
+        largo_entr = TAREAS[tarea]['largo']
+        r = evaluar(m, tarea, L, n=16 if L <= 4 * largo_entr else 8, lote=4 if L <= 4 * largo_entr else 1)
         ev[str(L)] = r
     fila = {'modelo': nombre, 'tarea': tarea, 'semilla': semilla, 'lr': lr, 'pasos': pasos,
-            'parametros': bm.num_parametros(m), 'segundos': seg, 'curva': curva, 'evaluacion': ev}
+            'parametros': bm.num_parametros(m), 'segundos': seg, 'curva': curva, 'evaluacion': ev,
+            'implementacion': impl, 'perfil': PERFIL['nombre']}
+    del m
+    if GPU:
+        torch.cuda.empty_cache()
     medida = ' | '.join(f"{L}: " + ', '.join(f"{k} {v:.3f}" for k, v in r.items()) for L, r in ev.items())
     print(f"  {nombre:26} {tarea:6} s{semilla} lr {lr:g}: {medida}  ({seg:.0f} s)", flush=True)
     return fila
@@ -382,13 +494,18 @@ def correr(nombre, tarea, semilla, lr, pasos, d, n_capas):
 def _clave(fila):
     """Que tan buena es una corrida (para elegir la tasa): exactitud en el largo de entrenamiento, o -bits por byte."""
     r = fila['evaluacion'][str(TAREAS[fila['tarea']]['largo'])]
+    if 'perplejidad' in r:
+        return -r['perplejidad']
     return r['exactitud'] if 'exactitud' in r else -r['validar']
 
 
-def seccion_calidad(res, guardar, tareas=('copia', 'mqar', 'texto'), modelos=MODELOS, semillas=3, pasos=None,
-                    d=128, n_capas=4, tasas=(1e-3, 3e-3)):
+def seccion_calidad(res, guardar, tareas=('copia', 'mqar', 'texto'), modelos=None, semillas=None, pasos=None,
+                    d=None, n_capas=None, tasas=None):
+    modelos, semillas = modelos or PERFIL['modelos'], semillas or PERFIL['semillas']
+    tasas, d, n_capas = tasas or PERFIL['tasas'], d or PERFIL['d'], n_capas or PERFIL['n_capas']
     out = res.setdefault('calidad', {'d': d, 'n_capas': n_capas, 'pasos': pasos, 'tareas': TAREAS, 'corridas': [],
                                      'mejor_lr': {}})
+    out['tareas'] = {**out.get('tareas', {}), **TAREAS}
     hechas = {(c['modelo'], c['tarea'], c['semilla'], c['lr']) for c in out['corridas']}
 
     def una(nombre, tarea, s, lr):
@@ -400,8 +517,8 @@ def seccion_calidad(res, guardar, tareas=('copia', 'mqar', 'texto'), modelos=MOD
                     if (c['modelo'], c['tarea'], c['semilla'], c['lr']) == (nombre, tarea, s, lr))
 
     for tarea in tareas:
-        print(f"\n== Calidad: {tarea} (d = {d}, {pasos or TAREAS[tarea]['pasos']} pasos de 16 x "
-              f"{TAREAS[tarea]['largo']}) ==", flush=True)
+        print(f"\n== Calidad: {tarea} (d = {forma_de(tarea)[0]}, {pasos or TAREAS[tarea]['pasos']} pasos de "
+              f"{TAREAS[tarea].get('lote', 16)} x {TAREAS[tarea]['largo']}) ==", flush=True)
         for nombre in modelos:
             mejor = max((una(nombre, tarea, 0, lr) for lr in tasas), key=_clave)
             out['mejor_lr'][f'{tarea}/{nombre}'] = mejor['lr']
@@ -410,7 +527,9 @@ def seccion_calidad(res, guardar, tareas=('copia', 'mqar', 'texto'), modelos=MOD
     return out
 
 
-def seccion_ablacion(res, guardar, tareas=('copia', 'mqar'), semillas=3, pasos=None, d=128, n_capas=4):
+def seccion_ablacion(res, guardar, tareas=('copia', 'mqar'), semillas=None, pasos=None, d=None, n_capas=None):
+    semillas = semillas or PERFIL['semillas']
+    d, n_capas = d or PERFIL['d'], n_capas or PERFIL['n_capas']
     out = res.setdefault('ablacion', {'corridas': []})
     mejor_lr = res.get('calidad', {}).get('mejor_lr', {})
     hechas = {(c['modelo'], c['tarea'], c['semilla']) for c in out['corridas']}
@@ -423,7 +542,7 @@ def seccion_ablacion(res, guardar, tareas=('copia', 'mqar'), semillas=3, pasos=N
                 if (nombre, tarea, s) in hechas:
                     continue
                 previa = next((c for c in res.get('calidad', {}).get('corridas', [])
-                               if variante == 'receta' and c['modelo'] == 'ASRN' and c['tarea'] == tarea
+                               if variante == PERFIL['base_ablacion'] and c['modelo'] == 'ASRN' and c['tarea'] == tarea
                                and c['semilla'] == s and c['lr'] == lr), None)
                 fila = dict(previa, modelo=nombre) if previa else correr(nombre, tarea, s, lr, pasos, d, n_capas)
                 out['corridas'].append(fila)
@@ -455,7 +574,7 @@ def _grupo(corridas, modelo, tarea, lr=None):
 
 def _medida(c, L):
     r = c['evaluacion'][str(L)]
-    return r.get('exactitud', r.get('validar'))
+    return r.get('exactitud', r.get('validar', r.get('perplejidad')))
 
 
 def resumir(res):
@@ -492,9 +611,10 @@ def resumir(res):
             [['ASRN'] + [f"{1e3 * f['segundos_por_pieza']:.2f}" for f in e['filas']] + [f"{e['exponente']:.2f}"]]))
     if 'calidad' in res:
         cal = res['calidad']
+        presentes = list(dict.fromkeys(c['modelo'] for c in cal['corridas']))
         for tarea, info in cal['tareas'].items():
             filas = []
-            for m in MODELOS:
+            for m in presentes:
                 lr = cal['mejor_lr'].get(f'{tarea}/{m}')
                 g = _grupo(cal['corridas'], m, tarea, lr) if lr is not None else []
                 if not g:                                   # todavia sin elegir la tasa (corrida en curso)
@@ -502,24 +622,30 @@ def resumir(res):
                 celdas = []
                 for L in info['evaluar']:
                     v = [_medida(c, L) for c in g]
-                    celdas.append(_fmt(*media_desvio(v), pct=tarea != 'texto'))
+                    celdas.append(_fmt(*media_desvio(v), pct=tarea in ('copia', 'mqar'),
+                                       dec=2 if tarea == 'wikitext' else 3))
                 if tarea == 'texto':
                     celdas.append(_fmt(*media_desvio([c['evaluacion'][str(info['largo'])].get('opticks')
                                                       for c in g])))
-                n_tokens = info['largo'] * 16 * g[0]['pasos']        # CPU compartida: orientativo
+                n_tokens = info['largo'] * info.get('lote', 16) * g[0]['pasos']
                 celdas += [f"{statistics.mean(c['segundos'] for c in g):.0f}",
                            f"{n_tokens / statistics.mean(c['segundos'] for c in g):,.0f}"]
                 filas.append([m, f'{lr:g}', len(g), f"{g[0]['parametros']:,}"] + celdas)
-            nombre = {'copia': 'exactitud', 'mqar': 'exactitud', 'texto': 'bits por byte (validación)'}[tarea]
+            if not filas:
+                continue
+            nombre = {'copia': 'exactitud', 'mqar': 'exactitud', 'texto': 'bits por byte (validación)',
+                      'wikitext': 'perplejidad'}[tarea]
             enc = (['Modelo', 'lr', 'semillas', 'parámetros'] + [f'{nombre} L={L}' for L in info['evaluar']]
                    + (['Opticks (bits/byte)'] if tarea == 'texto' else []) + ['s/corrida', 'piezas/s'])
             partes.append(f'### Calidad: {tarea}\n\n' + _tabla(enc, filas))
     if 'ablacion' in res:
         ab = res['ablacion']['corridas']
         for tarea in ('copia', 'mqar'):
-            info = TAREAS[tarea]
+            info = res.get('calidad', {}).get('tareas', {}).get(tarea, TAREAS.get(tarea))
+            if info is None:
+                continue
             filas = []
-            for v in ABLACION:
+            for v in dict.fromkeys(c['modelo'].split(':', 1)[1] for c in ab):
                 g = _grupo(ab, f'ASRN:{v}', tarea)
                 if g:
                     filas.append([v, len(g)] + [_fmt(*media_desvio([_medida(c, L) for c in g]), pct=True)
@@ -537,9 +663,12 @@ def main():
     ap.add_argument('secciones', nargs='*', default=['costo', 'latencia', 'escritura', 'calidad', 'ablacion'])
     ap.add_argument('--salida', default=os.path.join(os.path.dirname(_AQUI), 'resultados', 'banco_cpu'))
     ap.add_argument('--pasos', type=int, default=None, help='por omision, los de cada tarea (TAREAS)')
-    ap.add_argument('--semillas', type=int, default=3)
-    ap.add_argument('--tareas', default='copia,mqar,texto')
+    ap.add_argument('--semillas', type=int, default=None, help='por omision, las del perfil')
+    ap.add_argument('--tareas', default=None, help='por omision: copia,mqar,texto (cpu) o copia,mqar,wikitext (a100)')
+    ap.add_argument('--perfil', default='cpu', choices=sorted(PERFILES))
     a = ap.parse_args()
+    usar_perfil(a.perfil)
+    a.tareas = a.tareas or ','.join(TAREAS)
     os.makedirs(a.salida, exist_ok=True)
     archivo = os.path.join(a.salida, 'resultados.json')
     res = json.load(open(archivo)) if os.path.exists(archivo) else {}
@@ -570,8 +699,8 @@ def main():
         elif s == 'calidad':
             seccion_calidad(res, guardar, tareas=tareas, semillas=a.semillas, pasos=a.pasos)
         elif s == 'ablacion':
-            seccion_ablacion(res, guardar, tareas=tuple(t for t in tareas if t != 'texto'), semillas=a.semillas,
-                             pasos=a.pasos)
+            seccion_ablacion(res, guardar, tareas=tuple(t for t in tareas if t in ('copia', 'mqar')),
+                             semillas=a.semillas, pasos=a.pasos)
         elif s == 'resumir':
             texto = resumir(res)
             print(texto)

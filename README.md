@@ -213,6 +213,12 @@ and run `python resultados/hacer_graficas.py --corrida resultados/corrida_N`.
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/pruebas_gpu_a100.ipynb)
 
+**Everything against the original rivals:** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) runs the
+whole benchmark of [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) on an A100 against Transformer++
+(Llama recipe, FlashAttention-2), the official Mamba-2 (`mamba_ssm`) and RWKV-7 (`flash-linear-attention`): stability
+checks on the real GPU, per-layer cost, training and generation speed, copy, MQAR, WikiText-103 and the ablation
+(~3 h 20 min, saved to Google Drive after every run and resumed automatically).
+
 **Speed:** [`experimentos/medir_velocidad_a100.ipynb`](experimentos/medir_velocidad_a100.ipynb) (about 10 minutes on an
 A100) compares the current layer against the previous version in the same session and shows where the time goes.
 
