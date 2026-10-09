@@ -178,7 +178,7 @@ def pip(*args, timeout=None, env=None):
     return ok
 
 pip('-r', 'requirements.txt')
-pip('flash-linear-attention', 'datasets', 'tiktoken', 'einops', 'ninja', 'packaging', 'wheel')
+pip('flash-linear-attention', 'datasets', 'tiktoken', 'einops', 'ninja', 'packaging', 'wheel', 'matplotlib')
 INSTALACION_MAMBA = 'no'
 if os.environ.get('ASRN_SIN_MAMBA') != '1':
     # mamba-ssm sin compilar su extension de Mamba-1 (Mamba-2 no la usa: sus kernels SSD son Triton); con sus

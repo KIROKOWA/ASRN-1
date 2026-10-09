@@ -510,8 +510,9 @@ def graficas(res, carpeta):
     def lineas(filas, clave_x, clave_y, titulo, ylabel, nombre, escala=1.0, logy=True):
         por = {}
         for f in filas:
-            if f.get(clave_y) is not None:
-                por.setdefault(f['modelo'], []).append((f[clave_x], escala * f[clave_y]))
+            v = f.get(clave_y)
+            if v is not None and math.isfinite(v) and v > 0:
+                por.setdefault(f['modelo'], []).append((f[clave_x], escala * v))
         if not por:
             return
         fig, eje = plt.subplots(figsize=(7, 4.3))
@@ -528,15 +529,29 @@ def graficas(res, carpeta):
         eje.legend(fontsize=8)
         guardar(fig, nombre)
 
+    def seguro(fn, *args, **kw):                         # una grafica que falla no detiene las demas
+        try:
+            fn(*args, **kw)
+        except Exception as e:                          # noqa: BLE001
+            print(f'(una grafica de {fn.__name__} no se pudo hacer: {type(e).__name__}: {e})')
+            plt.close('all')
+
     if 'capa_gpu' in res:
-        lineas(res['capa_gpu']['filas'], 'largo', 'segundos', 'Una capa: ida y vuelta', 'ms', 'capa_tiempo.png', 1e3)
-        lineas(res['capa_gpu']['filas'], 'largo', 'memoria_gb', 'Una capa: memoria pico', 'GB', 'capa_memoria.png')
+        seguro(lineas, res['capa_gpu']['filas'], 'largo', 'segundos', 'Una capa: ida y vuelta', 'ms',
+               'capa_tiempo.png', 1e3)
+        seguro(lineas, res['capa_gpu']['filas'], 'largo', 'memoria_gb', 'Una capa: memoria pico', 'GB',
+               'capa_memoria.png')
     if 'modelo_gpu' in res:
-        lineas(res['modelo_gpu']['filas'], 'largo', 'piezas_por_s', 'Entrenar ~50 M (32 768 piezas por paso)',
+        seguro(lineas, res['modelo_gpu']['filas'], 'largo', 'piezas_por_s', 'Entrenar ~50 M (32 768 piezas por paso)',
                'piezas por segundo', 'modelo_velocidad.png', logy=False)
     if 'escritura_gpu' in res:
-        lineas(res['escritura_gpu']['filas'], 'contexto', 'ms_por_pieza', 'Escribir: costo de cada pieza nueva',
+        seguro(lineas, res['escritura_gpu']['filas'], 'contexto', 'ms_por_pieza', 'Escribir: costo de cada pieza nueva',
                'ms por pieza', 'escritura.png')
+    seguro(_graficas_calidad, res, plt, guardar)
+    return hechas
+
+
+def _graficas_calidad(res, plt, guardar):
     cal = res.get('calidad')
     if cal:
         for tarea, info in cal['tareas'].items():
@@ -575,7 +590,7 @@ def graficas(res, carpeta):
             if not g:
                 continue
             info = cal['tareas'][tarea] if cal else banco.TAREAS[tarea]
-            L = info['evaluar'][1]
+            L = info['evaluar'][min(1, len(info['evaluar']) - 1)]   # el primer largo mas alla del de entrenar
             vs = {}
             for c in g:
                 vs.setdefault(c['modelo'].split(':', 1)[1], []).append(100 * banco._medida(c, L))
@@ -588,4 +603,3 @@ def graficas(res, carpeta):
             eje.set_title(f'Ablación de ASRN: {tarea}')
             eje.grid(True, axis='y', alpha=0.3)
             guardar(fig, f'ablacion_{tarea}.png')
-    return hechas
