@@ -263,13 +263,16 @@ if triton is not None:
         return c
 
     @triton.jit
-    def _cas_puntajes(PHI, QC, KC, PF, BT_, LA, ORDEN, IDS, W, GAMMA, r, j, L, T,
+    def _cas_puntajes(PHI, QC, KC, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, r, j, L, T,
                       P, CF, escala_phi, escala_c,
                       C: tl.constexpr, PP: tl.constexpr, CFP: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr,
-                      A32: tl.constexpr):
+                      A32: tl.constexpr, ESTABLE: tl.constexpr):
         """Puntajes del bloque j (C preguntas) de la fila r = b*T + tabla contra sus 2C llaves (el bloque anterior
         y el actual en el orden por casillero), con todo lo que hace _acumular: phi, confirmacion, sufijo, nucleo
-        de tiempo y mascara (mismo casillero, entre las C anteriores, llave real)."""
+        de tiempo y mascara (mismo casillero, entre las C anteriores, llave real).
+        ESTABLE (asrn_estable.py): el reloj llega en dos partes de 32 bits, BT_ (alta) y BLO (baja), de un reloj de 64
+        bits, y el nucleo de tiempo usa la diferencia B_k - B_q tomada ANTES de multiplicar por la tasa (sin
+        cancelar dos numeros grandes). Sin ESTABLE, BLO no se lee y todo es como siempre."""
         b = r // T
         tau = r % T
         iq = tl.arange(0, C)
@@ -308,34 +311,50 @@ if triton is not None:
         bq = tl.load(BT_ + filq, mask=qm, other=0.0)
         bk = tl.load(BT_ + filk, mask=km, other=0.0)
         lak = tl.load(LA + filk, mask=km, other=0.0)
-        sc = sc + peso + (lak + tasa * bk)[None, :] - (tasa * bq)[:, None]
+        if ESTABLE:
+            # la parte alta se resta exacta entre piezas cercanas (Sterbenz) y la baja corrige el redondeo
+            bq_bajo = tl.load(BLO + filq, mask=qm, other=0.0)
+            bk_bajo = tl.load(BLO + filk, mask=km, other=0.0)
+            dt = (bk[None, :] - bq[:, None]) + (bk_bajo[None, :] - bq_bajo[:, None])
+            sc = sc + peso + lak[None, :] + tasa * dt
+        else:
+            dt = bk[None, :] - bq[:, None]
+            sc = sc + peso + (lak + tasa * bk)[None, :] - (tasa * bq)[:, None]
         valido = ((ik[None, :] >= iq[:, None]) & (ik[None, :] < C + iq[:, None]) & (qid[:, None] == kid[None, :])
                   & km[None, :] & qm[:, None])
         sc = tl.where(valido, sc, -1e9)
-        return (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos, tau)
+        return (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos, tau, dt)
 
     @triton.jit
-    def _cas_softmax(sc, valido):
-        """softmax(sc) * hay, como _acumular (sin llaves validas: todo 0). Devuelve tambien hay y el maximo."""
-        m = tl.max(sc, 1)
-        e = tl.exp(sc - m[:, None])
+    def _cas_softmax(sc, valido, ESTABLE: tl.constexpr):
+        """softmax(sc) * hay, como _acumular (sin llaves validas: todo 0). Devuelve tambien hay y el maximo.
+        ESTABLE: el maximo se toma solo entre las llaves validas y las no validas pesan 0 exacto, por bajo que sea el
+        puntaje de las validas. Sin eso, si todas las validas quedan bajo -1e9 (nucleo de tiempo enorme), la masa
+        se va a las no validas: la propia pregunta y piezas posteriores (el futuro)."""
         hay = tl.max(valido.to(tl.int32), 1) > 0
-        att = e / tl.sum(e, 1)[:, None] * hay.to(tl.float32)[:, None]
+        if ESTABLE:
+            m = tl.where(hay, tl.max(tl.where(valido, sc, float('-inf')), 1), 0.0)
+            e = tl.where(valido, tl.exp(sc - m[:, None]), 0.0)
+            att = e / tl.where(hay, tl.sum(e, 1), 1.0)[:, None]
+        else:
+            m = tl.max(sc, 1)
+            e = tl.exp(sc - m[:, None])
+            att = e / tl.sum(e, 1)[:, None] * hay.to(tl.float32)[:, None]
         return att, hay, m
 
     @triton.jit
-    def _casilleros_ida(PHI, QC, KC, V, PF, BT_, LA, ORDEN, IDS, W, GAMMA, OUT, SEN, L, T, P, CF, D,
+    def _casilleros_ida(PHI, QC, KC, V, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, OUT, SEN, L, T, P, CF, D,
                         escala_phi, escala_c, C: tl.constexpr, PP: tl.constexpr, CFP: tl.constexpr,
                         BD: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr,
-                        A32: tl.constexpr):
+                        A32: tl.constexpr, ESTABLE: tl.constexpr):
         """Un programa por (fila r, bloque j): salida de cada pregunta, escrita en su posicion del texto en
         OUT (B*T, L, D), y las senales (hay, maximo, pico) en SEN (B*T, L, 3)."""
         r = tl.program_id(0)
         j = tl.program_id(1)
         (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos,
-         tau) = _cas_puntajes(PHI, QC, KC, PF, BT_, LA, ORDEN, IDS, W, GAMMA, r, j, L, T, P, CF, escala_phi,
-                              escala_c, C, PP, CFP, K, IEEE, A32)
-        att, hay, m = _cas_softmax(sc, valido)
+         tau, dt) = _cas_puntajes(PHI, QC, KC, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, r, j, L, T, P, CF, escala_phi,
+                                  escala_c, C, PP, CFP, K, IEEE, A32, ESTABLE)
+        att, hay, m = _cas_softmax(sc, valido, ESTABLE)
         salida = r.to(tl.int64) * L + qpos                   # (C,) fila de cada pregunta en OUT
         dc = tl.arange(0, BD)
         for d0 in range(0, D, BD):
@@ -349,10 +368,11 @@ if triton is not None:
         tl.store(SEN + salida * 3 + 2, tl.max(att, 1), mask=qm)
 
     @triton.jit
-    def _casilleros_vuelta(PHI, QC, KC, V, PF, BT_, LA, ORDEN, IDS, W, GAMMA, DO,
+    def _casilleros_vuelta(PHI, QC, KC, V, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, DO,
                            GPHI_Q, GQC, GB_Q, GPHI_K, GKC, GV, GLA, GB_K, PARTES, L, T, BT, P, CF, D, NB,
                            escala_phi, escala_c, C: tl.constexpr, PP: tl.constexpr, CFP: tl.constexpr,
-                           BD: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr, A32: tl.constexpr):
+                           BD: tl.constexpr, K: tl.constexpr, IEEE: tl.constexpr, A32: tl.constexpr,
+                           ESTABLE: tl.constexpr):
         """La vuelta del mismo bloque, recalculando los puntajes (como FlashAttention: nada guardado de la ida).
         DO (B, L, D): gradiente de la salida sumada sobre las tablas, el mismo para todas.
 
@@ -364,9 +384,9 @@ if triton is not None:
         r = tl.program_id(0)
         j = tl.program_id(1)
         (sc, valido, largo, qm, km, filq, filk, phi_q, phi_k, qc, kc, bq, bk, tasa, qpos,
-         tau) = _cas_puntajes(PHI, QC, KC, PF, BT_, LA, ORDEN, IDS, W, GAMMA, r, j, L, T, P, CF, escala_phi,
-                              escala_c, C, PP, CFP, K, IEEE, A32)
-        att, hay, m = _cas_softmax(sc, valido)
+         tau, dt) = _cas_puntajes(PHI, QC, KC, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, r, j, L, T, P, CF, escala_phi,
+                                  escala_c, C, PP, CFP, K, IEEE, A32, ESTABLE)
+        att, hay, m = _cas_softmax(sc, valido, ESTABLE)
         kpos = filk - (r // T).to(tl.int64) * L
         ik = tl.arange(0, 2 * C)
         lugar_k = ((ik >= C).to(tl.int64) * BT + r) * L + kpos         # (2C,) fila de cada llave en G*_K
@@ -412,7 +432,7 @@ if triton is not None:
         tl.store(GLA + cero_k, tl.zeros([2 * C], tl.float32), mask=ultimo)
         tl.store(GB_K + cero_k, tl.zeros([2 * C], tl.float32), mask=ultimo)
         renglon = PARTES + (r.to(tl.int64) * NB + j) * (K + 2)
-        tl.store(renglon, tl.sum(tl.sum(ds * (bk[None, :] - bq[:, None]), 1), 0))     # d tasa
+        tl.store(renglon, tl.sum(tl.sum(ds * dt, 1), 0))                                # d tasa
         for c in tl.static_range(K + 1):
             tl.store(renglon + 1 + c, tl.sum(tl.sum(tl.where(largo == c, ds, 0.0), 1), 0))   # d w_sufijo[c]
 
@@ -429,20 +449,25 @@ class _CasillerosTriton(torch.autograd.Function):
     tablas (B, L, d) y las senales (B*T, L, 3), sin gradiente. Para la vuelta guarda solo sus entradas."""
 
     @staticmethod
-    def forward(ctx, phi, V, Qc, Kc, Bt, log_alfa, w, gamma, Pf, orden, ids_o, T, C, escala_phi, escala_c):
+    def forward(ctx, phi, V, Qc, Kc, Bt, log_alfa, w, gamma, Pf, orden, ids_o, T, C, escala_phi, escala_c,
+                Bt_bajo=None):
+        """Bt_bajo (opcional, asrn_estable.py): la parte baja (B, L) de un reloj de 64 bits cuya parte alta es Bt.
+        Con ella los kernels corren en modo ESTABLE (ver _cas_puntajes y _cas_softmax); sin ella, como siempre."""
         B, L, P = phi.shape
         D, CF, K = V.shape[-1], Qc.shape[-1], Pf.shape[-1]
         ent = [x.contiguous() for x in (phi, Qc, Kc, V, Pf, Bt.float(), log_alfa.float())]
+        bajo = ent[5] if Bt_bajo is None else Bt_bajo.detach().float().contiguous()
         orden, ids_o = orden.contiguous(), ids_o.contiguous()
         w, gamma = w.detach().float().contiguous(), gamma.detach().float().contiguous()
         OUT = torch.empty((B * T, L, D), dtype=V.dtype, device=V.device)
         SEN = torch.empty((B * T, L, 3), dtype=torch.float32, device=V.device)
         NB = triton.cdiv(L, C)
         cfg = dict(C=C, PP=max(16, triton.next_power_of_2(P)), CFP=max(16, triton.next_power_of_2(CF)), BD=64, K=K,
-                   IEEE=V.dtype == torch.float32, A32=os.environ.get('TRITON_INTERPRET') == '1')
-        _casilleros_ida[(B * T, NB)](ent[0], ent[1], ent[2], ent[3], ent[4], ent[5], ent[6], orden, ids_o, w,
+                   IEEE=V.dtype == torch.float32, A32=os.environ.get('TRITON_INTERPRET') == '1',
+                   ESTABLE=Bt_bajo is not None)
+        _casilleros_ida[(B * T, NB)](ent[0], ent[1], ent[2], ent[3], ent[4], ent[5], bajo, ent[6], orden, ids_o, w,
                                      gamma, OUT, SEN, L, T, P, CF, D, escala_phi, escala_c, **cfg)
-        ctx.save_for_backward(*ent, orden, ids_o, w, gamma)
+        ctx.save_for_backward(*ent, bajo, orden, ids_o, w, gamma)
         ctx.datos = (B, L, P, D, CF, K, T, C, NB, escala_phi, escala_c, cfg,
                      [x.dtype for x in (phi, Qc, Kc, V, Bt, log_alfa)])
         ctx.mark_non_differentiable(SEN)
@@ -450,7 +475,7 @@ class _CasillerosTriton(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, dsalida, _dsen):
-        phi, Qc, Kc, V, Pf, Bt, la, orden, ids_o, w, gamma = ctx.saved_tensors
+        phi, Qc, Kc, V, Pf, Bt, la, bajo, orden, ids_o, w, gamma = ctx.saved_tensors
         B, L, P, D, CF, K, T, C, NB, escala_phi, escala_c, cfg, tipos = ctx.datos
         BT, dv = B * T, V.device
         f32 = dict(dtype=torch.float32, device=dv)
@@ -462,7 +487,7 @@ class _CasillerosTriton(torch.autograd.Function):
                  GV=torch.empty((2, BT, L, D), dtype=V.dtype, device=dv),
                  GLA=torch.empty((2, BT, L), **f32), GB_K=torch.empty((2, BT, L), **f32))
         PARTES = torch.empty((BT, NB, K + 2), **f32)
-        _casilleros_vuelta[(BT, NB)](phi, Qc, Kc, V, Pf, Bt, la, orden, ids_o, w, gamma, dsalida.contiguous(),
+        _casilleros_vuelta[(BT, NB)](phi, Qc, Kc, V, Pf, Bt, bajo, la, orden, ids_o, w, gamma, dsalida.contiguous(),
                                      *G.values(), PARTES, L, T, BT, P, CF, D, NB, escala_phi, escala_c, **cfg)
 
         def sumar(q, k):                # tablas (y los dos lugares de cada llave) -> (B, L, ...), en 32 bits
@@ -473,7 +498,7 @@ class _CasillerosTriton(torch.autograd.Function):
         return (sumar(G['GPHI_Q'], G['GPHI_K']).to(tp), sumar(None, G['GV']).to(tv),
                 G['GQC'].view(B, T, L, CF).sum(1, dtype=torch.float32).to(tq), sumar(None, G['GKC']).to(tk),
                 sumar(G['GB_Q'], G['GB_K']).to(tb), sumar(None, G['GLA']).to(tl_), partes[:, 1:].sum(0),
-                partes[:, 0] / C, None, None, None, None, None, None, None)
+                partes[:, 0] / C, None, None, None, None, None, None, None, None)
 
 
 class _Escaneo(torch.autograd.Function):
@@ -2093,7 +2118,9 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
     con escalado si no, fp32 en CPU), 'fp32', 'bf16' o 'fp16'. compilar: False, 'partes' (compilar_partes: lo mas
     rapido en GPU, necesita PyTorch >= 2.14) o True (el modelo entero; deja de usar los kernels Triton). Un paso con
     perdida NaN/inf se salta (mas de
-    `max_saltos` seguidos detiene todo). validacion: tensor 1D aparte, evaluado cada `evaluar_cada` pasos.
+    `max_saltos` seguidos detiene todo). recorte: norma maxima del gradiente (0/None: sin recorte) o un objeto que se
+    llama sin argumentos despues de cada backward, recorta y devuelve la norma (asrn_estable.RecorteDinamico).
+    validacion: tensor 1D aparte, evaluado cada `evaluar_cada` pasos.
     guardar_en='modelo.pt': guarda cada `guardar_cada` pasos y al final (archivo que carga cargar() y que sirve para
     reanudar=), y el mejor en validacion en 'modelo.mejor.pt'. Ctrl+C guarda y termina. Devuelve el historial.
 
@@ -2208,7 +2235,10 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
             norma = float('nan')
             if math.isfinite(perdida):
                 escalador.unscale_(opt)
-                norma = torch.nn.utils.clip_grad_norm_(base.parameters(), recorte if recorte else float('inf'))
+                if callable(recorte):                   # recorte propio, p. ej. asrn_estable.RecorteDinamico(modelo)
+                    norma = recorte()
+                else:
+                    norma = torch.nn.utils.clip_grad_norm_(base.parameters(), recorte if recorte else float('inf'))
                 norma = float(norma.full_tensor() if _es_dtensor(norma) else norma)
             # con fp16 el escalador ya salta los pasos con gradiente inf; en fp32/bf16 lo hacemos aqui
             if not math.isfinite(perdida) or (precision != 'fp16' and not math.isfinite(norma)):

@@ -96,6 +96,15 @@ This is research code. We separate what has been measured from what has not.
 - Local blocks: replacing the convolution with a fading memory (`mezcla='memoria'`) lowers perplexity by 5.7% but
   breaks copying on longer sequences (35% at 4×). The convolution stays the default.
 
+**Stability review (October 2026, CPU; [report in Spanish](docs/ESTABILIDAD_Y_BANCO.md)):** two numerical defects found
+in `asrn_v89.py` and fixed in [`asrn_estable.py`](asrn_estable.py), which keeps the same weights and gives the same
+outputs in normal use (to rounding, 1e-7): (1) the bucket mask is a score of −1e9, not −∞, so with an extreme time
+kernel the softmax moves its mass to invalid keys, including the query itself and later tokens (a causality leak,
+reproduced in PyTorch and in the Triton kernel); (2) the proper-time clock is a 32-bit running sum, which loses 2% of
+precision between neighbouring tokens at 1M tokens, 10% at 4M, and stops advancing from 16M. The stable layer uses
+an exact mask and a 64-bit clock (two 32-bit parts in the kernel), plus bounds on β, log α and the gate signals, and
+an optional per-group dynamic gradient clipping (`RecorteDinamico`).
+
 **Not yet tested:** multi-GPU training, large models (the [kit to train a 100M one](entrenar_100m/LEEME.md) is ready
 but has not been run), compute-matched comparisons, Long Range Arena, and scaling curves. Mamba-2 and RWKV-7 here are
 reimplementations (not the official trained models), and their training speed here does not represent their optimized
@@ -189,6 +198,7 @@ validation loss) holds only the weights: load it with `cargar()`. `--largo_cada 
 ```bash
 python pruebas/test_asrn_v89.py            # all 62 (2 to 4 minutes on CPU)
 python pruebas/test_asrn_v89.py fsdp       # only tests whose name contains "fsdp"
+python pruebas/test_asrn_estable.py        # 14 tests of the protected layer (asrn_estable.py)
 python pruebas/verificar_gpu_v89.py        # 7 GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile,
                                            #   GPU = CPU, causality, step-by-step generation
 ```
@@ -203,6 +213,12 @@ and run `python resultados/hacer_graficas.py --corrida resultados/corrida_N`.
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/pruebas_gpu_a100.ipynb)
 
+**Everything against the original rivals:** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) runs the
+whole benchmark of [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) on an A100 against Transformer++
+(Llama recipe, FlashAttention-2), the official Mamba-2 (`mamba_ssm`) and RWKV-7 (`flash-linear-attention`): stability
+checks on the real GPU, per-layer cost, training and generation speed, copy, MQAR, WikiText-103 and the ablation
+(~3 h 20 min, saved to Google Drive after every run and resumed automatically).
+
 **Speed:** [`experimentos/medir_velocidad_a100.ipynb`](experimentos/medir_velocidad_a100.ipynb) (about 10 minutes on an
 A100) compares the current layer against the previous version in the same session and shows where the time goes.
 
@@ -210,12 +226,13 @@ A100) compares the current layer against the previous version in the same sessio
 
 ```
 asrn_v89.py           all of ASRN in one file: the layer, the model, configuration, training, generation, FSDP, CLI
+asrn_estable.py       the ASRN layer with numerical protections for very long inputs (same weights as asrn_v89)
 requirements.txt      torch and numpy
 docs/                 how it works (ARQUITECTURA.md), the technical report, speed (RENDIMIENTO.md) and the diagrams
 resultados/           the A100 runs (resultados.json), the charts (SVG and the interactive page) and their summary
 entrenar_100m/        everything to train a 103M ASRN on FineWeb in Colab
-experimentos/         the Colab notebooks (GPU tests, speed), Mamba-2 and RWKV-7 (rivales_lineales.py) and the
-  fuentes/            quotation experiment; in fuentes/, the scripts that build the notebooks
+experimentos/         the Colab notebooks (GPU tests, speed), Mamba-2 and RWKV-7 (rivales_lineales.py), the
+  fuentes/            benchmark suite (banco_asrn.py) and the quotation experiment; in fuentes/, the notebook builders
 pruebas/              the automated tests and the GPU check
   versiones_anteriores/   v85 and v87, kept only so the tests and the quotation experiment can compare against them
 ```
@@ -223,6 +240,11 @@ pruebas/              the automated tests and the GPU check
 ## Known limitations
 
 - ASRN's advantage comes from finding and reusing repetitions. On tokens that never repeat, earlier experiments found it slightly worse than a local-only baseline.
+- In `asrn_v89.CapaASRN` the proper-time clock is 32-bit: beyond ~1M tokens per sequence use `asrn_estable` (64-bit
+  clock and exact mask).
+- Generation (`escribir`) scores the new token against the whole memory before keeping the C most recent per bucket:
+  O(t) per new token (3.8 ms at 512 tokens of context, 14.6 ms at 32k on CPU). An O(1) design is described in
+  [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md), section 2.4.
 - fp16 with FSDP is rejected on purpose; use bf16.
 - Keep the weights in float32 and get bf16/fp16 speed through autocast (`entrenar(..., precision='bf16')`, or
   `torch.autocast` when you run the model). Converting the model with `.to(torch.bfloat16)` or `.half()` is rejected

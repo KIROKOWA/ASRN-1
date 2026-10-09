@@ -95,6 +95,16 @@ Es código de investigación. Separamos lo medido de lo que no se ha medido.
 - Bloques locales: cambiar la convolución por una memoria que se desvanece (`mezcla='memoria'`) baja la perplejidad
   5.7% pero rompe la copia con textos más largos (35% a 4 veces). La convolución sigue por omisión.
 
+**Revisión de estabilidad (octubre de 2026, en CPU; [informe](docs/ESTABILIDAD_Y_BANCO.md)):** se encontraron dos
+defectos numéricos en `asrn_v89.py`, corregidos en [`asrn_estable.py`](asrn_estable.py), que usa los mismos pesos y da
+lo mismo en el uso normal (salvo el redondeo, 1e-7): (1) la máscara de los casilleros es un puntaje de −1e9, no −∞, así
+que con un núcleo de tiempo extremo el softmax manda su masa a llaves no válidas, entre ellas la propia pregunta y piezas
+posteriores (una fuga causal, reproducida en PyTorch y en el kernel Triton); (2) el reloj de tiempo propio es una suma
+acumulada en 32 bits, que pierde 2% de precisión entre piezas vecinas con 1 millón de piezas, 10% con 4 millones y se
+detiene desde 16 millones. La capa estable usa una máscara exacta y un reloj de 64 bits (dos partes de 32 en el
+kernel), más topes para β, log α y las señales de la puerta, y un recorte dinámico del gradiente por grupos
+(`RecorteDinamico`), opcional.
+
 **Sin probar todavía:** varias GPUs, modelos grandes (el [kit para entrenar uno de 100 millones](entrenar_100m/LEEME.md)
 está listo, pero no se ha corrido), comparación a igual tiempo de cómputo, Long Range Arena y las curvas de escalado.
 Mamba-2 y RWKV-7 son reimplementaciones (no los modelos oficiales entrenados) y su velocidad de entrenamiento aquí no
@@ -188,6 +198,7 @@ forma de antes) y `--mezcla memoria` cambia la convolución de los bloques local
 ```bash
 python pruebas/test_asrn_v89.py            # las 62 (de 2 a 4 minutos en CPU)
 python pruebas/test_asrn_v89.py fsdp       # solo las que tienen "fsdp" en el nombre
+python pruebas/test_asrn_estable.py        # 14 pruebas de la capa con protecciones (asrn_estable.py)
 python pruebas/verificar_gpu_v89.py        # 7 comprobaciones en GPU: bf16, memoria del checkpoint, FSDP con NCCL,
                                            #   torch.compile, GPU = CPU, causalidad, escribir paso a paso
 ```
@@ -203,6 +214,12 @@ usen una corrida nueva: descomprímela en `resultados/corrida_N/` y corre
 
 [![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/pruebas_gpu_a100.ipynb)
 
+**Todo contra los rivales originales:** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) corre el banco
+completo de [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) en una A100 contra Transformer++ (receta de
+Llama, FlashAttention-2), Mamba-2 oficial (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`): las protecciones en la GPU
+de verdad, el costo por capa, la velocidad de entrenar y de escribir, copia, MQAR, WikiText-103 y la ablación (~3 h 20
+min; guarda en Google Drive después de cada corrida y retoma solo si Colab se desconecta).
+
 **Velocidad:** [`experimentos/medir_velocidad_a100.ipynb`](experimentos/medir_velocidad_a100.ipynb) (unos 10 minutos en
 una A100) compara la versión actual de la capa con la anterior en la misma sesión y muestra dónde se va el tiempo.
 
@@ -211,12 +228,13 @@ una A100) compara la versión actual de la capa con la anterior en la misma sesi
 ```
 asrn_v89.py           todo ASRN en un archivo: la capa, el modelo, la configuración, entrenar, escribir, FSDP y la
                       línea de comandos
+asrn_estable.py       la capa ASRN con protecciones numéricas para textos muy largos (mismos pesos que asrn_v89)
 requirements.txt      torch y numpy
 docs/                 cómo funciona (ARQUITECTURA.md), el reporte técnico, la velocidad (RENDIMIENTO.md) y los diagramas
 resultados/           las corridas en A100 (resultados.json), las gráficas (SVG y la página interactiva) y su resumen
 entrenar_100m/        todo para entrenar un ASRN de 103 millones con FineWeb en Colab
-experimentos/         los cuadernos de Colab (pruebas en GPU, velocidad), Mamba-2 y RWKV-7 (rivales_lineales.py) y el
-  fuentes/            experimento de citas; en fuentes/, los programas que arman los cuadernos
+experimentos/         los cuadernos de Colab (pruebas en GPU, velocidad), Mamba-2 y RWKV-7 (rivales_lineales.py), el
+  fuentes/            banco de pruebas (banco_asrn.py) y el experimento de citas; en fuentes/, los que arman los cuadernos
 pruebas/              las pruebas automáticas y la verificación en GPU
   versiones_anteriores/   v85 y v87, solo para que las pruebas y el experimento de citas puedan comparar
 ```
@@ -224,6 +242,11 @@ pruebas/              las pruebas automáticas y la verificación en GPU
 ## Limitaciones conocidas
 
 - La ventaja de ASRN viene de encontrar y reutilizar repeticiones. En piezas que nunca se repiten, experimentos anteriores lo midieron un poco peor que una línea base solo local.
+- En `asrn_v89.CapaASRN` el reloj de tiempo propio es de 32 bits: con más de ~1 millón de piezas por texto, usa
+  `asrn_estable` (reloj de 64 bits y máscara exacta).
+- Escribir (`escribir`) puntúa la pieza nueva contra toda la memoria antes de quedarse con las C más recientes de cada
+  casillero: O(t) por pieza nueva (3.8 ms con 512 piezas de contexto, 14.6 ms con 32 mil, en CPU). El diseño para O(1)
+  está en [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md), sección 2.4.
 - fp16 con FSDP se rechaza a propósito; usa bf16.
 - Los pesos van en float32 y la velocidad de bf16/fp16 se obtiene con autocast (`entrenar(..., precision='bf16')`, o
   `torch.autocast` al usar el modelo). Convertir el modelo con `.to(torch.bfloat16)` o `.half()` se rechaza con un
