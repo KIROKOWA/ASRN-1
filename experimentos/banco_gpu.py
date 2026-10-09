@@ -195,7 +195,7 @@ def seccion_estabilidad_gpu(res):
                 acc.update(capa._repeticion(sig, beta, Bt + c, la))
                 return capa._combinar(acc, h)
             base = salida(0.0)
-            corr[nombre] = {f'{c:.0e}': ((salida(c) - base).abs().max() / base.abs().max()).item()
+            corr[nombre] = {f'{c:g}': ((salida(c) - base).abs().max() / base.abs().max()).item()
                             for c in (1e6, 1.6e7, 1e9)}
     out['fuga_gamma_1e9'] = fugas
     out['reloj_corrido'] = corr
@@ -390,7 +390,7 @@ def seccion_escritura_gpu(res, contextos=None, nuevos=32):
                 continue
             fila = {'modelo': nombre, 'contexto': L0, 'implementacion': impl}
             try:
-                x = torch.randint(0, 1000, (1, L0), device=DISP)
+                x = torch.randint(0, cfg.V, (1, L0), device=DISP)
                 pieza = torch.zeros(1, dtype=torch.long, device=DISP)
                 if GPU:
                     torch.cuda.reset_peak_memory_stats()

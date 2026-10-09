@@ -31,7 +31,7 @@ Por eso:
 | Memoria guardada | ASRN: 43 KB por pieza y capa en PyTorch, **20 KB con el kernel Triton** (d = 512, fp32), constante con el largo |
 | Latencia (CPU) | ASRN crece con exponente 1.14–1.22, el Transformer 1.83; se cruzan entre 2 y 8 mil piezas, y con 32 768 ASRN es 2.6–3.0× más rápido |
 | Escritura | **Hoy cuesta O(t) por pieza** (recorre toda la memoria): 3.8 → 14.6 ms por pieza de 512 a 32 768 piezas de contexto. Se puede hacer O(1) (sección 2.4) |
-| Calidad y ablación | Sección 5.5 y 5.6 |
+| Calidad | Copia (CPU, 3 semillas): ASRN 99.8% con 4 veces el largo de entrenamiento y 74% con 16; el Transformer cae al azar fuera de su largo; Mamba-2 no la aprendió con este presupuesto. MQAR, WikiText y ablación: en la A100 (`banco_a100.ipynb`) |
 
 ## 1. Análisis arquitectónico y matemático
 
@@ -389,7 +389,15 @@ Todo con [`experimentos/banco_asrn.py`](../experimentos/banco_asrn.py) (los mode
 
 ### 5.2 Costo por capa (exacto, independiente del hardware)
 
-COSTO
+| Capa (d = 512) | MFLOP/pieza L=1024 | MFLOP/pieza L=4096 | MFLOP/pieza L=16384 | KB guardados/pieza |
+|---|---|---|---|---|
+| ASRN (v89) | 5.19 | 5.14 | 5.13 | 43.8 |
+| ASRN (estable) | 5.19 | 5.14 | 5.13 | 43.9 |
+| Transformer | 9.44 | 18.87 | 56.62 | 12.0 |
+| Mamba-2 | 22.12 | 22.10 | 22.09 | 93.8 |
+| RWKV-7 | 8.26 | — | — | 183.3 |
+| ASRN (v89) + kernel | (igual) | (igual) | (igual) | 20.1 |
+| ASRN (estable) + kernel | (igual) | (igual) | (igual) | 20.2 |
 
 - **ASRN cuesta lo mismo por pieza con cualquier largo** (5.1 MFLOP); la atención crece lineal con el largo y con 16 mil
   piezas cuesta 11 veces más. Con d = 512, la capa ASRN cuesta menos FLOPs que una capa de atención incluso a largo
@@ -402,7 +410,13 @@ COSTO
 
 ### 5.3 Latencia de una capa (CPU, 4 núcleos)
 
-LATENCIA
+| Capa (d = 256) | L=512 | L=2048 | L=8192 | L=32768 | exponente |
+|---|---|---|---|---|---|
+| ASRN (v89) | 22.7 | 63.7 | 317.6 | 1853.8 | 1.22 |
+| ASRN (estable) | 26.9 | 67.5 | 297.7 | 1608.8 | 1.14 |
+| Transformer | 5.3 | 29.6 | 331.5 | 4796.0 | 1.83 |
+| Mamba-2 | 18.2 | 83.6 | 417.7 | 9847.8 | 1.72 |
+| RWKV-7 | 310.8 | 1896.0 | — | — | nan |
 
 - ASRN crece casi lineal (exponente 1.14–1.22: el costo por pieza sube algo por los ordenamientos y la caché); la
   atención crece con exponente 1.83. **Se cruzan entre 2 y 8 mil piezas; con 32 768 ASRN es 2.6–3.0 veces más
@@ -413,7 +427,9 @@ LATENCIA
 
 ### 5.4 Escritura
 
-ESCRITURA
+| Contexto | 512 | 2048 | 8192 | 32768 | exponente |
+|---|---|---|---|---|---|
+| ASRN | 3.83 | 5.09 | 8.93 | 14.55 | 0.33 |
 
 Hoy cada pieza nueva cuesta más cuanto más texto hay detrás (sección 2.4): el exponente 0.33 en este rango esconde un
 costo fijo de ~3.5 ms; lo que crece es ~0.23 µs por pieza de contexto, lineal. Mamba-2 y RWKV-7 escriben en tiempo
@@ -421,11 +437,32 @@ constante por diseño, y la atención con caché de llaves en tiempo lineal.
 
 ### 5.5 Calidad
 
-CALIDAD
+**Copia** (CPU; 3 semillas con la mejor tasa de cada modelo):
+
+| Modelo | lr | semillas | parámetros | exactitud L=256 | exactitud L=1024 | exactitud L=4096 | s/corrida | piezas/s |
+|---|---|---|---|---|---|---|---|---|
+| ASRN | 0.003 | 3 | 684,100 | 100.0% ± 0.0 | 99.8% ± 0.1 | 74.3% ± 9.4 | 112 | 14,633 |
+| Transformer | 0.001 | 3 | 609,920 | 100.0% ± 0.0 | 0.7% ± 0.0 | 0.8% ± 0.1 | 35 | 46,739 |
+| Mamba-2 | 0.001 | 3 | 721,608 | 0.9% ± 0.2 | 0.8% ± 0.0 | 0.8% ± 0.1 | 132 | 12,450 |
+
+- **Solo ASRN copia en textos más largos que los de entrenamiento:** 99.8% con 4 veces el largo y 74% (64–83% según la
+  semilla) con 16 veces. El Transformer copia perfecto en el largo de entrenamiento y cae al azar (0.7%) fuera de él:
+  sus posiciones (RoPE) no generalizan. Mamba-2 no aprendió la tarea con este presupuesto (400 pasos) con ninguna de las
+  dos tasas; RWKV-7 llegó a 5.3% con su única corrida (tasa 10⁻³, semilla 0; la batería se detuvo ahí, porque en CPU
+  RWKV-7 corre paso a paso y cada corrida tarda 10 minutos).
+- **MQAR** (piloto, una semilla, 600 pasos con 16 pares): ASRN 100% con el largo de entrenamiento y 99.9% con 4 veces
+  el largo y el número de pares; el Transformer 7.8%. Es la operación que ASRN trae incorporada ("dónde apareció esta
+  pieza y qué vino después"); los rivales tienen que aprenderla, y con este presupuesto chico no les alcanza.
+- **Pendiente:** MQAR con 3 semillas, WikiText-103 y la comparación con Mamba-2 y RWKV-7 originales se corren en
+  [`experimentos/banco_a100.ipynb`](../experimentos/banco_a100.ipynb), con la escala y los kernels de una A100. Este
+  documento se completa con esos resultados.
 
 ### 5.6 Ablación
 
-ABLACION
+Pendiente de la corrida en A100 (`banco_a100.ipynb`, sección 10): ASRN quitando una pieza a la vez (puerta, señales de
+la puerta, reloj, Hawkes y racha, sufijo exacto, confirmación, número de tablas, la capa entera), el grupo B de
+protecciones y la propuesta de mezclar las tablas por logsumexp, en copia y MQAR. En CPU la batería se detuvo antes
+de llegar a la ablación.
 
 ### 5.7 Comparación matemática
 
@@ -452,7 +489,22 @@ sección 2.2 bajarían ese cruce, a estimar en GPU.
 
 ### 5.8 Conclusión: dónde domina ASRN
 
-CONCLUSION
+Con lo medido hasta ahora (preliminar: falta la corrida en A100):
+
+1. **Recuperación exacta a distancia y más allá del largo de entrenamiento** (copia, MQAR): es donde ASRN domina con
+   claridad. Copia con 4 veces el largo de entrenamiento casi sin error y con 16 veces conserva ~74%, mientras el
+   Transformer cae al azar fuera de su largo y los modelos de estado fijo no aprendieron la copia con el mismo
+   presupuesto. Casos de uso: código, registros, documentos con citas textuales, preguntas sobre un contexto largo
+   donde la respuesta está escrita tal cual.
+2. **Entrenar con textos largos:** su costo por pieza no crece con el largo (5.1 MFLOP por capa a cualquier largo;
+   exponente de tiempo 1.1–1.2 contra 1.8 de la atención). En CPU pasa a la atención entre 2 y 8 mil piezas; en una
+   A100 el cruce estimado está entre 4 y 13 mil (sección 5.7), y por encima de eso la ventaja crece lineal con el largo.
+3. **Donde no domina:** textos cortos (< 4 mil piezas: FlashAttention es más rápida), escribir con contextos muy largos
+   (hoy O(t) por pieza; Mamba-2 y RWKV-7 son O(1); la sección 2.4 da el camino para igualarlos en tiempo, no en memoria)
+   y, según las corridas anteriores del proyecto, la perplejidad en texto que se repite poco (RWKV-7 fue mejor en
+   WikiText). La corrida en A100 lo vuelve a medir contra las versiones originales.
+4. **Para textos de más de ~1 millón de piezas, la capa estable no es opcional:** el reloj de 32 bits de v89 pierde
+   precisión de forma medible desde ahí y se detiene desde 16 millones.
 
 ## 6. Cómo reproducir
 
