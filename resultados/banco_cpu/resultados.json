@@ -1,0 +1,341 @@
+{
+ "entorno": {
+  "torch": "2.14.1+cu130",
+  "dispositivo": "cpu",
+  "hilos": 4,
+  "gpu": null
+ },
+ "costo": {
+  "d": 512,
+  "filas": [
+   {
+    "modelo": "ASRN (v89)",
+    "largo": 1024,
+    "flops_por_pieza": 5185040.0,
+    "bytes_guardados_por_pieza": 44891.2734375
+   },
+   {
+    "modelo": "ASRN (v89)",
+    "largo": 4096,
+    "flops_por_pieza": 5144720.0,
+    "bytes_guardados_por_pieza": 44240.818359375
+   },
+   {
+    "modelo": "ASRN (v89)",
+    "largo": 16384,
+    "flops_por_pieza": 5134640.0,
+    "bytes_guardados_por_pieza": 44078.20458984375
+   },
+   {
+    "modelo": "ASRN (estable)",
+    "largo": 1024,
+    "flops_por_pieza": 5185040.0,
+    "bytes_guardados_por_pieza": 44985.2265625
+   },
+   {
+    "modelo": "ASRN (estable)",
+    "largo": 4096,
+    "flops_por_pieza": 5144720.0,
+    "bytes_guardados_por_pieza": 44333.306640625
+   },
+   {
+    "modelo": "ASRN (estable)",
+    "largo": 16384,
+    "flops_por_pieza": 5134640.0,
+    "bytes_guardados_por_pieza": 44170.32666015625
+   },
+   {
+    "modelo": "Transformer",
+    "largo": 1024,
+    "flops_por_pieza": 6291456.0,
+    "bytes_guardados_por_pieza": 12328.0
+   },
+   {
+    "modelo": "Transformer",
+    "largo": 4096,
+    "flops_por_pieza": 6291456.0,
+    "bytes_guardados_por_pieza": 12328.0
+   },
+   {
+    "modelo": "Transformer",
+    "largo": 16384,
+    "flops_por_pieza": 6291456.0,
+    "bytes_guardados_por_pieza": 12328.0
+   },
+   {
+    "modelo": "Mamba-2",
+    "largo": 1024,
+    "flops_por_pieza": 22118838.0,
+    "bytes_guardados_por_pieza": 96094.625
+   },
+   {
+    "modelo": "Mamba-2",
+    "largo": 4096,
+    "flops_por_pieza": 22095469.5,
+    "bytes_guardados_por_pieza": 96081.40625
+   },
+   {
+    "modelo": "Mamba-2",
+    "largo": 16384,
+    "flops_por_pieza": 22089627.375,
+    "bytes_guardados_por_pieza": 96078.1015625
+   },
+   {
+    "modelo": "RWKV-7",
+    "largo": 1024,
+    "flops_por_pieza": 8257472.0,
+    "bytes_guardados_por_pieza": 187688.0
+   }
+  ]
+ },
+ "latencia": {
+  "d": 256,
+  "dispositivo": "cpu",
+  "filas": [
+   {
+    "modelo": "ASRN (v89)",
+    "largo": 512,
+    "segundos": 0.02269452700011243
+   },
+   {
+    "modelo": "ASRN (v89)",
+    "largo": 2048,
+    "segundos": 0.06373106700038988
+   },
+   {
+    "modelo": "ASRN (v89)",
+    "largo": 8192,
+    "segundos": 0.3175993084998936
+   },
+   {
+    "modelo": "ASRN (v89)",
+    "largo": 32768,
+    "segundos": 1.8537775935001264
+   },
+   {
+    "modelo": "ASRN (estable)",
+    "largo": 512,
+    "segundos": 0.026890854999692237
+   },
+   {
+    "modelo": "ASRN (estable)",
+    "largo": 2048,
+    "segundos": 0.06753146700020807
+   },
+   {
+    "modelo": "ASRN (estable)",
+    "largo": 8192,
+    "segundos": 0.2976731850001215
+   },
+   {
+    "modelo": "ASRN (estable)",
+    "largo": 32768,
+    "segundos": 1.6088090845000806
+   },
+   {
+    "modelo": "Transformer",
+    "largo": 512,
+    "segundos": 0.005344331000287639
+   },
+   {
+    "modelo": "Transformer",
+    "largo": 2048,
+    "segundos": 0.02960213799997291
+   },
+   {
+    "modelo": "Transformer",
+    "largo": 8192,
+    "segundos": 0.3314597285000218
+   },
+   {
+    "modelo": "Transformer",
+    "largo": 32768,
+    "segundos": 4.79601993350002
+   },
+   {
+    "modelo": "Mamba-2",
+    "largo": 512,
+    "segundos": 0.01824414600014279
+   },
+   {
+    "modelo": "Mamba-2",
+    "largo": 2048,
+    "segundos": 0.08357669199995144
+   },
+   {
+    "modelo": "Mamba-2",
+    "largo": 8192,
+    "segundos": 0.4176744629996847
+   },
+   {
+    "modelo": "Mamba-2",
+    "largo": 32768,
+    "segundos": 9.8478287060002
+   },
+   {
+    "modelo": "RWKV-7",
+    "largo": 512,
+    "segundos": 0.31079751599963856
+   },
+   {
+    "modelo": "RWKV-7",
+    "largo": 2048,
+    "segundos": 1.8960331940002106
+   }
+  ],
+  "exponente": {
+   "ASRN (v89)": 1.2155818855642628,
+   "ASRN (estable)": 1.1435723563083322,
+   "Transformer": 1.834998116797667,
+   "Mamba-2": 1.7201403000317506,
+   "RWKV-7": NaN
+  }
+ },
+ "escritura": {
+  "filas": [
+   {
+    "contexto": 512,
+    "segundos_por_pieza": 0.003834593312490142
+   },
+   {
+    "contexto": 2048,
+    "segundos_por_pieza": 0.005085616875021515
+   },
+   {
+    "contexto": 8192,
+    "segundos_por_pieza": 0.008927003312493298
+   },
+   {
+    "contexto": 32768,
+    "segundos_por_pieza": 0.014551266187510237
+   }
+  ],
+  "exponente": 0.3291875410284315
+ },
+ "costo_kernel": {
+  "d": 512,
+  "filas": [
+   {
+    "modelo": "ASRN (v89) + kernel",
+    "largo": 512,
+    "bytes_guardados_por_pieza": 20688.046875
+   },
+   {
+    "modelo": "ASRN (v89) + kernel",
+    "largo": 1024,
+    "bytes_guardados_por_pieza": 20618.0234375
+   },
+   {
+    "modelo": "ASRN (estable) + kernel",
+    "largo": 512,
+    "bytes_guardados_por_pieza": 20724.015625
+   },
+   {
+    "modelo": "ASRN (estable) + kernel",
+    "largo": 1024,
+    "bytes_guardados_por_pieza": 20654.0078125
+   }
+  ]
+ },
+ "calidad": {
+  "d": 128,
+  "n_capas": 4,
+  "pasos": null,
+  "tareas": {
+   "copia": {
+    "V": 128,
+    "largo": 256,
+    "evaluar": [
+     256,
+     1024,
+     4096
+    ],
+    "pasos": 400
+   },
+   "mqar": {
+    "V": 128,
+    "largo": 256,
+    "evaluar": [
+     256,
+     512,
+     1024
+    ],
+    "pasos": 600
+   },
+   "texto": {
+    "V": 256,
+    "largo": 256,
+    "evaluar": [
+     256,
+     1024
+    ],
+    "pasos": 400
+   }
+  },
+  "corridas": [
+   {
+    "modelo": "ASRN",
+    "tarea": "copia",
+    "semilla": 0,
+    "lr": 0.001,
+    "pasos": 400,
+    "parametros": 684100,
+    "segundos": 109.23516802700033,
+    "curva": [
+     [
+      40,
+      4.849490642547607
+     ],
+     [
+      80,
+      4.849968433380127
+     ],
+     [
+      120,
+      4.847427845001221
+     ],
+     [
+      160,
+      4.846880912780762
+     ],
+     [
+      200,
+      4.845543384552002
+     ],
+     [
+      240,
+      4.848159313201904
+     ],
+     [
+      280,
+      4.8450188636779785
+     ],
+     [
+      320,
+      4.84545373916626
+     ],
+     [
+      360,
+      4.844804763793945
+     ],
+     [
+      400,
+      4.844658851623535
+     ]
+    ],
+    "evaluacion": {
+     "256": {
+      "exactitud": 0.006889763779527559
+     },
+     "1024": {
+      "exactitud": 0.009050880626223091
+     },
+     "4096": {
+      "exactitud": 0.007877381533952125
+     }
+    }
+   }
+  ],
+  "mejor_lr": {}
+ }
+}
