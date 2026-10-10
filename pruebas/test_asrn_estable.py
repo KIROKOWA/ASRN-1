@@ -134,7 +134,7 @@ def test_convertir_guardar_cargar():
     assert all(isinstance(c, est.CapaASRNEstable) for c in m.largos)
     with tempfile.TemporaryDirectory() as tmp:
         v89.guardar(m, os.path.join(tmp, 'm.pt'))
-        cargado = est.convertir(v89.cargar(os.path.join(tmp, 'm.pt')))
+        cargado = est.convertir(v89.cargar(os.path.join(tmp, 'm.pt'), 'cpu'))     # sin 'cpu', con GPU va a la GPU
     with torch.no_grad():
         assert (cargado(x) - antes).abs().max() < 1e-5
     est.convertir(cargado, est.Protecciones.ninguna())                  # ya estable: solo cambia las protecciones

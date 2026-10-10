@@ -91,16 +91,38 @@ MAMBA_COMPILADO = True      # intenta causal-conv1d compilado (el camino fusiona
                             # esta version de PyTorch y compilarlo tarda mas de 8 min, Mamba-2 usa conv1d de PyTorch
 REPO = 'https://github.com/KIROKOWA/ASRN-1.git'
 RAMA = 'claude/asrn-estable-banco'
+# Para CONTINUAR una corrida (los resultados en Drive se conservan; lo ya hecho no se repite):
+SEMILLAS = None             # None: las del perfil (3). 1: solo la semilla 0 (con sus dos tasas) de lo que falte
+REHACER = []                # resultados a borrar antes de correr, para rehacerlos: 'seccion', 'seccion/modelo' o
+                            # 'seccion/modelo/tarea'; secciones: calidad, ablacion, capa_gpu, modelo_gpu, escritura_gpu
 ''')
 
 md(r'''
+### Continuar la corrida del 9 de octubre (falta RWKV-7)
+
+La primera corrida completa en A100 (`resultados/banco_a100/` en el repositorio) dejó todo hecho salvo **RWKV-7**, que no
+arrancó por un error del envoltorio (fla no arma un RWKV-7 de 1 capa; ya corregido), y la variante de ablación
+`mezcla_lse` en MQAR (dio NaN por un error del experimento; ya corregido). Para completarla, con la **misma carpeta de
+Drive**:
+
+```python
+SECCIONES = ['capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext', 'ablacion']
+MAMBA_COMPILADO = False                 # causal-conv1d no tiene rueda para esta versión: ahorra 8 min
+REHACER = ['ablacion/ASRN:mezcla_lse/mqar']
+SEMILLAS = None                         # ~80 min (≈ 18 unidades): RWKV-7 con 3 semillas, como los demás
+# SEMILLAS = 1                          # ~45 min (≈ 10 unidades): RWKV-7 solo con la semilla 0
+```
+
+Solo corre lo que falta: RWKV-7 en cada sección y `mezcla_lse` en MQAR.
+
 ## 1. Preparación
 ''')
 
 code(r'''
 import os, subprocess, sys
 for _n, _v in dict(MODO='completo', GUARDAR_EN_DRIVE=True, CARPETA_DRIVE='ASRN/banco_a100', MAMBA_COMPILADO=True,
-                   REPO='https://github.com/KIROKOWA/ASRN-1.git', RAMA='claude/asrn-estable-banco',
+                   REPO='https://github.com/KIROKOWA/ASRN-1.git', RAMA='claude/asrn-estable-banco', SEMILLAS=None,
+                   REHACER=[],
                    SECCIONES=['pruebas', 'estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext',
                               'ablacion']).items():
     if _n not in globals():
@@ -217,6 +239,8 @@ AJUSTES = {
                    tareas={'copia': dict(pasos=3, lote=2, evaluar=(1024,)), 'mqar': dict(pasos=3, lote=2, evaluar=(512,)),
                            'wikitext': dict(pasos=3, lote=2, d=64, parametros='4m', evaluar=(1024,))}),
 }[MODO_EFECTIVO]
+if SEMILLAS is not None:
+    AJUSTES = dict(AJUSTES, semillas=SEMILLAS)
 banco.usar_perfil('a100', **AJUSTES)
 print('Modo', MODO_EFECTIVO, '| tareas:', {t: (c['pasos'], c['lote'], c['largo']) for t, c in banco.TAREAS.items()})
 
@@ -231,6 +255,24 @@ RES['entorno'] = {
     'modo': MODO_EFECTIVO, 'mamba': INSTALACION_MAMBA, 'originales': mo.disponibles(),
     'compila': bg.COMPILA}
 RES.setdefault('estado', {})
+
+def _rehacer(pedido):
+    """Borra de RES lo que pide 'seccion[/modelo[/tarea]]' para que se vuelva a correr."""
+    partes = pedido.split('/')
+    seccion, modelo, tarea = (partes + [None, None])[:3]
+    sec = RES.get(seccion)
+    if not sec:
+        return 0
+    clave = 'corridas' if 'corridas' in sec else 'filas'
+    antes = len(sec[clave])
+    sec[clave] = [f for f in sec[clave] if not ((modelo is None or f.get('modelo') == modelo)
+                                                and (tarea is None or f.get('tarea') == tarea))]
+    if seccion == 'calidad' and modelo:                      # que vuelva a elegir su tasa
+        for k in [k for k in sec.get('mejor_lr', {}) if k.endswith('/' + modelo) and (tarea is None or k.startswith(tarea + '/'))]:
+            del sec['mejor_lr'][k]
+    return antes - len(sec[clave])
+for _p in REHACER:
+    print(f'REHACER {_p}: {_rehacer(_p)} resultados borrados')
 
 def guardar():
     tmp = ARCHIVO + '.tmp'

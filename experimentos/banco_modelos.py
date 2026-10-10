@@ -245,11 +245,16 @@ class MezclaLSE(estable.CapaASRNEstable):
         anteriores = (j >= i) & (j < C + i)
         valido = (preguntas(ids_o).unsqueeze(2) == llaves(ids_o).unsqueeze(1)) & llaves(real).unsqueeze(1) & anteriores
         att, hay, sc_max = estable._softmax_valido(sc, valido, True)                    # (W, C, 2C)
-        # log Z de cada (pregunta, tabla) y su peso entre las tablas de esa pieza: softmax sobre las tablas
-        ref = torch.where(hay, sc_max, torch.zeros_like(sc_max))
-        logz = (ref + torch.log(torch.where(valido, (sc - ref).exp(), 0.0).sum(-1, keepdim=True).clamp(min=1e-30)))
-        logz_t = desordenar(torch.where(hay, logz, torch.full_like(logz, float('-inf'))))   # (B, T, L, 1)
-        peso_t = torch.softmax(logz_t, dim=1).nan_to_num(0.0)                         # (B, T, L, 1)
+        # log Z de cada (pregunta, tabla) y su peso entre las tablas de esa pieza: softmax sobre las tablas.
+        # Todo enmascarado ANTES de exp: un puntaje no valido grande daria exp = inf, y su gradiente (0 * inf) NaN
+        # aunque despues se descarte (asi fallo MQAR en la A100). Las filas sin llaves validas no aportan.
+        entrada = torch.where(hay, sc.masked_fill(~valido, float('-inf')), torch.zeros_like(sc))
+        logz = torch.where(hay, torch.logsumexp(entrada, -1, keepdim=True), torch.zeros_like(sc_max))   # (W, C, 1)
+        logz_t, hay_t = desordenar(logz), desordenar(hay.float())                     # (B, T, L, 1) cada uno
+        m = torch.where(hay_t > 0, logz_t, torch.full_like(logz_t, float('-inf'))).amax(1, keepdim=True)
+        m = torch.where(torch.isfinite(m), m, torch.zeros_like(m)).detach()
+        e = torch.where(hay_t > 0, (logz_t - m).clamp(max=0).exp(), torch.zeros_like(logz_t))
+        peso_t = e / e.sum(1, keepdim=True).clamp(min=1e-30)                          # (B, T, L, 1), suma 1 o 0
         peso_w = torch.zeros(att.shape[0] * C, device=dv, dtype=att.dtype).index_copy(
             0, fila, peso_t.reshape(-1)).view(att.shape[0], C, 1)                       # (W, C, 1)
         out = torch.bmm(att * peso_w, llaves(V_o))

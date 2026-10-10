@@ -290,12 +290,17 @@ def _contar(clase, V, d, n):
         return clase(V, d, n).num_parametros()
 
 
+# fla no arma un RWKV-7 de 1 capa: su inicializacion divide por num_hidden_layers - 1 (fla/layers/rwkv7.py)
+MINIMO_CAPAS = {'RWKV-7': 2}
+
+
 def parecido(nombre, objetivo, V, d, semilla=0, maximo=96):
-    """El modelo `nombre` de ancho d con el numero de capas (al menos 1) que deja sus parametros mas cerca de
-    `objetivo`."""
+    """El modelo `nombre` de ancho d con el numero de capas (al menos MINIMO_CAPAS, 1 si no dice) que deja sus
+    parametros mas cerca de `objetivo`."""
     clase = CLASES[nombre]
-    uno, dos = _contar(clase, V, d, 1), _contar(clase, V, d, 2)
-    n = min(maximo, max(1, round((objetivo - (uno - (dos - uno))) / (dos - uno))))
+    minimo = MINIMO_CAPAS.get(nombre, 1)
+    base, mas_una = _contar(clase, V, d, minimo), _contar(clase, V, d, minimo + 1)
+    n = min(maximo, max(minimo, minimo + round((objetivo - base) / (mas_una - base))))
     torch.manual_seed(semilla)
     return clase(V, d, n)
 
@@ -315,7 +320,8 @@ class CapaOficial(nn.Module):
             self.mezcla = Mamba2(d, d_state=128, headdim=64, use_mem_eff_path=conv1d_fusionada(), layer_idx=0)
         else:
             from fla.layers import RWKV7Attention
-            self.mezcla = RWKV7Attention(hidden_size=d, head_dim=64, layer_idx=0, num_hidden_layers=1)
+            # la primera capa de un modelo de 2 (fla no arma uno de 1: ver MINIMO_CAPAS)
+            self.mezcla = RWKV7Attention(hidden_size=d, head_dim=64, layer_idx=0, num_hidden_layers=2)
 
     def forward(self, h):
         x = self.ln(h)
