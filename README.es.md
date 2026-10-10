@@ -105,19 +105,20 @@ detiene desde 16 millones (el `cumsum` de CUDA en una A100 da lo mismo: 2.2%, 8.
 los pasos con 16 millones). La capa estable usa una máscara exacta y un reloj de 64 bits (dos partes de 32 en el
 kernel; en GPU su proyección no pasa por TF32), más topes para β, log α y las señales de la puerta, y un recorte
 dinámico del gradiente por grupos (`RecorteDinamico`), opcional. En una A100 cierra la fuga exactamente y cuesta +3%
-de tiempo y +5% de memoria con 262 mil piezas.
+de tiempo y +4–5% de memoria con 262 mil piezas.
 
-**Contra los rivales originales en una A100 (primera corrida, octubre de 2026; falta RWKV-7):** con Transformer++
-(receta de Llama, FlashAttention-2) y Mamba-2 oficial (`mamba_ssm`, sin `causal-conv1d`), nada compilado. Un modelo
+**Contra los rivales en una A100 (primera corrida, octubre de 2026; falta RWKV-7):** con nuestro Transformer++
+(receta de Llama con FlashAttention-2; sus normas, RoPE y SwiGLU sin fusionar) y Mamba-2 oficial (`mamba_ssm`, sin `causal-conv1d`), nada compilado. Un modelo
 ASRN de ~50 M entrena a 170–173 mil piezas/s con textos de 1 a 32 mil piezas; el Transformer++ baja de 183 mil a 78
 mil (ASRN es 2.17 veces más rápido con 32 mil y 5% más lento con mil) y Mamba-2 queda en ~115 mil. Una capa sola es
 la más lenta de las tres por debajo de 16 mil piezas (un piso de ~12 ms de lanzamientos) y la más rápida desde ~19 mil
-(22.5 veces la atención y 2.7 veces Mamba-2 con 262 mil, con 2.0 y 1.3 veces su memoria). Escribir es lo más lento (41
+(22.5 veces la atención y 2.7 veces un bloque entero de Mamba-2 con 262 mil, con 2.0 y 1.3 veces su memoria). Escribir es lo más lento (41
 ms por pieza, 2.8 veces el Transformer++). Calidad a escala chica (3 semillas, dos tasas): copia con 4 veces el largo
-de entrenamiento 99.9% (los dos rivales, al azar), MQAR con 4 veces los pares 98.5% contra 54.4% de Mamba-2 (el
+de entrenamiento 99.9% (el Transformer++, al azar; Mamba-2 no aprendió la tarea), MQAR con 4 veces los pares 98.5% contra 54.4% de Mamba-2 (el
 Transformer++ no aprendió MQAR con este presupuesto) y perplejidad en WikiText-103 (45 M de parámetros, 20 M de
-piezas) 67.8 contra 74.2 (Mamba-2) y 93.7 (Transformer++). Salvedades en el informe: falta RWKV-7 (que superó a ASRN en
-texto en una corrida anterior), tasas en el borde de la grilla, un solo corpus, lejos de converger.
+posiciones de entrenamiento) 67.8 contra 74.2 (Mamba-2) y 93.7 (Transformer++). Salvedades en el informe: falta RWKV-7
+(que superó a ASRN en texto en una corrida anterior), tasas en el borde de la grilla (con 10⁻³ Mamba-2 queda por
+delante de ASRN), un solo corpus, lejos de converger.
 
 **Sin probar todavía:** varias GPUs, modelos grandes (el [kit para entrenar uno de 100 millones](entrenar_100m/LEEME.md)
 está listo, pero no se ha corrido), comparación a igual tiempo de cómputo, Long Range Arena y las curvas de escalado.
@@ -229,9 +230,9 @@ usen una corrida nueva: descomprímela en `resultados/corrida_N/` y corre
 
 [![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/pruebas_gpu_a100.ipynb)
 
-**Todo contra los rivales originales:** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) corre el banco
-completo de [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) en una A100 contra Transformer++ (receta de
-Llama, FlashAttention-2), Mamba-2 oficial (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`): las protecciones en la GPU
+**Todo contra los rivales:** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) corre el banco de
+[docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) en una A100 contra Transformer++ (nuestra receta de Llama con
+FlashAttention-2), Mamba-2 oficial (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`): las protecciones en la GPU
 de verdad, el costo por capa, la velocidad de entrenar y de escribir, copia, MQAR, WikiText-103 y la ablación (~3 h 20
 min; guarda en Google Drive después de cada corrida y retoma solo si Colab se desconecta; los resultados de la primera
 corrida están en [`resultados/banco_a100/`](resultados/banco_a100/RESUMEN.md)).

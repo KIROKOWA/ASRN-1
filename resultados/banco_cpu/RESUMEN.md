@@ -5,7 +5,7 @@
 | ASRN (v89) | 5.19 | 5.14 | 5.13 | 43.8 |
 | ASRN (estable) | 5.19 | 5.14 | 5.13 | 43.9 |
 | Transformer | 9.44 | 18.87 | 56.62 | 12.0 |
-| Mamba-2 | 22.12 | 22.10 | 22.09 | 93.8 |
+| Mamba-2 | 11.48 | 11.48 | 11.48 | 93.8 |
 | RWKV-7 | 8.26 | — | — | 183.3 |
 | ASRN (v89) + kernel | (igual) | (igual) | (igual) | 20.1 |
 | ASRN (estable) + kernel | (igual) | (igual) | (igual) | 20.2 |

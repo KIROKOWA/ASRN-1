@@ -223,8 +223,9 @@ flash-linear-attention para su recurrencia; el resto de su código es PyTorch si
 
 - **Verificación:** 6 pasan y `torch.compile` se salta. Los kernels de Mamba-2 y RWKV-7 dan lo mismo que su
   recurrencia paso a paso (diferencia relativa 1.9·10⁻³ y 1.5·10⁻³, redondeo de bf16). Pruebas automáticas: 59 pasan,
-  2 se saltan y **1 falla**: `test_entrenar_aprende_a_copiar_y_reanuda` (con PyTorch 2.11 en la A100 la pérdida de
-  copia queda en 4.19; con PyTorch 2.14 pasa). Sigue sin explicar.
+  2 se saltan y **1 falla**: `test_entrenar_aprende_a_copiar_y_reanuda` (en la A100 la pérdida de copia queda en
+  4.19; pasaba con la misma versión de PyTorch, 2.11, en las corridas 2 a 4, y pasa en CPU con 2.14). Sigue sin
+  explicar: no está aislado si la causa es el cambio de código, la versión o la máquina.
 - **Texto real (WikiText-103), mejor tasa, 3 semillas, los mismos 30 millones de piezas:**
 
 | Modelo | Perplejidad con 1 024 | Con 4 096 | Minutos por corrida |

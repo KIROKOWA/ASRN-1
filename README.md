@@ -105,18 +105,20 @@ precision between neighbouring tokens at 1M tokens, 10% at 4M, and stops advanci
 A100 gives the same: 2.2%, 8.6%, and stopped on 16% of the steps at 16M). The stable layer uses an exact mask and a
 64-bit clock (two 32-bit parts in the kernel; on GPU its projection avoids TF32), plus bounds on β, log α and the gate
 signals, and an optional per-group dynamic gradient clipping (`RecorteDinamico`). On an A100 it closes the leak
-exactly and costs +3% time and +5% memory at 262k tokens.
+exactly and costs +3% time and +4–5% memory at 262k tokens.
 
-**Against the original rivals on an A100 (first run, October 2026; RWKV-7 still to run):** with Transformer++
-(Llama recipe, FlashAttention-2) and the official Mamba-2 (`mamba_ssm`, without `causal-conv1d`), nothing compiled.
+**Against the rivals on an A100 (first run, October 2026; RWKV-7 still to run):** with our Transformer++ (Llama
+recipe with FlashAttention-2; its norms, RoPE and SwiGLU are not fused) and the official Mamba-2 (`mamba_ssm`, without `causal-conv1d`), nothing compiled.
 A ~50M ASRN model trains at 170–173k tokens/s from 1k to 32k tokens per sequence; Transformer++ drops from 183k to 78k
 (ASRN is 2.17× faster at 32k, 5% slower at 1k) and Mamba-2 stays at ~115k. One layer alone is the slowest of the three
-below 16k tokens (a ~12 ms launch floor) and the fastest from ~19k (22.5× attention, 2.7× Mamba-2 at 262k, with 2.0×
-and 1.3× their memory). Generation is the slowest (41 ms per token, 2.8× Transformer++). Quality at small scale (3
-seeds, two learning rates): copy at 4× the training length 99.9% (both rivals at chance), MQAR with 4× the pairs 98.5%
+below 16k tokens (a ~12 ms launch floor) and the fastest from ~19k (22.5× attention and 2.7× a whole Mamba-2 block at 262k,
+with 2.0× and 1.3× their memory). Generation is the slowest (41 ms per token, 2.8× Transformer++). Quality at small scale (3
+seeds, two learning rates): copy at 4× the training length 99.9% (Transformer++ at chance; Mamba-2
+did not learn the task at all), MQAR with 4× the pairs 98.5%
 vs 54.4% for Mamba-2 (Transformer++ did not learn MQAR in this budget), and WikiText-103 perplexity (45M parameters,
-20M tokens) 67.8 vs 74.2 (Mamba-2) and 93.7 (Transformer++). Caveats in the report: no RWKV-7 yet (it beat ASRN on text
-in an earlier run), learning rates at the grid edges, one corpus, far from convergence.
+20M training positions) 67.8 vs 74.2 (Mamba-2) and 93.7 (Transformer++). Caveats in the report: no RWKV-7 yet (it beat
+ASRN on text in an earlier run), learning rates at the grid edges (at 1e-3 Mamba-2 beats ASRN), one corpus, far from
+convergence.
 
 **Not yet tested:** multi-GPU training, large models (the [kit to train a 100M one](entrenar_100m/LEEME.md) is ready
 but has not been run), compute-matched comparisons, Long Range Arena, and scaling curves. In the five runs above, Mamba-2 and RWKV-7
@@ -226,9 +228,9 @@ and run `python resultados/hacer_graficas.py --corrida resultados/corrida_N`.
 
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/pruebas_gpu_a100.ipynb)
 
-**Everything against the original rivals:** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) runs the
-whole benchmark of [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) on an A100 against Transformer++
-(Llama recipe, FlashAttention-2), the official Mamba-2 (`mamba_ssm`) and RWKV-7 (`flash-linear-attention`): stability
+**Everything against the rivals:** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) runs the
+benchmark of [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) on an A100 against Transformer++ (our Llama
+recipe with FlashAttention-2), the official Mamba-2 (`mamba_ssm`) and RWKV-7 (`flash-linear-attention`): stability
 checks on the real GPU, per-layer cost, training and generation speed, copy, MQAR, WikiText-103 and the ablation
 (~3 h 20 min, saved to Google Drive after every run and resumed automatically; results of the first run in
 [`resultados/banco_a100/`](resultados/banco_a100/RESUMEN.md)).

@@ -38,12 +38,12 @@ Este cuaderno corre, en una **A100 de Google Colab**, todo el banco de [`docs/ES
 a escala de GPU: las pruebas del repositorio, las protecciones numéricas en la GPU de verdad, el costo por capa, la
 velocidad de entrenar y de escribir, la calidad en tres tareas y la ablación. **Nada viene de corridas anteriores.**
 
-**Los rivales son los originales, en su versión más rápida:**
+**Los rivales, en su versión más rápida disponible** (Mamba-2 y RWKV-7 originales; el Transformer++ es nuestro):
 
 | Modelo | Implementación | Kernels |
 |---|---|---|
 | **ASRN** | `asrn_estable.py` (la capa de v89 con las protecciones del grupo A; mismos pesos y cuentas) | Triton propios en modo `ESTABLE`; compilado por partes donde PyTorch lo permite |
-| **Transformer++** | La receta de Llama (RMSNorm, SwiGLU, RoPE), la referencia de los artículos de Mamba y RWKV | `scaled_dot_product_attention` = FlashAttention-2 en A100; caché de llaves para escribir; compilado donde se puede |
+| **Transformer++** | La receta de Llama (RMSNorm, SwiGLU, RoPE), la referencia de los artículos de Mamba y RWKV; escrita por nosotros en `modelos_oficiales.py` | `scaled_dot_product_attention` = FlashAttention-2 en A100; caché de llaves para escribir; RMSNorm, RoPE y SwiGLU sin fusionar; compilado donde se puede |
 | **Mamba-2** | `mamba_ssm` oficial (Dao y Gu): `MambaLMHeadModel` con capas `Mamba2` y sus valores por omisión | SSD de Triton de los autores; con `causal-conv1d`, el camino fusionado |
 | **RWKV-7** | `flash-linear-attention` (fla), la implementación de referencia en Hugging Face | Triton de fla (por bloques al entrenar, recurrente al escribir) |
 
@@ -112,7 +112,7 @@ MAMBA_COMPILADO = False                 # causal-conv1d no tiene rueda para esta
 REHACER = ['ablacion/ASRN:mezcla_lse/mqar',          # dio NaN por un error del experimento (corregido)
            'escritura_gpu/Transformer++']            # su prefijo calculaba la salida de todas las posiciones
 SEMILLAS = None                         # ~85 min (≈ 18 unidades): RWKV-7 con 3 semillas, como los demás
-# SEMILLAS = 1                          # ~50 min (≈ 11 unidades): RWKV-7 solo con la semilla 0
+# SEMILLAS = 1                          # ~50 min (≈ 11 unidades): solo la semilla 0 de todo lo que falta
 TASAS_EXTRA = {'wikitext/Transformer++': (3e-4, 6e-4)}   # opcional, +5 a 12 min: su mejor tasa quedó en el borde
 ```
 
@@ -257,6 +257,8 @@ ARCHIVO = os.path.join(SALIDA, 'resultados.json')
 RES = json.load(open(ARCHIVO)) if os.path.exists(ARCHIVO) else {}
 if RES.get('entorno', {}).get('modo') not in (None, MODO_EFECTIVO):
     print(f"OJO: {ARCHIVO} es de otro modo ({RES['entorno']['modo']}); se sigue agregando a ese archivo")
+if 'entorno' in RES:    # al continuar una corrida, el JSON mezcla filas de varias ejecuciones: se guardan todas
+    RES.setdefault('entornos_anteriores', []).append(RES['entorno'])
 RES['entorno'] = {
     'fecha': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),
     'gpu': torch.cuda.get_device_name(0) if GPU else 'sin GPU', 'torch': torch.__version__,
