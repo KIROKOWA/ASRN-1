@@ -520,7 +520,13 @@ def seccion_calidad(res, guardar, tareas=('copia', 'mqar', 'texto'), modelos=Non
         print(f"\n== Calidad: {tarea} (d = {forma_de(tarea)[0]}, {pasos or TAREAS[tarea]['pasos']} pasos de "
               f"{TAREAS[tarea].get('lote', 16)} x {TAREAS[tarea]['largo']}) ==", flush=True)
         for nombre in modelos:
-            mejor = max((una(nombre, tarea, 0, lr) for lr in tasas), key=_clave)
+            # tasas extra de un modelo en una tarea (PERFIL['tasas_extra']['tarea/modelo']), p. ej. si su mejor tasa
+            # quedo en el borde de la grilla; se elige entre todas las probadas
+            extra = tuple(PERFIL.get('tasas_extra', {}).get(f'{tarea}/{nombre}', ()))
+            previas = {c['lr'] for c in out['corridas']
+                       if (c['modelo'], c['tarea'], c['semilla']) == (nombre, tarea, 0)}
+            probadas = sorted(set(tasas) | set(extra) | previas)
+            mejor = max((una(nombre, tarea, 0, lr) for lr in probadas), key=_clave)
             out['mejor_lr'][f'{tarea}/{nombre}'] = mejor['lr']
             for s in range(1, semillas):
                 una(nombre, tarea, s, mejor['lr'])

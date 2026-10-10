@@ -76,6 +76,27 @@ class Protecciones:
         return cls(tope_puerta=10.0, kappa_min=1.0 / (4 * largo_entrenamiento))
 
 
+class _ProyeccionIEEE(torch.autograd.Function):
+    """u = x . w^T + b con cuentas de 32 bits de verdad, multiplicando y sumando elemento a elemento. En GPU un producto
+    de matrices de 32 bits va en TF32 (10 bits de mantisa) si torch.backends.cuda.matmul.allow_tf32 esta encendido, y
+    entrenar() lo enciende: el reloj perderia la precision que reloj_64 promete. Para k chico (el reloj: k = 2).
+    x (..., d) fp32, w (k, d), b (k,) -> (..., k). Para la vuelta guarda x y w (la vuelta si puede ir en TF32)."""
+
+    @staticmethod
+    def forward(ctx, x, w, b):
+        ctx.save_for_backward(x, w)
+        return torch.stack([(x * w[i]).sum(-1) for i in range(w.shape[0])], -1) + b
+
+    @staticmethod
+    def backward(ctx, g):
+        x, w = ctx.saved_tensors
+        g2 = g.reshape(-1, g.shape[-1])
+        gx = (g @ w) if ctx.needs_input_grad[0] else None
+        gw = (g2.t() @ x.reshape(-1, x.shape[-1])) if ctx.needs_input_grad[1] else None
+        gb = g2.sum(0) if ctx.needs_input_grad[2] else None
+        return gx, gw, gb
+
+
 class _TiempoRelativo(torch.autograd.Function):
     """Nucleo de tiempo de cada (pregunta, llave) de cada ventana: tasa * (B_k - B_q), con la resta en 64 bits.
 
@@ -140,13 +161,19 @@ class CapaASRNEstable(v89.CapaASRN):
         asi en 64 bits sin cambiar nada mas.
         Por que u en 32 bits: con fp16, h_norm w (d sumandos) puede pasar de 65 504 y dar inf, y beta = inf rompe el
         reloj entero; con bf16, u tiene 3 cifras y beta lleva un sesgo que se acumula en B. v89 lo calcula en la misma
-        multiplicacion que Qc y Kc (en 16 bits con autocast)."""
+        multiplicacion que Qc y Kc (en 16 bits con autocast). En GPU, ademas, sin TF32 (_ProyeccionIEEE): la primera
+        corrida en A100 tenia TF32 encendido y un producto de matrices de 32 bits pierde ahi 13 de sus 23 bits."""
         p = self.protecciones
         hh32 = self.ln_ctx(h)                                                         # (B, L, d)
         hh = _a_autocast(hh32)
         cf = self.confirmar
-        if p.reloj_64 and hh.dtype != hh32.dtype:
-            # con autocast: Qc, Kc en 16 bits; el reloj aparte, en 32 (2 columnas: ~2d cuentas por pieza)
+        if p.reloj_64 and h.is_cuda:
+            # en GPU: Qc, Kc con la multiplicacion de siempre (16 bits con autocast, TF32 si esta permitido); el reloj
+            # aparte, en 32 bits de verdad aunque TF32 este encendido (_ProyeccionIEEE; 2 columnas, ~2d cuentas)
+            y = F.linear(hh, torch.cat([self.cq.weight, self.ck.weight]))            # (B, L, 2cf)
+            u = _ProyeccionIEEE.apply(hh32.float(), self.w_reloj.float(), self.b_reloj.float())   # (B, L, 2)
+        elif p.reloj_64 and hh.dtype != hh32.dtype:
+            # CPU con autocast: Qc, Kc en 16 bits; el reloj aparte, en 32 (la CPU no usa TF32)
             y = F.linear(hh, torch.cat([self.cq.weight, self.ck.weight]))            # (B, L, 2cf)
             with torch.autocast(device_type=h.device.type, enabled=False):
                 u = F.linear(hh32.float(), self.w_reloj.float(), self.b_reloj.float())   # (B, L, 2)

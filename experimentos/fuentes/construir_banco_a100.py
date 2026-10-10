@@ -93,6 +93,7 @@ REPO = 'https://github.com/KIROKOWA/ASRN-1.git'
 RAMA = 'claude/asrn-estable-banco'
 # Para CONTINUAR una corrida (los resultados en Drive se conservan; lo ya hecho no se repite):
 SEMILLAS = None             # None: las del perfil (3). 1: solo la semilla 0 (con sus dos tasas) de lo que falte
+TASAS_EXTRA = {}            # tasas de mas para un modelo en una tarea, p. ej. {'wikitext/Transformer++': (3e-4, 6e-4)}
 REHACER = []                # resultados a borrar antes de correr, para rehacerlos: 'seccion', 'seccion/modelo' o
                             # 'seccion/modelo/tarea'; secciones: calidad, ablacion, capa_gpu, modelo_gpu, escritura_gpu
 ''')
@@ -106,14 +107,17 @@ arrancó por un error del envoltorio (fla no arma un RWKV-7 de 1 capa; ya correg
 Drive**:
 
 ```python
-SECCIONES = ['capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext', 'ablacion']
+SECCIONES = ['estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext', 'ablacion']
 MAMBA_COMPILADO = False                 # causal-conv1d no tiene rueda para esta versión: ahorra 8 min
-REHACER = ['ablacion/ASRN:mezcla_lse/mqar']
-SEMILLAS = None                         # ~80 min (≈ 18 unidades): RWKV-7 con 3 semillas, como los demás
-# SEMILLAS = 1                          # ~45 min (≈ 10 unidades): RWKV-7 solo con la semilla 0
+REHACER = ['ablacion/ASRN:mezcla_lse/mqar',          # dio NaN por un error del experimento (corregido)
+           'escritura_gpu/Transformer++']            # su prefijo calculaba la salida de todas las posiciones
+SEMILLAS = None                         # ~85 min (≈ 18 unidades): RWKV-7 con 3 semillas, como los demás
+# SEMILLAS = 1                          # ~50 min (≈ 11 unidades): RWKV-7 solo con la semilla 0
+TASAS_EXTRA = {'wikitext/Transformer++': (3e-4, 6e-4)}   # opcional, +5 a 12 min: su mejor tasa quedó en el borde
 ```
 
-Solo corre lo que falta: RWKV-7 en cada sección y `mezcla_lse` en MQAR.
+Solo corre lo que falta: RWKV-7 en cada sección, `mezcla_lse` en MQAR, la escritura del Transformer++ y la sección de
+estabilidad (medio minuto; ahora sin TF32 en las pruebas numéricas y con una prueba nueva del reloj con TF32).
 
 ## 1. Preparación
 ''')
@@ -122,7 +126,7 @@ code(r'''
 import os, subprocess, sys
 for _n, _v in dict(MODO='completo', GUARDAR_EN_DRIVE=True, CARPETA_DRIVE='ASRN/banco_a100', MAMBA_COMPILADO=True,
                    REPO='https://github.com/KIROKOWA/ASRN-1.git', RAMA='claude/asrn-estable-banco', SEMILLAS=None,
-                   REHACER=[],
+                   REHACER=[], TASAS_EXTRA={},
                    SECCIONES=['pruebas', 'estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext',
                               'ablacion']).items():
     if _n not in globals():
@@ -180,8 +184,11 @@ if not _tiene_codigo(CARPETA):
             shutil.copytree(os.path.dirname(raices[0]), CARPETA)
 os.chdir(CARPETA)
 sys.path[:0] = [CARPETA, os.path.join(CARPETA, 'experimentos')]
-VERSION_CODIGO = (subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
-                  if os.path.isdir('.git') else 'ZIP')
+import hashlib
+_huella = hashlib.sha256(b''.join(open(f, 'rb').read() for f in sorted(
+    glob.glob('*.py') + glob.glob('experimentos/*.py')))).hexdigest()[:12]   # el codigo exacto, aunque venga de un ZIP
+VERSION_CODIGO = ((subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
+                   if os.path.isdir('.git') else 'ZIP') + f' | sha256 {_huella}')
 print('Código listo en', CARPETA, '|', VERSION_CODIGO)
 ''')
 
@@ -241,6 +248,8 @@ AJUSTES = {
 }[MODO_EFECTIVO]
 if SEMILLAS is not None:
     AJUSTES = dict(AJUSTES, semillas=SEMILLAS)
+if TASAS_EXTRA:
+    AJUSTES = dict(AJUSTES, tasas_extra=dict(TASAS_EXTRA))
 banco.usar_perfil('a100', **AJUSTES)
 print('Modo', MODO_EFECTIVO, '| tareas:', {t: (c['pasos'], c['lote'], c['largo']) for t, c in banco.TAREAS.items()})
 

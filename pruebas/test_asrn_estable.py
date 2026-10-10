@@ -257,6 +257,17 @@ def test_reloj_en_32_bits_con_autocast():
     assert err32 * 10 < err16, (err32, err16)
 
 
+def test_proyeccion_del_reloj_sin_tf32():
+    """_ProyeccionIEEE (el reloj en GPU, inmune a TF32): mismo resultado que F.linear en 32 bits y gradiente correcto."""
+    torch.manual_seed(0)
+    x = torch.randn(3, 7, 16, dtype=torch.double, requires_grad=True)
+    w = torch.randn(2, 16, dtype=torch.double, requires_grad=True)
+    b = torch.randn(2, dtype=torch.double, requires_grad=True)
+    assert torch.autograd.gradcheck(est._ProyeccionIEEE.apply, (x, w, b))
+    xf, wf, bf = x.detach().float(), w.detach().float(), b.detach().float()
+    assert (est._ProyeccionIEEE.apply(xf, wf, bf) - F.linear(xf, wf, bf)).abs().max() < 1e-5
+
+
 def test_grupo_B_tope_de_puerta_y_piso_de_kappa():
     capa = est.CapaASRNEstable(32, est.Protecciones(tope_puerta=2.0, kappa_min=0.01))
     with torch.no_grad():

@@ -173,13 +173,15 @@ class TransformerPP(nn.Module):
                 residual = n.endswith(('o.weight', 'w2.weight'))
                 nn.init.normal_(p, std=0.02 / (2 * n_capas) ** 0.5 if residual else 0.02)
 
-    def forward(self, x, caches=None):
+    def forward(self, x, caches=None, solo_ultima=False):
         h = self.emb(x)
         for i, b in enumerate(self.bloques):
             h = b(h, None if caches is None else caches[i])
         if caches is not None:
             for c in caches:
                 c['t'] += x.shape[1]
+        if solo_ultima:                     # escribir: solo hace falta la ultima (65 536 x V logits serian 4 GB)
+            h = h[:, -1:]
         return self.head(self.ln_f(h))
 
     def num_parametros(self):
@@ -194,7 +196,7 @@ class TransformerPP(nn.Module):
         caches = [{'k': torch.empty(B, self.cabezas, capacidad, dh, device=p.device, dtype=tipo),
                    'v': torch.empty(B, self.cabezas, capacidad, dh, device=p.device, dtype=tipo), 't': 0}
                   for _ in self.bloques]
-        return caches, self(x, caches)[:, -1]
+        return caches, self(x, caches, solo_ultima=True)[:, -1]
 
     @torch.no_grad()
     def paso(self, pieza, caches):
