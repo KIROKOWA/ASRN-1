@@ -95,20 +95,36 @@ Es código de investigación. Separamos lo medido de lo que no se ha medido.
 - Bloques locales: cambiar la convolución por una memoria que se desvanece (`mezcla='memoria'`) baja la perplejidad
   5.7% pero rompe la copia con textos más largos (35% a 4 veces). La convolución sigue por omisión.
 
-**Revisión de estabilidad (octubre de 2026, en CPU; [informe](docs/ESTABILIDAD_Y_BANCO.md)):** se encontraron dos
+**Revisión de estabilidad (octubre de 2026, en CPU y en una A100; [informe](docs/ESTABILIDAD_Y_BANCO.md)):** se encontraron dos
 defectos numéricos en `asrn_v89.py`, corregidos en [`asrn_estable.py`](asrn_estable.py), que usa los mismos pesos y da
 lo mismo en el uso normal (salvo el redondeo, 1e-7): (1) la máscara de los casilleros es un puntaje de −1e9, no −∞, así
 que con un núcleo de tiempo extremo el softmax manda su masa a llaves no válidas, entre ellas la propia pregunta y piezas
 posteriores (una fuga causal, reproducida en PyTorch y en el kernel Triton); (2) el reloj de tiempo propio es una suma
 acumulada en 32 bits, que pierde 2% de precisión entre piezas vecinas con 1 millón de piezas, 10% con 4 millones y se
-detiene desde 16 millones. La capa estable usa una máscara exacta y un reloj de 64 bits (dos partes de 32 en el
-kernel), más topes para β, log α y las señales de la puerta, y un recorte dinámico del gradiente por grupos
-(`RecorteDinamico`), opcional.
+detiene desde 16 millones (el `cumsum` de CUDA en una A100 da lo mismo: 2.2%, 8.6% y el reloj parado en el 16% de
+los pasos con 16 millones). La capa estable usa una máscara exacta y un reloj de 64 bits (dos partes de 32 en el
+kernel; en GPU su proyección no pasa por TF32), más topes para β, log α y las señales de la puerta, y un recorte
+dinámico del gradiente por grupos (`RecorteDinamico`), opcional. En una A100 cierra la fuga exactamente y cuesta +3%
+de tiempo y +4–5% de memoria con 262 mil piezas.
+
+**Contra los rivales en una A100 (primera corrida, octubre de 2026; falta RWKV-7):** con nuestro Transformer++
+(receta de Llama con FlashAttention-2; sus normas, RoPE y SwiGLU sin fusionar) y Mamba-2 oficial (`mamba_ssm`, sin `causal-conv1d`), nada compilado. Un modelo
+ASRN de ~50 M entrena a 170–173 mil piezas/s con textos de 1 a 32 mil piezas; el Transformer++ baja de 183 mil a 78
+mil (ASRN es 2.17 veces más rápido con 32 mil y 5% más lento con mil) y Mamba-2 queda en ~115 mil. Una capa sola es
+la más lenta de las tres por debajo de 16 mil piezas (un piso de ~12 ms de lanzamientos) y la más rápida desde ~19 mil
+(22.5 veces la atención y 2.7 veces un bloque entero de Mamba-2 con 262 mil, con 2.0 y 1.3 veces su memoria). Escribir es lo más lento (41
+ms por pieza, 2.8 veces el Transformer++). Calidad a escala chica (3 semillas, dos tasas): copia con 4 veces el largo
+de entrenamiento 99.9% (el Transformer++, al azar; Mamba-2 no aprendió la tarea), MQAR con 4 veces los pares 98.5% contra 54.4% de Mamba-2 (el
+Transformer++ no aprendió MQAR con este presupuesto) y perplejidad en WikiText-103 (45 M de parámetros, 20 M de
+posiciones de entrenamiento) 67.8 contra 74.2 (Mamba-2) y 93.7 (Transformer++). Salvedades en el informe: falta RWKV-7
+(que superó a ASRN en texto en una corrida anterior), tasas en el borde de la grilla (con 10⁻³ Mamba-2 queda por
+delante de ASRN), un solo corpus, lejos de converger.
 
 **Sin probar todavía:** varias GPUs, modelos grandes (el [kit para entrenar uno de 100 millones](entrenar_100m/LEEME.md)
 está listo, pero no se ha corrido), comparación a igual tiempo de cómputo, Long Range Arena y las curvas de escalado.
-Mamba-2 y RWKV-7 son reimplementaciones (no los modelos oficiales entrenados) y su velocidad de entrenamiento aquí no
-representa a sus versiones optimizadas.
+En las cinco corridas de arriba, Mamba-2 y RWKV-7 son reimplementaciones (no los modelos oficiales entrenados) y su
+velocidad de entrenamiento allí no representa a sus versiones optimizadas; el banco de octubre de 2026 usa en cambio el
+código oficial de Mamba-2 (y el de RWKV-7, que falta correr).
 
 ## Entrenar un ASRN de 100 millones
 
@@ -198,7 +214,7 @@ forma de antes) y `--mezcla memoria` cambia la convolución de los bloques local
 ```bash
 python pruebas/test_asrn_v89.py            # las 62 (de 2 a 4 minutos en CPU)
 python pruebas/test_asrn_v89.py fsdp       # solo las que tienen "fsdp" en el nombre
-python pruebas/test_asrn_estable.py        # 14 pruebas de la capa con protecciones (asrn_estable.py)
+python pruebas/test_asrn_estable.py        # 15 pruebas de la capa con protecciones (asrn_estable.py)
 python pruebas/verificar_gpu_v89.py        # 7 comprobaciones en GPU: bf16, memoria del checkpoint, FSDP con NCCL,
                                            #   torch.compile, GPU = CPU, causalidad, escribir paso a paso
 ```
@@ -214,11 +230,12 @@ usen una corrida nueva: descomprímela en `resultados/corrida_N/` y corre
 
 [![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/pruebas_gpu_a100.ipynb)
 
-**Todo contra los rivales originales:** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) corre el banco
-completo de [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) en una A100 contra Transformer++ (receta de
-Llama, FlashAttention-2), Mamba-2 oficial (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`): las protecciones en la GPU
+**Todo contra los rivales:** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) corre el banco de
+[docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) en una A100 contra Transformer++ (nuestra receta de Llama con
+FlashAttention-2), Mamba-2 oficial (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`): las protecciones en la GPU
 de verdad, el costo por capa, la velocidad de entrenar y de escribir, copia, MQAR, WikiText-103 y la ablación (~3 h 20
-min; guarda en Google Drive después de cada corrida y retoma solo si Colab se desconecta).
+min; guarda en Google Drive después de cada corrida y retoma solo si Colab se desconecta; los resultados de la primera
+corrida están en [`resultados/banco_a100/`](resultados/banco_a100/RESUMEN.md)).
 
 **Velocidad:** [`experimentos/medir_velocidad_a100.ipynb`](experimentos/medir_velocidad_a100.ipynb) (unos 10 minutos en
 una A100) compara la versión actual de la capa con la anterior en la misma sesión y muestra dónde se va el tiempo.
@@ -245,8 +262,9 @@ pruebas/              las pruebas automáticas y la verificación en GPU
 - En `asrn_v89.CapaASRN` el reloj de tiempo propio es de 32 bits: con más de ~1 millón de piezas por texto, usa
   `asrn_estable` (reloj de 64 bits y máscara exacta).
 - Escribir (`escribir`) puntúa la pieza nueva contra toda la memoria antes de quedarse con las C más recientes de cada
-  casillero: O(t) por pieza nueva (3.8 ms con 512 piezas de contexto, 14.6 ms con 32 mil, en CPU). El diseño para O(1)
-  está en [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md), sección 2.4.
+  casillero: O(t) por pieza nueva (3.8 ms con 512 piezas de contexto, 14.6 ms con 32 mil, en CPU). En una A100 es plano,
+  ~41 ms por pieza hasta 64 mil de contexto (lo fijan los lanzamientos), y 2.8 veces más lento que el Transformer++. El
+  diseño para O(1) está en [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md), sección 2.4.
 - fp16 con FSDP se rechaza a propósito; usa bf16.
 - Los pesos van en float32 y la velocidad de bf16/fp16 se obtiene con autocast (`entrenar(..., precision='bf16')`, o
   `torch.autocast` al usar el modelo). Convertir el modelo con `.to(torch.bfloat16)` o `.half()` se rechaza con un

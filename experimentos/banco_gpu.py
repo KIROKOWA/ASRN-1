@@ -165,7 +165,11 @@ def seccion_estabilidad_gpu(res):
                                  'bf16_pytorch': ref}
         print(f"  kernel ESTABLE contra PyTorch: fp32 salida {err_y:.1e}, gradientes {err_g:.1e}; bf16: kernel "
               f"{peor16:.1e} de fp32 (PyTorch en bf16: {ref:.1e})")
-    # 3. la fuga causal y 4. el reloj corrido, con el camino que use la GPU (kernel si hay)
+    # 3. la fuga causal y 4. el reloj corrido, con el camino que use la GPU (kernel si hay). Sin TF32: lo que se mide
+    # es la aritmetica del reloj, no el redondeo de TF32 en las demas multiplicaciones (en la primera corrida en A100,
+    # con TF32 encendido, la estable daba un 3.6e-6 constante con cualquier corrimiento)
+    tf32_antes = torch.backends.cuda.matmul.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = False
     fugas, corr = {}, {}
     for nombre, prot in (('v89', estable.Protecciones.ninguna()), ('estable', estable.Protecciones())):
         torch.manual_seed(0)
@@ -197,12 +201,36 @@ def seccion_estabilidad_gpu(res):
             base = salida(0.0)
             corr[nombre] = {f'{c:g}': ((salida(c) - base).abs().max() / base.abs().max()).item()
                             for c in (1e6, 1.6e7, 1e9)}
+            # dos relojes corridos entre si (sin la base, que sigue otro camino aritmetico: con B chico la resta de
+            # la parte alta no es exacta, con B grande si)
+            a6, a9 = salida(1e6), salida(1e9)
+            corr[nombre]['1e6 contra 1e9'] = ((a9 - a6).abs().max() / a6.abs().max()).item()
+    torch.backends.cuda.matmul.allow_tf32 = tf32_antes
     out['fuga_gamma_1e9'] = fugas
     out['reloj_corrido'] = corr
+    out['reloj_corrido_tf32'] = False
     print(f"  fuga causal con gamma = 1e9 (cambiar el futuro cambia el pasado en): v89 {fugas['v89']:.1e}, "
           f"estable {fugas['estable']:.1e}")
     for nombre, v in corr.items():
         print(f"  reloj corrido {nombre}: " + ', '.join(f'{k}: {e:.1e}' for k, e in v.items()))
+    # 6. el reloj y TF32: beta y B_t con TF32 encendido y apagado (con autocast bf16 y sin el). En la estable no deberia
+    # cambiar nada (_ProyeccionIEEE); en v89 el reloj sale de la misma multiplicacion que Qc y Kc
+    if GPU:
+        tf32 = {}
+        for nombre, prot in (('v89', estable.Protecciones.ninguna()), ('estable', estable.Protecciones())):
+            capa = _capa_movida(prot, 512)
+            h = torch.randn(1, 65536, 512, device=DISP) * 2
+            for bf16 in (False, True):
+                relojes = []
+                for permitir in (False, True):
+                    torch.backends.cuda.matmul.allow_tf32 = permitir
+                    with torch.no_grad(), torch.autocast('cuda', dtype=torch.bfloat16, enabled=bf16):
+                        relojes.append(capa._contexto(h)[2].double().cumsum(1))
+                torch.backends.cuda.matmul.allow_tf32 = tf32_antes
+                tf32[f"{nombre}{' bf16' if bf16 else ''}"] = (relojes[1] - relojes[0]).abs().max().item()
+        out['reloj_tf32'] = tf32
+        print('  reloj con TF32 encendido contra apagado (|B_t| max de diferencia en 65 536 piezas): '
+              + ', '.join(f'{k}: {v:.2e}' for k, v in tf32.items()))
     # 5. una capa con 1 M de piezas (solo ida, d = 64): tiempo, memoria y cuanto se separan v89 y la estable
     if GPU:
         L = 2 ** 20
@@ -451,7 +479,11 @@ def resumir_gpu(res):
             f = e['fuga_gamma_1e9']
             lineas.append(f"- Fuga causal con γ = 1e9: v89 {f['v89']:.1e}, estable {f['estable']:.1e}")
         for n, v in e.get('reloj_corrido', {}).items():
-            lineas.append(f"- Reloj corrido, {n}: " + ', '.join(f'{k}: {x:.1e}' for k, x in v.items()))
+            lineas.append(f"- Reloj corrido, {n}: " + ', '.join(f'{k}: {x:.1e}' for k, x in v.items())
+                          + ('' if e.get('reloj_corrido_tf32') is False else ' (con TF32 encendido)'))
+        if 'reloj_tf32' in e:
+            lineas.append('- Reloj con TF32 encendido contra apagado (diferencia máxima de B_t, 65 536 piezas): '
+                          + ', '.join(f'{k}: {x:.2e}' for k, x in e['reloj_tf32'].items()))
         if 'capa_1M' in e:
             lineas.append(f"- Una capa con 2^20 piezas: {e['capa_1M']}")
         partes.append('\n'.join(lineas))

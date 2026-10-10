@@ -38,12 +38,12 @@ Este cuaderno corre, en una **A100 de Google Colab**, todo el banco de [`docs/ES
 a escala de GPU: las pruebas del repositorio, las protecciones numéricas en la GPU de verdad, el costo por capa, la
 velocidad de entrenar y de escribir, la calidad en tres tareas y la ablación. **Nada viene de corridas anteriores.**
 
-**Los rivales son los originales, en su versión más rápida:**
+**Los rivales, en su versión más rápida disponible** (Mamba-2 y RWKV-7 originales; el Transformer++ es nuestro):
 
 | Modelo | Implementación | Kernels |
 |---|---|---|
 | **ASRN** | `asrn_estable.py` (la capa de v89 con las protecciones del grupo A; mismos pesos y cuentas) | Triton propios en modo `ESTABLE`; compilado por partes donde PyTorch lo permite |
-| **Transformer++** | La receta de Llama (RMSNorm, SwiGLU, RoPE), la referencia de los artículos de Mamba y RWKV | `scaled_dot_product_attention` = FlashAttention-2 en A100; caché de llaves para escribir; compilado donde se puede |
+| **Transformer++** | La receta de Llama (RMSNorm, SwiGLU, RoPE), la referencia de los artículos de Mamba y RWKV; escrita por nosotros en `modelos_oficiales.py` | `scaled_dot_product_attention` = FlashAttention-2 en A100; caché de llaves para escribir; RMSNorm, RoPE y SwiGLU sin fusionar; compilado donde se puede |
 | **Mamba-2** | `mamba_ssm` oficial (Dao y Gu): `MambaLMHeadModel` con capas `Mamba2` y sus valores por omisión | SSD de Triton de los autores; con `causal-conv1d`, el camino fusionado |
 | **RWKV-7** | `flash-linear-attention` (fla), la implementación de referencia en Hugging Face | Triton de fla (por bloques al entrenar, recurrente al escribir) |
 
@@ -91,16 +91,42 @@ MAMBA_COMPILADO = True      # intenta causal-conv1d compilado (el camino fusiona
                             # esta version de PyTorch y compilarlo tarda mas de 8 min, Mamba-2 usa conv1d de PyTorch
 REPO = 'https://github.com/KIROKOWA/ASRN-1.git'
 RAMA = 'claude/asrn-estable-banco'
+# Para CONTINUAR una corrida (los resultados en Drive se conservan; lo ya hecho no se repite):
+SEMILLAS = None             # None: las del perfil (3). 1: solo la semilla 0 (con sus dos tasas) de lo que falte
+TASAS_EXTRA = {}            # tasas de mas para un modelo en una tarea, p. ej. {'wikitext/Transformer++': (3e-4, 6e-4)}
+REHACER = []                # resultados a borrar antes de correr, para rehacerlos: 'seccion', 'seccion/modelo' o
+                            # 'seccion/modelo/tarea'; secciones: calidad, ablacion, capa_gpu, modelo_gpu, escritura_gpu
 ''')
 
 md(r'''
+### Continuar la corrida del 9 de octubre (falta RWKV-7)
+
+La primera corrida completa en A100 (`resultados/banco_a100/` en el repositorio) dejó todo hecho salvo **RWKV-7**, que no
+arrancó por un error del envoltorio (fla no arma un RWKV-7 de 1 capa; ya corregido), y la variante de ablación
+`mezcla_lse` en MQAR (dio NaN por un error del experimento; ya corregido). Para completarla, con la **misma carpeta de
+Drive**:
+
+```python
+SECCIONES = ['estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext', 'ablacion']
+MAMBA_COMPILADO = False                 # causal-conv1d no tiene rueda para esta versión: ahorra 8 min
+REHACER = ['ablacion/ASRN:mezcla_lse/mqar',          # dio NaN por un error del experimento (corregido)
+           'escritura_gpu/Transformer++']            # su prefijo calculaba la salida de todas las posiciones
+SEMILLAS = None                         # ~85 min (≈ 18 unidades): RWKV-7 con 3 semillas, como los demás
+# SEMILLAS = 1                          # ~50 min (≈ 11 unidades): solo la semilla 0 de todo lo que falta
+TASAS_EXTRA = {'wikitext/Transformer++': (3e-4, 6e-4)}   # opcional, +5 a 12 min: su mejor tasa quedó en el borde
+```
+
+Solo corre lo que falta: RWKV-7 en cada sección, `mezcla_lse` en MQAR, la escritura del Transformer++ y la sección de
+estabilidad (medio minuto; ahora sin TF32 en las pruebas numéricas y con una prueba nueva del reloj con TF32).
+
 ## 1. Preparación
 ''')
 
 code(r'''
 import os, subprocess, sys
 for _n, _v in dict(MODO='completo', GUARDAR_EN_DRIVE=True, CARPETA_DRIVE='ASRN/banco_a100', MAMBA_COMPILADO=True,
-                   REPO='https://github.com/KIROKOWA/ASRN-1.git', RAMA='claude/asrn-estable-banco',
+                   REPO='https://github.com/KIROKOWA/ASRN-1.git', RAMA='claude/asrn-estable-banco', SEMILLAS=None,
+                   REHACER=[], TASAS_EXTRA={},
                    SECCIONES=['pruebas', 'estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext',
                               'ablacion']).items():
     if _n not in globals():
@@ -158,8 +184,11 @@ if not _tiene_codigo(CARPETA):
             shutil.copytree(os.path.dirname(raices[0]), CARPETA)
 os.chdir(CARPETA)
 sys.path[:0] = [CARPETA, os.path.join(CARPETA, 'experimentos')]
-VERSION_CODIGO = (subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
-                  if os.path.isdir('.git') else 'ZIP')
+import hashlib
+_huella = hashlib.sha256(b''.join(open(f, 'rb').read() for f in sorted(
+    glob.glob('*.py') + glob.glob('experimentos/*.py')))).hexdigest()[:12]   # el codigo exacto, aunque venga de un ZIP
+VERSION_CODIGO = ((subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
+                   if os.path.isdir('.git') else 'ZIP') + f' | sha256 {_huella}')
 print('Código listo en', CARPETA, '|', VERSION_CODIGO)
 ''')
 
@@ -217,6 +246,10 @@ AJUSTES = {
                    tareas={'copia': dict(pasos=3, lote=2, evaluar=(1024,)), 'mqar': dict(pasos=3, lote=2, evaluar=(512,)),
                            'wikitext': dict(pasos=3, lote=2, d=64, parametros='4m', evaluar=(1024,))}),
 }[MODO_EFECTIVO]
+if SEMILLAS is not None:
+    AJUSTES = dict(AJUSTES, semillas=SEMILLAS)
+if TASAS_EXTRA:
+    AJUSTES = dict(AJUSTES, tasas_extra=dict(TASAS_EXTRA))
 banco.usar_perfil('a100', **AJUSTES)
 print('Modo', MODO_EFECTIVO, '| tareas:', {t: (c['pasos'], c['lote'], c['largo']) for t, c in banco.TAREAS.items()})
 
@@ -224,6 +257,8 @@ ARCHIVO = os.path.join(SALIDA, 'resultados.json')
 RES = json.load(open(ARCHIVO)) if os.path.exists(ARCHIVO) else {}
 if RES.get('entorno', {}).get('modo') not in (None, MODO_EFECTIVO):
     print(f"OJO: {ARCHIVO} es de otro modo ({RES['entorno']['modo']}); se sigue agregando a ese archivo")
+if 'entorno' in RES:    # al continuar una corrida, el JSON mezcla filas de varias ejecuciones: se guardan todas
+    RES.setdefault('entornos_anteriores', []).append(RES['entorno'])
 RES['entorno'] = {
     'fecha': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),
     'gpu': torch.cuda.get_device_name(0) if GPU else 'sin GPU', 'torch': torch.__version__,
@@ -231,6 +266,24 @@ RES['entorno'] = {
     'modo': MODO_EFECTIVO, 'mamba': INSTALACION_MAMBA, 'originales': mo.disponibles(),
     'compila': bg.COMPILA}
 RES.setdefault('estado', {})
+
+def _rehacer(pedido):
+    """Borra de RES lo que pide 'seccion[/modelo[/tarea]]' para que se vuelva a correr."""
+    partes = pedido.split('/')
+    seccion, modelo, tarea = (partes + [None, None])[:3]
+    sec = RES.get(seccion)
+    if not sec:
+        return 0
+    clave = 'corridas' if 'corridas' in sec else 'filas'
+    antes = len(sec[clave])
+    sec[clave] = [f for f in sec[clave] if not ((modelo is None or f.get('modelo') == modelo)
+                                                and (tarea is None or f.get('tarea') == tarea))]
+    if seccion == 'calidad' and modelo:                      # que vuelva a elegir su tasa
+        for k in [k for k in sec.get('mejor_lr', {}) if k.endswith('/' + modelo) and (tarea is None or k.startswith(tarea + '/'))]:
+            del sec['mejor_lr'][k]
+    return antes - len(sec[clave])
+for _p in REHACER:
+    print(f'REHACER {_p}: {_rehacer(_p)} resultados borrados')
 
 def guardar():
     tmp = ARCHIVO + '.tmp'

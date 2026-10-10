@@ -173,13 +173,15 @@ class TransformerPP(nn.Module):
                 residual = n.endswith(('o.weight', 'w2.weight'))
                 nn.init.normal_(p, std=0.02 / (2 * n_capas) ** 0.5 if residual else 0.02)
 
-    def forward(self, x, caches=None):
+    def forward(self, x, caches=None, solo_ultima=False):
         h = self.emb(x)
         for i, b in enumerate(self.bloques):
             h = b(h, None if caches is None else caches[i])
         if caches is not None:
             for c in caches:
                 c['t'] += x.shape[1]
+        if solo_ultima:                     # escribir: solo hace falta la ultima (65 536 x V logits serian 4 GB)
+            h = h[:, -1:]
         return self.head(self.ln_f(h))
 
     def num_parametros(self):
@@ -194,7 +196,7 @@ class TransformerPP(nn.Module):
         caches = [{'k': torch.empty(B, self.cabezas, capacidad, dh, device=p.device, dtype=tipo),
                    'v': torch.empty(B, self.cabezas, capacidad, dh, device=p.device, dtype=tipo), 't': 0}
                   for _ in self.bloques]
-        return caches, self(x, caches)[:, -1]
+        return caches, self(x, caches, solo_ultima=True)[:, -1]
 
     @torch.no_grad()
     def paso(self, pieza, caches):
@@ -290,12 +292,17 @@ def _contar(clase, V, d, n):
         return clase(V, d, n).num_parametros()
 
 
+# fla no arma un RWKV-7 de 1 capa: su inicializacion divide por num_hidden_layers - 1 (fla/layers/rwkv7.py)
+MINIMO_CAPAS = {'RWKV-7': 2}
+
+
 def parecido(nombre, objetivo, V, d, semilla=0, maximo=96):
-    """El modelo `nombre` de ancho d con el numero de capas (al menos 1) que deja sus parametros mas cerca de
-    `objetivo`."""
+    """El modelo `nombre` de ancho d con el numero de capas (al menos MINIMO_CAPAS, 1 si no dice) que deja sus
+    parametros mas cerca de `objetivo`."""
     clase = CLASES[nombre]
-    uno, dos = _contar(clase, V, d, 1), _contar(clase, V, d, 2)
-    n = min(maximo, max(1, round((objetivo - (uno - (dos - uno))) / (dos - uno))))
+    minimo = MINIMO_CAPAS.get(nombre, 1)
+    base, mas_una = _contar(clase, V, d, minimo), _contar(clase, V, d, minimo + 1)
+    n = min(maximo, max(minimo, minimo + round((objetivo - base) / (mas_una - base))))
     torch.manual_seed(semilla)
     return clase(V, d, n)
 
@@ -315,7 +322,8 @@ class CapaOficial(nn.Module):
             self.mezcla = Mamba2(d, d_state=128, headdim=64, use_mem_eff_path=conv1d_fusionada(), layer_idx=0)
         else:
             from fla.layers import RWKV7Attention
-            self.mezcla = RWKV7Attention(hidden_size=d, head_dim=64, layer_idx=0, num_hidden_layers=1)
+            # la primera capa de un modelo de 2 (fla no arma uno de 1: ver MINIMO_CAPAS)
+            self.mezcla = RWKV7Attention(hidden_size=d, head_dim=64, layer_idx=0, num_hidden_layers=2)
 
     def forward(self, h):
         x = self.ln(h)

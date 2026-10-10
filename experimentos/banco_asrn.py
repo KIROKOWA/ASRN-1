@@ -108,6 +108,16 @@ def _ida(capa, E, h, x):
     return capa(E, h, x) if isinstance(capa, asrn.CapaASRN) else capa(h)
 
 
+def _vuelta_conv(grad_out_shape, x_shape, w_shape, _bias, _stride, _padding, _dilation, transposed, _output_padding,
+                 _groups, output_mask, out_shape):
+    """FLOPs de la vuelta de una convolucion, tambien por grupos. La formula de FlopCounterMode cuenta el gradiente del
+    peso como si la convolucion fuera densa: con la de Mamba-2 (por canales, 1 152 grupos) da ~1 000 veces lo real.
+    Cada gradiente (entrada y peso) cuesta lo mismo que la ida."""
+    from torch.utils.flop_counter import conv_flop_count
+    ida = conv_flop_count(x_shape, w_shape, grad_out_shape, transposed=transposed)
+    return ida * (int(bool(output_mask[0])) + int(bool(output_mask[1])))
+
+
 def seccion_costo(res, d=512, largos=(1024, 4096, 16384)):
     from torch.utils.flop_counter import FlopCounterMode
     out = res.setdefault('costo', {'d': d, 'filas': []})
@@ -122,7 +132,8 @@ def seccion_costo(res, d=512, largos=(1024, 4096, 16384)):
             x[:, L // 2:L // 2 + L // 4] = x[:, :L // 4]
             E = torch.randn(50, d, device=DISP)[x]
             h = torch.randn(1, L, d, device=DISP, requires_grad=True)
-            with FlopCounterMode(display=False) as fc:
+            with FlopCounterMode(display=False,
+                                 custom_mapping={torch.ops.aten.convolution_backward: _vuelta_conv}) as fc:
                 guardado, y = bytes_guardados(lambda: _ida(capa, E, h, x), excluir=list(capa.parameters()))
                 y.square().mean().backward()
             fila = {'modelo': nombre, 'largo': L, 'flops_por_pieza': fc.get_total_flops() / L,
@@ -520,7 +531,13 @@ def seccion_calidad(res, guardar, tareas=('copia', 'mqar', 'texto'), modelos=Non
         print(f"\n== Calidad: {tarea} (d = {forma_de(tarea)[0]}, {pasos or TAREAS[tarea]['pasos']} pasos de "
               f"{TAREAS[tarea].get('lote', 16)} x {TAREAS[tarea]['largo']}) ==", flush=True)
         for nombre in modelos:
-            mejor = max((una(nombre, tarea, 0, lr) for lr in tasas), key=_clave)
+            # tasas extra de un modelo en una tarea (PERFIL['tasas_extra']['tarea/modelo']), p. ej. si su mejor tasa
+            # quedo en el borde de la grilla; se elige entre todas las probadas
+            extra = tuple(PERFIL.get('tasas_extra', {}).get(f'{tarea}/{nombre}', ()))
+            previas = {c['lr'] for c in out['corridas']
+                       if (c['modelo'], c['tarea'], c['semilla']) == (nombre, tarea, 0)}
+            probadas = sorted(set(tasas) | set(extra) | previas)
+            mejor = max((una(nombre, tarea, 0, lr) for lr in probadas), key=_clave)
             out['mejor_lr'][f'{tarea}/{nombre}'] = mejor['lr']
             for s in range(1, semillas):
                 una(nombre, tarea, s, mejor['lr'])

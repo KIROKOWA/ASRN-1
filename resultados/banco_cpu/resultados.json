@@ -5,89 +5,6 @@
   "hilos": 4,
   "gpu": null
  },
- "costo": {
-  "d": 512,
-  "filas": [
-   {
-    "modelo": "ASRN (v89)",
-    "largo": 1024,
-    "flops_por_pieza": 5185040.0,
-    "bytes_guardados_por_pieza": 44891.2734375
-   },
-   {
-    "modelo": "ASRN (v89)",
-    "largo": 4096,
-    "flops_por_pieza": 5144720.0,
-    "bytes_guardados_por_pieza": 44240.818359375
-   },
-   {
-    "modelo": "ASRN (v89)",
-    "largo": 16384,
-    "flops_por_pieza": 5134640.0,
-    "bytes_guardados_por_pieza": 44078.20458984375
-   },
-   {
-    "modelo": "ASRN (estable)",
-    "largo": 1024,
-    "flops_por_pieza": 5185040.0,
-    "bytes_guardados_por_pieza": 44985.2265625
-   },
-   {
-    "modelo": "ASRN (estable)",
-    "largo": 4096,
-    "flops_por_pieza": 5144720.0,
-    "bytes_guardados_por_pieza": 44333.306640625
-   },
-   {
-    "modelo": "ASRN (estable)",
-    "largo": 16384,
-    "flops_por_pieza": 5134640.0,
-    "bytes_guardados_por_pieza": 44170.32666015625
-   },
-   {
-    "modelo": "Transformer",
-    "largo": 1024,
-    "flops_por_pieza": 6291456.0,
-    "bytes_guardados_por_pieza": 12328.0
-   },
-   {
-    "modelo": "Transformer",
-    "largo": 4096,
-    "flops_por_pieza": 6291456.0,
-    "bytes_guardados_por_pieza": 12328.0
-   },
-   {
-    "modelo": "Transformer",
-    "largo": 16384,
-    "flops_por_pieza": 6291456.0,
-    "bytes_guardados_por_pieza": 12328.0
-   },
-   {
-    "modelo": "Mamba-2",
-    "largo": 1024,
-    "flops_por_pieza": 22118838.0,
-    "bytes_guardados_por_pieza": 96094.625
-   },
-   {
-    "modelo": "Mamba-2",
-    "largo": 4096,
-    "flops_por_pieza": 22095469.5,
-    "bytes_guardados_por_pieza": 96081.40625
-   },
-   {
-    "modelo": "Mamba-2",
-    "largo": 16384,
-    "flops_por_pieza": 22089627.375,
-    "bytes_guardados_por_pieza": 96078.1015625
-   },
-   {
-    "modelo": "RWKV-7",
-    "largo": 1024,
-    "flops_por_pieza": 8257472.0,
-    "bytes_guardados_por_pieza": 187688.0
-   }
-  ]
- },
  "latencia": {
   "d": 256,
   "dispositivo": "cpu",
@@ -1086,5 +1003,88 @@
    "copia/Mamba-2": 0.001
   },
   "nota": "corrida detenida a mitad de la tarea de copia (RWKV-7: una semilla y una tasa); MQAR, texto y ablacion quedaron para banco_a100.ipynb"
+ },
+ "costo": {
+  "d": 512,
+  "filas": [
+   {
+    "modelo": "ASRN (v89)",
+    "largo": 1024,
+    "flops_por_pieza": 5185040.0,
+    "bytes_guardados_por_pieza": 44891.2734375
+   },
+   {
+    "modelo": "ASRN (v89)",
+    "largo": 4096,
+    "flops_por_pieza": 5144720.0,
+    "bytes_guardados_por_pieza": 44240.818359375
+   },
+   {
+    "modelo": "ASRN (v89)",
+    "largo": 16384,
+    "flops_por_pieza": 5134640.0,
+    "bytes_guardados_por_pieza": 44078.20458984375
+   },
+   {
+    "modelo": "ASRN (estable)",
+    "largo": 1024,
+    "flops_por_pieza": 5185040.0,
+    "bytes_guardados_por_pieza": 44985.2265625
+   },
+   {
+    "modelo": "ASRN (estable)",
+    "largo": 4096,
+    "flops_por_pieza": 5144720.0,
+    "bytes_guardados_por_pieza": 44333.306640625
+   },
+   {
+    "modelo": "ASRN (estable)",
+    "largo": 16384,
+    "flops_por_pieza": 5134640.0,
+    "bytes_guardados_por_pieza": 44170.32666015625
+   },
+   {
+    "modelo": "Transformer",
+    "largo": 1024,
+    "flops_por_pieza": 6291456.0,
+    "bytes_guardados_por_pieza": 12328.0
+   },
+   {
+    "modelo": "Transformer",
+    "largo": 4096,
+    "flops_por_pieza": 6291456.0,
+    "bytes_guardados_por_pieza": 12328.0
+   },
+   {
+    "modelo": "Transformer",
+    "largo": 16384,
+    "flops_por_pieza": 6291456.0,
+    "bytes_guardados_por_pieza": 12328.0
+   },
+   {
+    "modelo": "Mamba-2",
+    "largo": 1024,
+    "flops_por_pieza": 11480145.0,
+    "bytes_guardados_por_pieza": 96094.625
+   },
+   {
+    "modelo": "Mamba-2",
+    "largo": 4096,
+    "flops_por_pieza": 11480084.25,
+    "bytes_guardados_por_pieza": 96081.40625
+   },
+   {
+    "modelo": "Mamba-2",
+    "largo": 16384,
+    "flops_por_pieza": 11480069.0625,
+    "bytes_guardados_por_pieza": 96078.1015625
+   },
+   {
+    "modelo": "RWKV-7",
+    "largo": 1024,
+    "flops_por_pieza": 8257472.0,
+    "bytes_guardados_por_pieza": 187688.0
+   }
+  ]
  }
 }
