@@ -96,19 +96,32 @@ This is research code. We separate what has been measured from what has not.
 - Local blocks: replacing the convolution with a fading memory (`mezcla='memoria'`) lowers perplexity by 5.7% but
   breaks copying on longer sequences (35% at 4×). The convolution stays the default.
 
-**Stability review (October 2026, CPU; [report in Spanish](docs/ESTABILIDAD_Y_BANCO.md)):** two numerical defects found
+**Stability review (October 2026, CPU and A100; [report in Spanish](docs/ESTABILIDAD_Y_BANCO.md)):** two numerical defects found
 in `asrn_v89.py` and fixed in [`asrn_estable.py`](asrn_estable.py), which keeps the same weights and gives the same
 outputs in normal use (to rounding, 1e-7): (1) the bucket mask is a score of −1e9, not −∞, so with an extreme time
 kernel the softmax moves its mass to invalid keys, including the query itself and later tokens (a causality leak,
 reproduced in PyTorch and in the Triton kernel); (2) the proper-time clock is a 32-bit running sum, which loses 2% of
-precision between neighbouring tokens at 1M tokens, 10% at 4M, and stops advancing from 16M. The stable layer uses
-an exact mask and a 64-bit clock (two 32-bit parts in the kernel), plus bounds on β, log α and the gate signals, and
-an optional per-group dynamic gradient clipping (`RecorteDinamico`).
+precision between neighbouring tokens at 1M tokens, 10% at 4M, and stops advancing from 16M (CUDA's `cumsum` on an
+A100 gives the same: 2.2%, 8.6%, and stopped on 16% of the steps at 16M). The stable layer uses an exact mask and a
+64-bit clock (two 32-bit parts in the kernel; on GPU its projection avoids TF32), plus bounds on β, log α and the gate
+signals, and an optional per-group dynamic gradient clipping (`RecorteDinamico`). On an A100 it closes the leak
+exactly and costs +3% time and +5% memory at 262k tokens.
+
+**Against the original rivals on an A100 (first run, October 2026; RWKV-7 still to run):** with Transformer++
+(Llama recipe, FlashAttention-2) and the official Mamba-2 (`mamba_ssm`, without `causal-conv1d`), nothing compiled.
+A ~50M ASRN model trains at 170–173k tokens/s from 1k to 32k tokens per sequence; Transformer++ drops from 183k to 78k
+(ASRN is 2.17× faster at 32k, 5% slower at 1k) and Mamba-2 stays at ~115k. One layer alone is the slowest of the three
+below 16k tokens (a ~12 ms launch floor) and the fastest from ~19k (22.5× attention, 2.7× Mamba-2 at 262k, with 2.0×
+and 1.3× their memory). Generation is the slowest (41 ms per token, 2.8× Transformer++). Quality at small scale (3
+seeds, two learning rates): copy at 4× the training length 99.9% (both rivals at chance), MQAR with 4× the pairs 98.5%
+vs 54.4% for Mamba-2 (Transformer++ did not learn MQAR in this budget), and WikiText-103 perplexity (45M parameters,
+20M tokens) 67.8 vs 74.2 (Mamba-2) and 93.7 (Transformer++). Caveats in the report: no RWKV-7 yet (it beat ASRN on text
+in an earlier run), learning rates at the grid edges, one corpus, far from convergence.
 
 **Not yet tested:** multi-GPU training, large models (the [kit to train a 100M one](entrenar_100m/LEEME.md) is ready
-but has not been run), compute-matched comparisons, Long Range Arena, and scaling curves. Mamba-2 and RWKV-7 here are
-reimplementations (not the official trained models), and their training speed here does not represent their optimized
-versions.
+but has not been run), compute-matched comparisons, Long Range Arena, and scaling curves. In the five runs above, Mamba-2 and RWKV-7
+are reimplementations (not the official trained models), and their training speed there does not represent their
+optimized versions; the October 2026 benchmark uses the official Mamba-2 code instead (and RWKV-7's, still to run).
 
 ## Train a 100M ASRN
 
@@ -198,7 +211,7 @@ validation loss) holds only the weights: load it with `cargar()`. `--largo_cada 
 ```bash
 python pruebas/test_asrn_v89.py            # all 62 (2 to 4 minutes on CPU)
 python pruebas/test_asrn_v89.py fsdp       # only tests whose name contains "fsdp"
-python pruebas/test_asrn_estable.py        # 14 tests of the protected layer (asrn_estable.py)
+python pruebas/test_asrn_estable.py        # 15 tests of the protected layer (asrn_estable.py)
 python pruebas/verificar_gpu_v89.py        # 7 GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile,
                                            #   GPU = CPU, causality, step-by-step generation
 ```
@@ -217,7 +230,8 @@ and run `python resultados/hacer_graficas.py --corrida resultados/corrida_N`.
 whole benchmark of [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) on an A100 against Transformer++
 (Llama recipe, FlashAttention-2), the official Mamba-2 (`mamba_ssm`) and RWKV-7 (`flash-linear-attention`): stability
 checks on the real GPU, per-layer cost, training and generation speed, copy, MQAR, WikiText-103 and the ablation
-(~3 h 20 min, saved to Google Drive after every run and resumed automatically).
+(~3 h 20 min, saved to Google Drive after every run and resumed automatically; results of the first run in
+[`resultados/banco_a100/`](resultados/banco_a100/RESUMEN.md)).
 
 **Speed:** [`experimentos/medir_velocidad_a100.ipynb`](experimentos/medir_velocidad_a100.ipynb) (about 10 minutes on an
 A100) compares the current layer against the previous version in the same session and shows where the time goes.
@@ -243,7 +257,8 @@ pruebas/              the automated tests and the GPU check
 - In `asrn_v89.CapaASRN` the proper-time clock is 32-bit: beyond ~1M tokens per sequence use `asrn_estable` (64-bit
   clock and exact mask).
 - Generation (`escribir`) scores the new token against the whole memory before keeping the C most recent per bucket:
-  O(t) per new token (3.8 ms at 512 tokens of context, 14.6 ms at 32k on CPU). An O(1) design is described in
+  O(t) per new token (3.8 ms at 512 tokens of context, 14.6 ms at 32k on CPU). On an A100 it is flat at ~41 ms per
+  token up to 64k of context (launch-bound) and 2.8× slower than Transformer++. An O(1) design is described in
   [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md), section 2.4.
 - fp16 with FSDP is rejected on purpose; use bf16.
 - Keep the weights in float32 and get bf16/fp16 speed through autocast (`entrenar(..., precision='bf16')`, or
