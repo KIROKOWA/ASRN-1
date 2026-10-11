@@ -107,24 +107,27 @@ kernel; en GPU su proyección no pasa por TF32), más topes para β, log α y la
 dinámico del gradiente por grupos (`RecorteDinamico`), opcional. En una A100 cierra la fuga exactamente y cuesta +3%
 de tiempo y +4–5% de memoria con 262 mil piezas.
 
-**Contra los rivales en una A100 (primera corrida, octubre de 2026; falta RWKV-7):** con nuestro Transformer++
-(receta de Llama con FlashAttention-2; sus normas, RoPE y SwiGLU sin fusionar) y Mamba-2 oficial (`mamba_ssm`, sin `causal-conv1d`), nada compilado. Un modelo
-ASRN de ~50 M entrena a 170–173 mil piezas/s con textos de 1 a 32 mil piezas; el Transformer++ baja de 183 mil a 78
-mil (ASRN es 2.17 veces más rápido con 32 mil y 5% más lento con mil) y Mamba-2 queda en ~115 mil. Una capa sola es
-la más lenta de las tres por debajo de 16 mil piezas (un piso de ~12 ms de lanzamientos) y la más rápida desde ~19 mil
-(22.5 veces la atención y 2.7 veces un bloque entero de Mamba-2 con 262 mil, con 2.0 y 1.3 veces su memoria). Escribir es lo más lento (41
-ms por pieza, 2.8 veces el Transformer++). Calidad a escala chica (3 semillas, dos tasas): copia con 4 veces el largo
-de entrenamiento 99.9% (el Transformer++, al azar; Mamba-2 no aprendió la tarea), MQAR con 4 veces los pares 98.5% contra 54.4% de Mamba-2 (el
+**Contra los rivales en una A100 (octubre de 2026):** con nuestro Transformer++ (receta de Llama con
+FlashAttention-2; sus normas, RoPE y SwiGLU sin fusionar), Mamba-2 oficial (`mamba_ssm`, sin `causal-conv1d`) y RWKV-7
+oficial (`flash-linear-attention`), nada compilado. Un modelo ASRN de ~50 M entrena a 170–173 mil piezas/s con textos
+de 1 a 32 mil piezas; el Transformer++ baja de 183 mil a 78 mil (ASRN es 2.17 veces más rápido con 32 mil y 5% más
+lento con mil), Mamba-2 queda en ~115 mil y RWKV-7 en 45–49 mil. Una capa sola está entre las más lentas por debajo de
+16 mil piezas (un piso de ~12 ms de lanzamientos) y es la más rápida desde ~19 mil (con 262 mil: 22.5 veces la
+atención, 2.7 veces un bloque entero de Mamba-2 y 7.8 veces RWKV-7, con 2.0, 1.3 y 0.5 veces su memoria). Escribir es
+lo más lento (41 ms por pieza; Transformer++ 14, Mamba-2 25, RWKV-7 35). Calidad a escala chica (3 semillas, dos
+tasas): copia con 4 veces el largo de entrenamiento 99.9% (el Transformer++, al azar; Mamba-2 no la aprendió y RWKV-7
+no terminó de aprenderla con este presupuesto), MQAR con 4 veces los pares 98.5% contra 54.4% de Mamba-2 y 30.0% de RWKV-7 (el
 Transformer++ no aprendió MQAR con este presupuesto) y perplejidad en WikiText-103 (45 M de parámetros, 20 M de
-posiciones de entrenamiento) 67.8 contra 74.2 (Mamba-2) y 93.7 (Transformer++). Salvedades en el informe: falta RWKV-7
-(que superó a ASRN en texto en una corrida anterior), tasas en el borde de la grilla (con 10⁻³ Mamba-2 queda por
-delante de ASRN), un solo corpus, lejos de converger.
+posiciones de entrenamiento) 67.8 contra 72.4 (RWKV-7, que varía mucho entre semillas: no significativo), 74.2
+(Mamba-2) y 93.7 (Transformer++). Salvedades en el informe: en una corrida anterior, con otro protocolo y RWKV-7
+reimplementado, RWKV-7 fue el mejor en texto; tasas en el borde de la grilla (con 10⁻³ Mamba-2 queda por delante de
+ASRN), un solo corpus, lejos de converger.
 
 **Sin probar todavía:** varias GPUs, modelos grandes (el [kit para entrenar uno de 100 millones](entrenar_100m/LEEME.md)
 está listo, pero no se ha corrido), comparación a igual tiempo de cómputo, Long Range Arena y las curvas de escalado.
 En las cinco corridas de arriba, Mamba-2 y RWKV-7 son reimplementaciones (no los modelos oficiales entrenados) y su
 velocidad de entrenamiento allí no representa a sus versiones optimizadas; el banco de octubre de 2026 usa en cambio el
-código oficial de Mamba-2 (y el de RWKV-7, que falta correr).
+código oficial de Mamba-2 y RWKV-7.
 
 ## Entrenar un ASRN de 100 millones
 
