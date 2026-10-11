@@ -12,21 +12,24 @@ se cita una medición anterior del proyecto en GPU (para dimensionar una propues
   el contador de PyTorch, bytes que se guardan para la vuelta con ganchos de autograd, errores numéricos, causalidad) y
   una primera batería de calidad con modelos de ~0.7 M de parámetros. Los kernels Triton corrieron en el intérprete de
   Triton (`TRITON_INTERPRET=1`), que comprueba las cuentas, no la velocidad.
-- **Una NVIDIA A100-SXM4-80GB** (Colab, 9 de octubre de 2026; PyTorch 2.11 con CUDA 13.0, sin `torch.compile`, que
+- **Una NVIDIA A100-SXM4-80GB** (Colab, 9 y 11 de octubre de 2026; PyTorch 2.11 con CUDA 13.0, sin `torch.compile`, que
   este modelo necesita en 2.14) con el cuaderno [`banco_a100.ipynb`](../experimentos/banco_a100.ipynb): la estabilidad
-  en la GPU de verdad, velocidad y memoria contra los rivales en su mejor versión disponible (Mamba-2 original de `mamba_ssm`; Transformer++,
-  la receta de Llama con FlashAttention-2) y calidad con 2.5–45 M de parámetros. Resultados en
+  en la GPU de verdad, velocidad y memoria contra los rivales en su mejor versión disponible (Mamba-2 original de `mamba_ssm`, RWKV-7
+  original de `flash-linear-attention`; Transformer++, la receta de Llama con FlashAttention-2) y calidad con 2.5–45 M de parámetros. Resultados en
   [`resultados/banco_a100/`](../resultados/banco_a100/RESUMEN.md).
 
-**Lo que falta de la A100.** RWKV-7 (de `flash-linear-attention`) no corrió: nuestro envoltorio armaba un modelo de una
-sola capa y fla divide por (capas − 1). Era el último modelo de cada sección, así que **las filas de los otros
-modelos están completas y no cambian** (36 corridas de calidad, 20 filas de la capa sola, 12 del modelo y 12 de la
-escritura); el error ya está corregido y la sección 6 explica cómo correr solo lo que falta. Mientras tanto, nada
-de este documento compara contra RWKV-7 salvo donde se dice que el dato es de una corrida anterior.
+**Dos ejecuciones.** La primera (9 de octubre) midió todo salvo RWKV-7: nuestro envoltorio armaba un RWKV-7 de una
+sola capa y fla divide por (capas − 1). Era el último modelo de cada sección, así que las filas de los otros no se
+vieron afectadas. La segunda (11 de octubre, con el código corregido, huella `176cfe250773`) agregó RWKV-7 en las seis
+secciones y repitió la estabilidad con TF32 apagado; las demás filas quedaron tal cual. **Siguen pendientes** tres
+cosas que la segunda ejecución no hizo (no se pidieron en la configuración): `mezcla_lse` en MQAR con la corrección,
+la escritura del Transformer++ sin el artefacto de memoria y las tasas extra del Transformer++ en WikiText
+(sección 6).
 
 **Salvedades que valen para toda la parte de GPU** (se repiten donde pesan): nada está compilado ni usa CUDA graphs;
 Mamba-2 corrió sin `causal-conv1d` (su camino sin fusionar: velocidad y memoria pesimistas); TF32 estuvo encendido
-en toda la corrida salvo en la comparación fp32 del kernel (sección 2.3); los tiempos son de una corrida por punto
+en toda la primera ejecución salvo en la comparación fp32 del kernel (sección 2.3), y en la segunda, salvo en las
+pruebas numéricas de estabilidad; los tiempos son de una corrida por punto
 (mediana de 2 a 5 repeticiones en la capa y el modelo; en la escritura, el promedio de 32 pasos de una sola pasada);
 el Transformer++ es nuestra implementación de la receta de Llama (con FlashAttention-2, pero RMSNorm, RoPE y SwiGLU
 sin fusionar); la calidad es a escala chica (los modelos de WikiText vieron 0.44 piezas por parámetro) y con una
@@ -38,15 +41,15 @@ grilla de dos tasas.
 |---|---|
 | Pruebas | En CPU, las 62 pruebas de v89 pasan antes y después de los cambios y las 15 nuevas de la capa estable también. En la A100: v89 59 pasan, 2 se saltan y 1 falla (`test_entrenar_aprende_a_copiar_y_reanuda`, que no aprende la copia: falla desde la quinta corrida del proyecto, sin explicar); la estable (14 pruebas en esa versión) 13 y 1 falla de la prueba misma (dispositivo), ya corregida |
 | Fuga causal | **Encontrada y cerrada.** La máscara de v89 es un puntaje de −10⁹, no −∞: si todos los puntajes válidos quedan debajo (núcleo de tiempo enorme), la masa del softmax va a llaves no válidas, que incluyen la propia pregunta (copia la pieza *siguiente*) y piezas posteriores. Medido en PyTorch y en el kernel Triton: el futuro cambia el pasado (0.016 con γ = 10⁹ y 0.075 con γ = 10¹¹, igual por los dos caminos; 0.016 con el kernel compilado en la A100). Con la máscara exacta: 0 exacto, también en la A100 |
-| Reloj en 32 bits | **Se degrada desde ~1 millón de piezas.** Con el `cumsum` de CUDA, la diferencia B_t − B_{t−1} entre piezas vecinas pierde 2.2% a 1 M, 8.6% a 4 M y 50% a 16 M, donde el reloj ya se detiene en el 16% de los pasos (1.1% a 4 M, 37% a 32 M): lo mismo que predijo la emulación en CPU. Su efecto en la capa depende de γ: en la A100, la salida de v89 cambia 1.1·10⁻⁴ si el reloj está corrido 10⁶, 2.8·10⁻³ a 1.6·10⁷ y 8.8·10⁻² a 10⁹ (la misma prueba en CPU: 1.2·10⁻⁴, 2.8·10⁻³ y 7.8·10⁻²). La estable: 5.5·10⁻⁸ en CPU; en la A100, 3.6·10⁻⁶ igual con los tres corrimientos (no deriva; falta explicar por qué es mayor que en CPU, probablemente TF32 en las multiplicaciones que siguen: sección 1.2) |
-| Reloj con bf16 | v89 calcula w·ĥ del reloj en 16 bits: β con 3 cifras, y el error se acumula en B (1.3 unidades tras 4 096 piezas con d = 64 y 3.3 con d = 512; crece con el largo). En 32 bits: 0 |
+| Reloj en 32 bits | **Se degrada desde ~1 millón de piezas.** Con el `cumsum` de CUDA, la diferencia B_t − B_{t−1} entre piezas vecinas pierde 2.2% a 1 M, 8.6% a 4 M y 50% a 16 M, donde el reloj ya se detiene en el 16% de los pasos (1.1% a 4 M, 37% a 32 M): lo mismo que predijo la emulación en CPU. Su efecto en la capa depende de γ: en la A100 (sin TF32), la salida de v89 cambia 9.4·10⁻⁵ si el reloj está corrido 10⁶, 2.8·10⁻³ a 1.6·10⁷ y 8.8·10⁻² a 10⁹ (la misma prueba en CPU: 1.2·10⁻⁴, 2.8·10⁻³ y 7.8·10⁻²). La estable: 5.5·10⁻⁸, idéntico con los tres corrimientos, en CPU y en la A100 sin TF32 (con TF32 encendido daba 3.6·10⁻⁶: era TF32) |
+| Reloj con bf16 o TF32 | v89 calcula w·ĥ del reloj en 16 bits: β con 3 cifras, y el error se acumula en B (1.3 unidades tras 4 096 piezas con d = 64 y 3.3 con d = 512; crece con el largo). En fp32 en GPU, TF32 hace lo mismo: B_t de v89 cambia 2.0 unidades en 65 536 piezas al encender TF32; el de la estable, 1.2·10⁻¹⁰ (`_ProyeccionIEEE`) |
 | Gradientes y largo | **No crecen con el largo** (de 256 a 65 536 piezas con texto tipo Zipf y a 32 768 con vocabulario uniforme, en un modelo chico sin entrenar): la hipótesis de que el gradiente del reloj (cuya adjunta es una suma acumulada hacia atrás) explota con el largo no se observó |
 | Costo por pieza | Constante en ASRN (5.1 MFLOP por capa con d = 512; 5.9 MFLOP el modelo de 0.7 M); el Transformer crece lineal (4.3 → 13.2 MFLOP de 256 a 4 096 piezas en el modelo chico) |
-| Velocidad en la A100 | **Capa sola** (d = 512, lote 1, ida y vuelta; cada "capa" es una unidad distinta, sección 5.3): ASRN tiene un piso de ~12 ms hasta 16 mil piezas y pasa a la atención y a Mamba-2 hacia ~19 mil; con 262 144 piezas es 22.5× más rápida que la atención y 2.7× que el bloque de Mamba-2, con 2.0× y 1.3× su memoria. **Modelo de ~50 M** (32 768 piezas por paso): ASRN mantiene 170–173 mil piezas/s de 1 024 a 32 768 piezas; pasa al Transformer++ entre 1 y 4 mil piezas (2.17× con 32 768) y a Mamba-2 sin fusionar por 1.5× a todo largo |
+| Velocidad en la A100 | **Capa sola** (d = 512, lote 1, ida y vuelta; cada "capa" es una unidad distinta, sección 5.3): ASRN tiene un piso de ~12 ms hasta 16 mil piezas y pasa a la atención y a Mamba-2 hacia ~19 mil; con 262 144 piezas es 22.5× más rápida que la atención y 2.7× que el bloque de Mamba-2, con 2.0× y 1.3× su memoria. **Modelo de ~50 M** (32 768 piezas por paso): ASRN mantiene 170–173 mil piezas/s de 1 024 a 32 768 piezas; pasa al Transformer++ entre 1 y 4 mil piezas (2.17× con 32 768) y a Mamba-2 sin fusionar por 1.5× a todo largo. **RWKV-7** (fla) es el más lento a largo: con 262 144 piezas su capa tarda 7.8× la de ASRN con 1.9× su memoria, y su modelo entrena a 45–49 mil piezas/s (ASRN 3.5–3.8× más rápido) |
 | Memoria guardada | ASRN: 44 KB por pieza y capa en PyTorch, **20 KB con el kernel Triton** (d = 512, fp32), constante con el largo |
 | Latencia (CPU) | ASRN crece con exponente 1.14–1.22, el Transformer 1.83; se cruzan entre 2 y 8 mil piezas, y con 32 768 ASRN es 2.6–3.0× más rápido |
-| Escritura | **El algoritmo es O(t) por pieza** (recorre toda la memoria): en CPU, 3.8 → 14.6 ms por pieza de 512 a 32 768 piezas de contexto. En la A100 el tiempo es plano (40.1–41.0 ms de 1 a 64 mil piezas), probablemente porque lo fija el lanzamiento de muchos kernels chicos (no se perfiló), y es la escritura más lenta de las medidas: 2.8× la del Transformer++ y 1.6× la de Mamba-2. Se puede hacer O(1) (sección 2.4), pero en GPU primero hay que bajar lanzamientos |
-| Calidad (A100, 3 semillas) | **Copia** (entrenada con 1 024): ASRN 100% en el largo, 99.9% con 4× y 67.6% ± 27 con 16× (de 43 a 97% según la semilla); el Transformer++ cae al azar fuera de su largo y Mamba-2 no la aprendió. **MQAR** con 2× y 4× los pares: ASRN 99.6% y 98.5% contra 83.4% y 54.4% de Mamba-2. **WikiText-103** (~45 M, 20 M de posiciones de entrenamiento): perplejidad 67.8 ASRN, 74.2 Mamba-2, 93.7 Transformer++; con 4 096 piezas, 63.0, 73.0 y 125.6. Faltan RWKV-7 (mejor que ASRN en texto en una corrida anterior) y una grilla de tasas más ancha (con 10⁻³, Mamba-2 queda por delante de ASRN) |
+| Escritura | **El algoritmo es O(t) por pieza** (recorre toda la memoria): en CPU, 3.8 → 14.6 ms por pieza de 512 a 32 768 piezas de contexto. En la A100 el tiempo es plano (40.1–41.0 ms de 1 a 64 mil piezas), probablemente porque lo fija el lanzamiento de muchos kernels chicos (no se perfiló), y es la escritura más lenta de las medidas: 2.8× la del Transformer++, 1.6× la de Mamba-2 y 1.2× la de RWKV-7 (35 ms). Se puede hacer O(1) (sección 2.4), pero en GPU primero hay que bajar lanzamientos |
+| Calidad (A100, 3 semillas) | **Copia** (entrenada con 1 024): ASRN 100% en el largo, 99.9% con 4× y 67.6% ± 27 con 16× (de 43 a 97% según la semilla); el Transformer++ cae al azar fuera de su largo y Mamba-2 no la aprendió. **MQAR** con 2× y 4× los pares: ASRN 99.6% y 98.5% contra 83.4% y 54.4% de Mamba-2. **WikiText-103** (~45 M, 20 M de posiciones de entrenamiento): perplejidad 67.8 ASRN, 72.4 RWKV-7, 74.2 Mamba-2, 93.7 Transformer++; con 4 096 piezas, 63.0, 70.2, 73.0 y 125.6. **RWKV-7** (fla): no terminó de aprender la copia (30% en el largo), MQAR 99.9% en el largo pero 59% y 30% con 2× y 4× los pares, y en texto queda detrás de ASRN en cada semilla, aunque con n = 3 no es significativo (p = 0.15) y en una corrida anterior, con otro protocolo y la reimplementación, fue el mejor. Falta una grilla de tasas más ancha (con 10⁻³, Mamba-2 queda por delante de ASRN) |
 | Ablación (A100) | Lo único concluyente: sin la capa ASRN no se resuelve ni copia ni MQAR, y mezclar las tablas por logsumexp sale de la meseta de la copia 600–800 pasos antes (sin mejorar la generalización). Con 3 semillas, quitar la puerta, el reloj o el sufijo no da una diferencia medible en estas tareas, que tampoco las ponen a prueba |
 
 ## 1. Análisis arquitectónico y matemático
@@ -140,14 +143,12 @@ avanza lo que la red decida (β ≈ 0 dentro de una cita: nada se olvida; β gra
    salida no debería cambiar), en CPU: 4·10⁻⁵ a 10⁵, 2.8·10⁻⁴ a 10⁶, 4.7·10⁻³ a 1.6·10⁷, 2·10⁻² a 6.4·10⁷ y 0.11 a
    10⁹ (una capa de prueba con γ de 0.5 a 4). La prueba de la A100 usa otra capa (`banco_gpu.py`): con el kernel
    compilado, 1.1·10⁻⁴ a 10⁶, 2.8·10⁻³ a 1.6·10⁷ y 8.8·10⁻² a 10⁹ (809 veces más error para un corrimiento mil veces
-   mayor); esa misma prueba en CPU da 1.2·10⁻⁴, 2.8·10⁻³ y 7.8·10⁻²: lo mismo. La capa estable: 5.5·10⁻⁸ en CPU (con
-   el intérprete de Triton) y 3.55·10⁻⁶ en la A100, **idéntico** con los tres corrimientos en los dos casos. Un error
-   que no cambia con el corrimiento no es deriva: es una diferencia de redondeo fija entre la base y cualquier reloj
-   corrido. Lo que falta explicar es por qué en la A100 es 64 veces mayor que en CPU con las mismas entradas. No puede
-   venir de la proyección del reloj (punto 4): en esta prueba β y B se calculan una sola vez y se reutilizan. Una
-   posibilidad es TF32, que estuvo encendido, en las multiplicaciones que siguen al término de tiempo (W_o, `g_conf`);
-   la continuación de la corrida repite la prueba con TF32 apagado y compara además dos relojes corridos entre sí
-   (10⁶ contra 10⁹).
+   mayor; sin TF32, en la segunda ejecución, 9.4·10⁻⁵, 2.8·10⁻³ y 8.8·10⁻²); esa misma prueba en CPU da 1.2·10⁻⁴,
+   2.8·10⁻³ y 7.8·10⁻²: lo mismo. La capa estable: 5.5·10⁻⁸ en CPU (con el intérprete de Triton) y en la A100 con
+   TF32 apagado, **idéntico** con los tres corrimientos y también entre dos relojes corridos (10⁶ contra 10⁹). Un
+   error que no cambia con el corrimiento no es deriva: es una diferencia de redondeo fija entre la base y cualquier
+   reloj corrido. Con TF32 encendido (la primera ejecución), la estable daba 3.55·10⁻⁶, también constante: TF32 en
+   las multiplicaciones que siguen al término de tiempo (W_o, `g_conf`) agrandaba ese redondeo, sin deriva.
 3. **β no tiene techo.** Con pesos rotos, B pasa de 3.4·10³⁸ en pocas piezas, y el núcleo da ∞ − ∞ = NaN (prueba
    `test_beta_enorme_no_rompe_la_capa`).
 4. **Precisión de w·ĥ.** Para ahorrar una lectura de ĥ, v89 calcula el reloj en la misma multiplicación que Qc y Kc, en
@@ -157,8 +158,9 @@ avanza lo que la red decida (β ≈ 0 dentro de una cita: nada se olvida; β gra
    encendido (lo encienden `entrenar()` y el cuaderno), un producto de matrices "de 32 bits" se hace con 10 bits de
    mantisa: la proyección del reloj de la capa estable, aunque se pidiera en 32 bits, pudo ir así en toda la primera
    corrida en A100. Corregido después de esa corrida: en GPU el reloj se proyecta con `_ProyeccionIEEE` (multiplicar y
-   sumar elemento a elemento, que no pasa por TF32; son 2 columnas, ~2d cuentas por pieza), y la sección de estabilidad
-   mide ahora B_t con TF32 encendido y apagado.
+   sumar elemento a elemento, que no pasa por TF32; son 2 columnas, ~2d cuentas por pieza). Medido en la A100 (65 536
+   piezas, d = 512): al encender TF32, B_t de v89 en fp32 cambia hasta 2.0 unidades, y el de la estable 1.2·10⁻¹⁰ (el
+   redondeo de 64 bits). Con autocast bf16, v89 no cambia con TF32 (ya calcula en 16 bits, con el error de arriba).
 5. **El estado normalizado en sí es seguro:** LayerNorm corre en 32 bits también con autocast y su ε = 10⁻⁵ evita dividir
    por cero; h tendría que pasar de ~10¹⁹ para desbordar el cuadrado. No hizo falta protegerlo.
 6. **Hipótesis descartada con datos:** la adjunta de una suma acumulada es otra suma acumulada hacia atrás
@@ -268,11 +270,12 @@ estable (ida y vuelta, fp32 y bf16), no tiene la fuga, y su salida no cambia (�
 10⁹. Sin `ESTABLE`, la prueba de siempre (`test_casilleros_triton_igual_que_pytorch`) sigue pasando.
 
 **Compilado en la A100:** con TF32 apagado, el kernel `ESTABLE` coincide con PyTorch a 4.9·10⁻⁸ en la salida y 4.2·10⁻⁶
-en el peor gradiente (fp32); en bf16 queda a 0.096 de la respuesta en fp32, contra 0.107 de PyTorch en bf16 (no agrega
-error). Cierra la fuga (v89 0.016, estable 0 exacto). Con el reloj desplazado, en esa corrida (con TF32 encendido) la
-salida de la estable cambió 3.55·10⁻⁶ con los tres corrimientos y la de v89 de 1.1·10⁻⁴ a 8.8·10⁻² (sección 1.2). Una
-capa con 2²⁰ piezas (solo ida, d = 64, bf16): v89 35.2 ms y 2.185 GB, estable 36.3 ms y 2.198 GB (+12 bytes por
-pieza; +3% de tiempo en una sola medición). Las dos salidas quedan a 8.2·10⁻⁴: a un millón de piezas difieren en
+en el peor gradiente (fp32; 5.3·10⁻⁶ en la segunda ejecución); en bf16 queda a 0.096 de la respuesta en fp32, contra
+0.091–0.107 de PyTorch en bf16 en las dos ejecuciones: el mismo orden de error. Cierra la fuga (v89 0.016, estable 0
+exacto). Con el reloj desplazado y TF32 apagado, la salida de la estable cambia 5.5·10⁻⁸ con los tres corrimientos y
+la de v89 de 9.4·10⁻⁵ a 8.8·10⁻² (sección 1.2). Una capa con 2²⁰ piezas (solo ida, d = 64, bf16): v89 35.2 ms y
+2.185 GB, estable 36.3 ms (32.4 ms en la segunda ejecución, ya con `_ProyeccionIEEE`) y 2.198 GB (+12 bytes por
+pieza; una medición por ejecución: las diferencias de tiempo son ruido). Las dos salidas quedan a 8.2·10⁻⁴: a un millón de piezas difieren en
 menos de 0.1%, una cifra que mezcla el reloj, la proyección en bf16 de v89, la máscara y el redondeo, y que no aísla
 la deriva.
 
@@ -313,7 +316,7 @@ cero con textos largos.
 | Protección | Grupo | Falla que evita | Costo |
 |---|---|---|---|
 | `mascara_exacta` | A | Fuga causal cuando los puntajes válidos bajan de −10⁹ (PyTorch, kernel y escritura) | Ninguno: en el régimen normal, los mismos bits |
-| `reloj_64` | A | Precisión del reloj desde ~1 M de piezas; cancelación en el puntaje; reloj detenido desde 16 M; w·ĥ del reloj en 16 bits o en TF32 (este último, todavía sin medir) | 8 bytes por pieza para B (en vez de 4); +4 B leídos en el kernel; 2 columnas de un producto en 32 bits (en GPU, sin TF32: `_ProyeccionIEEE`). Medido en la A100 para todo el grupo A, con la versión anterior a `_ProyeccionIEEE`: +3% de tiempo con 262 mil piezas y +4–5% de memoria a todo largo (ĥ guardado en 32 bits) |
+| `reloj_64` | A | Precisión del reloj desde ~1 M de piezas; cancelación en el puntaje; reloj detenido desde 16 M; w·ĥ del reloj en 16 bits o en TF32 (medido: 2.0 unidades de B en 65 536 piezas) | 8 bytes por pieza para B (en vez de 4); +4 B leídos en el kernel; 2 columnas de un producto en 32 bits (en GPU, sin TF32: `_ProyeccionIEEE`). Medido en la A100 para todo el grupo A, con la versión anterior a `_ProyeccionIEEE`: +3% de tiempo con 262 mil piezas y +4–5% de memoria a todo largo (ĥ guardado en 32 bits) |
 | `beta_max = 10⁴` | A | B infinito con pesos rotos (NaN en toda la capa) | Nada (tope muy por encima de lo normal) |
 | `log_alfa_min = −30` | A | log α → −∞ (otra forma de bajar de −10⁹; preventiva) | Nada |
 | `mejor_max = 10⁴` | A | Un −10⁹ entrando a la puerta por la señal `mejor` (preventiva) | Nada |
@@ -484,12 +487,15 @@ y, en la GPU, [`banco_gpu.py`](../experimentos/banco_gpu.py). Cada número de es
   FlashAttention-2, y caché de llaves para escribir; RMSNorm, RoPE y SwiGLU son operaciones sueltas de PyTorch, sin
   fusionar, así que con textos cortos su velocidad puede ser pesimista), Mamba-2 (el bloque `Mamba2` de `mamba_ssm` 2.3.2, con sus kernels Triton del algoritmo SSD,
   estado 128, cabezas de 64; sin `causal-conv1d`, que no tiene rueda para esta versión) y RWKV-7 (`RWKV7Model` de
-  `flash-linear-attention` 0.5.2; pendiente, ver arriba).
-- **Parámetros: casi iguales, siempre un poco a favor de ASRN.** Copia: ASRN 2 631 236, Transformer++ 2 541 312 (3
-  bloques), Mamba-2 2 458 488 (5 bloques), ASRN con 4 bloques locales y 2 capas ASRN (d = 256). MQAR: 4 597 316,
-  4 507 392 y 4 424 568 (vocabulario más grande). WikiText: 45 138 568 (8 bloques locales y 4 capas ASRN, d = 512),
-  44 416 000 (6 bloques) y 44 656 912 (11 bloques); sin la tabla de vocabulario, ASRN tiene 3.9% más que el
-  Transformer++ y 2.6% más que Mamba-2.
+  `flash-linear-attention` 0.5.2, con su inicialización, cabezas de 64 y la salida atada a los vectores de pieza como
+  en todos los modelos; el RWKV-7 oficial no la ata).
+- **Parámetros: casi iguales.** Copia: ASRN 2 631 236, Transformer++ 2 541 312 (3 bloques), Mamba-2 2 458 488 (5
+  bloques), RWKV-7 2 915 328; ASRN con 4 bloques locales y 2 capas ASRN (d = 256). MQAR: 4 597 316, 4 507 392,
+  4 424 568 y 4 881 408 (vocabulario más grande). WikiText: 45 138 568 (8 bloques locales y 4 capas ASRN, d = 512),
+  44 416 000 (6 bloques), 44 656 912 (11 bloques) y 46 320 640; sin la tabla de vocabulario, ASRN tiene 3.9% más que
+  el Transformer++ y 2.6% más que Mamba-2. RWKV-7 (3, 3 y 6 bloques) tiene más que ASRN: +10.8%, +6.2% y +2.6% en las
+  tres tareas; con un bloque menos tendría 25%, 14% y 13% menos (cada bloque tiene 0.93 M con d = 256 y 3.4 M con
+  d = 512).
 - **Mismo entrenamiento que en CPU** (AdamW 0.9/0.95, decaimiento 0.1 solo en matrices, calentamiento 2%, coseno hasta
   lr/10, recorte en 1), en bf16, con los mismos lotes por semilla y las mismas piezas por paso. Dos tasas {10⁻³,
   3·10⁻³} con la semilla 0; se elige la de mejor medida **en el largo de entrenamiento** y se repite con las semillas
@@ -567,8 +573,10 @@ y, en la GPU, [`banco_gpu.py`](../experimentos/banco_gpu.py). Cada número de es
 | ASRN (estable) | 12.2 | 11.9 | 12.1 | 19.3 | 66.2 |
 | Transformer++ (FlashAttention-2) | 3.2 | 3.3 | 9.9 | 101.5 | 1 488.9 |
 | Mamba-2 (`mamba_ssm`, sin `causal-conv1d`) | 7.7 | 7.8 | 11.1 | 35.3 | 180.9 |
+| RWKV-7 (fla, `RWKV7Attention`) | 11.2 | 12.0 | 35.3 | 131.4 | 519.7 |
 | *Transformer++ / estable* | *0.27* | *0.27* | *0.82* | *5.3* | *22.5* |
 | *Mamba-2 / estable* | *0.63* | *0.66* | *0.92* | *1.8* | *2.7* |
+| *RWKV-7 / estable* | *0.92* | *1.01* | *2.9* | *6.8* | *7.8* |
 
 | Memoria (GB) | L=1 024 | L=4 096 | L=16 384 | L=65 536 | L=262 144 | KB (de 1 024 B) por pieza |
 |---|---|---|---|---|---|---|
@@ -576,12 +584,17 @@ y, en la GPU, [`banco_gpu.py`](../experimentos/banco_gpu.py). Cada número de es
 | ASRN (estable) | 0.04 | 0.17 | 0.68 | 2.7 | 10.9 | 40 |
 | Transformer++ | 0.02 | 0.09 | 0.34 | 1.4 | 5.5 | 20 |
 | Mamba-2 | 0.05 | 0.16 | 0.55 | 2.1 | 8.5 | 31 |
+| RWKV-7 | 0.08 | 0.33 | 1.32 | 5.3 | 21.1 | 79 |
 
-- **Hasta 16 mil piezas, ASRN es la más lenta de las tres:** su tiempo es un piso de ~12 ms que no depende del largo
+- **Hasta 16 mil piezas, ASRN es de las más lentas:** empata con RWKV-7 con 1 y 4 mil piezas, y la atención y Mamba-2
+  son más rápidas; su tiempo es un piso de ~12 ms que no depende del largo
   (muy probablemente el lanzamiento de muchas operaciones chicas, sin compilar y con lote 1: no se perfiló en esta
   corrida, pero con CUDA Graph el proyecto midió antes 11.4 → 1.6 ms con 1 024 piezas; RENDIMIENTO.md, sección 5d).
   FlashAttention-2 es 3.6–3.8 veces más rápida con 1–4 mil piezas.
-- **Desde ~19 mil piezas pasa a las dos** (interpolando entre 16 y 65 mil; con Mamba-2 el cruce cae en el mismo
+- **RWKV-7 es el más lento a partir de 16 mil piezas** y el que más memoria usa (79 KB por pieza, el doble que ASRN):
+  con 262 144 piezas tarda 7.8 veces lo de ASRN. Su capa es la primera de un modelo de dos (fla no arma uno de una),
+  medida con la implementación de fla, que en la ida y vuelta de entrenamiento usa sus kernels Triton por bloques.
+- **Desde ~19 mil piezas ASRN pasa a la atención y a Mamba-2** (interpolando entre 16 y 65 mil; con Mamba-2 el cruce cae en el mismo
   lugar). Con 65 536 piezas es 5.3 veces más rápida que la atención y 1.8 veces que el bloque de Mamba-2; con 262 144,
   22.5 y 2.7 veces. Desde 65 mil crece ~239 ns por pieza. Contra Mamba-2, estas razones son de unidades distintas (su
   bloque tiene 2.6 veces los parámetros de la capa ASRN): con modelos enteros la razón es 1.5 (sección 5.4).
@@ -602,16 +615,20 @@ por segundo (GB de memoria pico):
 | ASRN | 50.7 M | 173 346 (23.5) | 172 431 (23.5) | 170 474 (23.5) | 170 460 (23.5) |
 | Transformer++ | 51.0 M | 182 654 (25.5) | 161 049 (25.5) | 110 493 (25.5) | 78 378 (25.6) |
 | Mamba-2 | 51.2 M | 116 745 (26.4) | 116 766 (26.4) | 115 221 (26.4) | 113 211 (26.4) |
+| RWKV-7 | 51.1 M | 49 431 (30.5) | 49 127 (30.5) | 47 513 (30.5) | 45 143 (30.5) |
 | *ASRN / Transformer++* | | *0.95* | *1.07* | *1.54* | *2.17* |
 | *ASRN / Mamba-2* | | *1.48* | *1.48* | *1.48* | *1.51* |
+| *ASRN / RWKV-7* | | *3.51* | *3.51* | *3.59* | *3.78* |
 
 - **ASRN no se frena con el largo:** pierde 1.7% de 1 024 a 32 768 piezas. El Transformer++ pierde 57% y Mamba-2 3%.
 - **Pasa al Transformer++ entre 1 y 4 mil piezas** (~2.3 mil interpolando), mucho antes que la capa sola: con un lote
   grande, el costo fijo de ASRN se reparte entre todas las piezas del paso. Con 32 768 piezas es 2.17 veces más
   rápido. Con 1 024 el Transformer++ es 5% más rápido.
 - **Contra Mamba-2, 1.5 veces más rápido a todo largo**, con la salvedad de que Mamba-2 corrió sin fusionar.
-- La memoria la dominan los logits del vocabulario (comunes a los tres): ASRN usa 8% menos que el Transformer++ y 11%
-  menos que Mamba-2, en una sola medición.
+- **Contra RWKV-7, 3.5–3.8 veces más rápido**, con 23% menos memoria. Es el mismo orden que en la quinta corrida con la
+  reimplementación de RWKV-7 (también con los kernels de fla): 50–53 mil piezas/s.
+- La memoria la dominan los logits del vocabulario (comunes a todos): ASRN usa 8% menos que el Transformer++, 11%
+  menos que Mamba-2 y 23% menos que RWKV-7, en una sola medición.
 
 ### 5.5 Escritura
 
@@ -632,11 +649,12 @@ refleja una curva que todavía no es lineal en este rango: el costo por pieza de
 | ASRN | 40.5 | 40.1 | 41.0 | 41.0 | 0.136 | 3.82 |
 | Transformer++ | 14.1 | 14.5 | 14.6 | 14.3 | (0.388)* | (6.22)* |
 | Mamba-2 | 25.4 | 25.5 | 25.4 | 25.4 | 0.133 | 1.26 |
+| RWKV-7 | 34.7 | 35.0 | 35.7 | 35.5 | (122)** | 3.69 |
 
-- **Plano en los tres modelos**, también en el Transformer++, que lee toda su caché en cada pieza: con lote 1 lo que
+- **Plano en los cuatro modelos**, también en el Transformer++, que lee toda su caché en cada pieza: con lote 1 lo que
   se mide es, muy probablemente, el lanzamiento de kernels, no el contexto (no se perfiló). El O(t) de ASRN queda
   escondido debajo (sección 2.4).
-- **ASRN es la escritura más lenta:** 2.8 veces la del Transformer++ y 1.6 veces la de Mamba-2, coherente con la
+- **ASRN es la escritura más lenta:** 2.8 veces la del Transformer++, 1.6 veces la de Mamba-2 y 1.2 veces la de RWKV-7, coherente con la
   cantidad de operaciones chicas que hace por pieza (8 tablas, 4 grupos de Hawkes, la racha, la puerta). Su memoria pico
   con 64 mil piezas de contexto es 3 veces la de Mamba-2 (3.82 contra 1.26 GB), pero esa cifra incluye el paso del
   prefijo: la de Mamba-2 también crece con el contexto (de 0.12 a 1.26 GB) aunque su estado es fijo. No separa lo que
@@ -644,7 +662,9 @@ refleja una curva que todavía no es lineal en este rango: el costo por pieza de
   del prefijo.
 - \* *El prefijo y la memoria del Transformer++ no son comparables:* nuestro envoltorio calculaba la salida (65 536 ×
   32 768 logits, 4.3 GB en bf16) de todas las posiciones del prefijo, y los otros dos solo de la última. Está corregido
-  y se vuelve a medir en la continuación. Cada prefijo se midió una sola vez, sin calentar.
+  y falta volver a medirlo (no se pidió en la segunda ejecución). Cada prefijo se midió una sola vez, sin calentar.
+  \*\* El prefijo de RWKV-7 tarda 110–122 s con cualquier largo, de 1 a 64 mil piezas: es casi todo la compilación (o el
+  ajuste automático) de los kernels de fla para cada forma nueva, no el cálculo.
 
 ### 5.6 Calidad
 
@@ -667,18 +687,21 @@ comprobar) dio ASRN 100% y 99.9% con 4 veces los pares, y el Transformer 7.8%. L
 | ASRN | 10⁻³ | 100.0% ± 0.0 | 99.9% ± 0.2 | 67.6% ± 27.0 (43.5 / 62.5 / 96.8) | 1 000 / 1 000 / 1 200 | 70 |
 | Transformer++ | 10⁻³ | 100.0% ± 0.0 | 0.2% ± 0.0 | 0.2% ± 0.0 | 200 / 200 / 200 | 40 |
 | Mamba-2 | 3·10⁻³ | 0.2% ± 0.0 | 0.2% ± 0.0 | 0.2% ± 0.0 | nunca | 86 |
+| RWKV-7 | 10⁻³ | 30.5% ± 25.7 (24.9 / 8.1 / 58.6) | 0.3% ± 0.0 | 0.2% ± 0.0 | nunca (al final, 3.5 / 4.9 / 1.7) | 251 |
 
 | MQAR (entrenado con 64 pares en 512) | lr | 512 (64 pares) | 1 024 (128) | 2 048 (256) | s/corrida |
 |---|---|---|---|---|---|
 | ASRN | 10⁻³ | 100.0% ± 0.0 | 99.6% ± 0.6 | 98.5% ± 1.8 | 81 |
 | Transformer++ | 3·10⁻³ | 0.8% ± 0.9 | 0.5% ± 0.5 | 0.2% ± 0.2 | 54 |
 | Mamba-2 | 3·10⁻³ | 95.9% ± 1.8 | 83.4% ± 3.1 | 54.4% ± 5.9 | 92 |
+| RWKV-7 | 10⁻³ | 99.9% ± 0.2 | 59.2% ± 1.3 | 30.0% ± 0.3 | 213 |
 
 | WikiText-103 (perplejidad) | lr | contexto 1 024 | contexto 4 096 | 4 096 / 1 024 | s/corrida |
 |---|---|---|---|---|---|
 | ASRN | 3·10⁻³ | **67.78 ± 0.88** | **63.00 ± 0.86** | −7.0% | 144 |
 | Transformer++ | 10⁻³ | 93.70 ± 1.19 | 125.56 ± 3.83 | +34% | 121 |
 | Mamba-2 | 3·10⁻³ | 74.17 ± 1.03 | 72.98 ± 1.03 | −1.6% | 142 |
+| RWKV-7 | 3·10⁻³ | 72.35 ± 4.03 | 70.24 ± 4.05 | −2.9% | 305 |
 
 **Copia.** ASRN copia sin error en el largo de entrenamiento y con 4 veces el largo (99.7–99.99%: copia 2 047 piezas
 desde 2 048 atrás). Con 16 veces, depende de la semilla: 43.5%, 62.5% y 96.8%; lo sólido es que *a veces* generaliza
@@ -689,6 +712,8 @@ copia es siempre la mitad del texto, así que una cabeza que aprendió "mirar 51
 un texto más largo. Mamba-2 no aprendió ni siquiera en el largo de entrenamiento: con las dos tasas, su pérdida quedó
 en ln 511 = 6.236 los 2 000 pasos. ASRN pasó por la misma meseta durante 600 a 1 000 pasos antes de salir, así que esto dice que
 Mamba-2 no aprendió con este presupuesto, no que no pueda copiar (su estado de 327 680 números alcanza de sobra).
+RWKV-7 estaba aprendiendo: su pérdida bajaba en las tres semillas (al final, 3.5, 4.9 y 1.7) y acertaba 25%, 8% y
+59% en el largo de entrenamiento; con 2 000 pasos no llegó, y fuera de su largo cae al azar.
 
 **Lo que va en contra de ASRN en la copia:** dentro del largo entrenado, el Transformer++ la aprende en ≤ 200 pasos
 (pérdida 0.0025 en el paso 200), al menos 4 veces antes que ASRN con la misma tasa (la curva tiene un punto
@@ -700,16 +725,22 @@ del tiempo (40 s contra 70). Con 3·10⁻³, ASRN sale de la meseta entre los pa
 extrapolación de largo y con que Mamba-2 no había convergido ni en el largo entrenado (su pérdida seguía bajando en
 el paso 2 000). Con 128 y 256 pares la separación es completa en las tres semillas (ASRN ≥ 96.4% en cada
 una; Mamba-2 ≤ 86.5% y ≤ 61.0%); prueba t pareada p = 0.016 y 0.0098. Con 64 pares, 3 semillas no alcanzan para
-afirmarlo (p = 0.059), y Mamba-2 todavía estaba aprendiendo (pérdida final 0.10–0.25). **El Transformer++ no aprendió
+afirmarlo (p = 0.059), y Mamba-2 todavía estaba aprendiendo (pérdida final 0.10–0.25). **RWKV-7** (con 10⁻³; con
+3·10⁻³ no aprendió) resuelve MQAR en el largo entrenado (99.7–100%) pero cae más que Mamba-2 al crecer los pares:
+57.7–60.3% con 128 y 29.7–30.4% con 256, muy parejo entre semillas (separación completa contra ASRN, p pareada =
+0.0007 y 0.0003; contra Mamba-2, 0.005 y 0.017). Que acierte casi exactamente 1/2 y 1/4 sugiere que guarda unos 64
+pares, los del largo entrenado, y no más; no se comprobó. **El Transformer++ no aprendió
 MQAR** con ninguna de las dos tasas (pérdida final 7.4–8.3, cerca de ln 4 096 = 8.32; acierta del orden de 1 entre el
 número de pares, como la ablación sin memoria a distancia). Es falta de presupuesto o de tasa en este protocolo, no un
 límite de la atención (Zoology la muestra resolviendo MQAR con más entrenamiento): esa fila no es evidencia contra la
 atención.
 
-**WikiText-103.** El orden ASRN < Mamba-2 < Transformer++ se repite en cada semilla (ASRN 66.8–68.5, Mamba-2
-73.3–75.3, Transformer++ 92.9–95.1); contra Mamba-2, la prueba t pareada da p = 0.0077 con 1 024 y 0.0033 con 4 096.
-Con 4 096 piezas de contexto (las mismas piezas evaluadas), ASRN mejora 7.0% y Mamba-2 1.6%: usan el contexto extra;
-el Transformer++ empeora 34% (RoPE fuera de su largo). Las salvedades pesan mucho aquí:
+**WikiText-103.** ASRN es el mejor en cada semilla (66.8–68.5) y el Transformer++ el peor (92.9–95.1); contra Mamba-2
+(73.3–75.3), la prueba t pareada da p = 0.0077 con 1 024 y 0.0033 con 4 096. **RWKV-7** queda en medio y varía mucho
+entre semillas (70.4, 69.7 y 77.0): detrás de ASRN en las tres (por 2.4, 2.9 y 8.5), pero con n = 3 la diferencia no
+es significativa (p pareada = 0.15 con 1 024 y 0.067 con 4 096), y contra Mamba-2 gana en dos semillas y pierde en
+una. Con 4 096 piezas de contexto (las mismas piezas evaluadas), ASRN mejora 7.0%, RWKV-7 2.9% y Mamba-2 1.6%: usan
+el contexto extra; el Transformer++ empeora 34% (RoPE fuera de su largo). Las salvedades pesan mucho aquí:
 
 - **Lejos de converger:** 0.44 posiciones de entrenamiento por parámetro (0.28 si se cuentan las piezas distintas
   que ve cada corrida); las curvas seguían bajando al final (0.2–0.5 nats entre los pasos
@@ -718,26 +749,32 @@ el Transformer++ empeora 34% (RoPE fuera de su largo). Las salvedades pesan much
 - **Tasas en el borde de la grilla:** ASRN y Mamba-2 eligieron la más alta (3·10⁻³) y el Transformer++ la más baja
   (10⁻³; con 3·10⁻³ dio 144.9), con un calentamiento corto (24 pasos). Con la misma tasa de 10⁻³ (semilla 0), el orden
   era otro: Mamba-2 86.0, ASRN 88.6, Transformer++ 95.1. Antes de afirmar una ventaja en texto hace falta al menos el
-  Transformer++ con 3·10⁻⁴ y 6·10⁻⁴ (la continuación lo permite con `TASAS_EXTRA`) y ASRN y Mamba-2 con 6·10⁻³.
+  Transformer++ con 3·10⁻⁴ y 6·10⁻⁴ (pendiente: sección 6) y ASRN y Mamba-2 con 6·10⁻³.
 - **Sesgo inductivo y corpus:** ASRN recibe los números de pieza y trae incorporada la coincidencia exacta (sufijo,
   vistos, tablas de palabra). WikiText-103 premia copiar (las entidades se repiten dentro de cada artículo; los modelos
   con caché o kNN mejoran mucho en él). Con un solo corpus, la ventaja puede ser propia de WikiText; falta uno con
   menos repetición.
-- **RWKV-7 falta.** En la quinta corrida del proyecto (5 de octubre; otro protocolo: 30 M de piezas, la reimplementación
-  de RWKV-7, ASRN v89), RWKV-7 fue el mejor en texto por un margen amplio: 47.87 contra 57.02 de la misma receta de
-  ASRN con 1 024 piezas. Mientras no corra aquí, solo se puede decir que ASRN supera a Transformer++ y Mamba-2.
+- **RWKV-7 contradice a la quinta corrida.** Allí (5 de octubre; otro protocolo: 30 M de piezas, la reimplementación
+  de RWKV-7 de `rivales_lineales.py`, ASRN v89) RWKV-7 fue el mejor en texto por un margen amplio: 47.87 contra 57.02
+  de la misma receta de ASRN con 1 024 piezas (16% menos). Aquí, con el `RWKV7Model` de fla, queda 7% por encima de
+  ASRN. Las diferencias de protocolo (datos, evaluación, implementación de los dos modelos) no permiten decir cuál
+  refleja mejor a RWKV-7. Aquí, además, su tasa elegida está en el borde de la grilla, varía mucho entre semillas y
+  RWKV-7 entrena 2.5 veces más lento por corrida. No se puede afirmar que ASRN supere a RWKV-7 en texto en general.
 
 **Tiempo de entrenamiento** (solo entrenar, a igual cantidad de datos, no a igual cómputo): contra el Transformer++,
-ASRN tarda 1.76, 1.51 y 1.19 veces más por corrida en copia, MQAR y WikiText, y Mamba-2 2.16, 1.71 y 1.17. En copia
+ASRN tarda 1.76, 1.51 y 1.19 veces más por corrida en copia, MQAR y WikiText, Mamba-2 2.16, 1.71 y 1.17, y RWKV-7
+6.3, 3.9 y 2.5 (con la compilación de la primera corrida incluida). En copia
 y MQAR, con modelos de 2.5–4.6 M, esos tiempos miden sobre todo sobrecargas, no la arquitectura; en WikiText, con
 ~45 M, la diferencia baja a 1.17–1.19 veces.
 
 **Qué es sólido y qué no.** Sólido dentro de este protocolo: cuando ASRN sale de la meseta, copia con 1× y 4× el largo
 (≥ 99.06% con 4× en todas las corridas de ASRN y sus variantes que aprendieron, sección 5.7; de las 24 de la base y
-las variantes livianas, 3 no salieron de la meseta en 2 000 pasos), y el Transformer++ cae al azar fuera del suyo; ASRN supera a Mamba-2 en MQAR con 128 y 256
-pares; en WikiText, ASRN y Mamba-2 quedan por debajo del Transformer++ en cada semilla y con las dos tasas probadas.
+las variantes livianas, 3 no salieron de la meseta en 2 000 pasos), y el Transformer++ cae al azar fuera del suyo; ASRN supera a Mamba-2 y a RWKV-7 en MQAR con 128 y 256
+pares; en WikiText, ASRN, RWKV-7 y Mamba-2 quedan por debajo del Transformer++ en cada semilla y con las dos tasas
+probadas.
 Depende del presupuesto chico o del protocolo: la cifra de copia con 16×, que Mamba-2 no copie, que el Transformer++
-no haga MQAR, la diferencia con 64 pares, el orden entre ASRN y Mamba-2 en WikiText (se invierte con 10⁻³, y los dos
+no haga MQAR, que RWKV-7 no termine de aprender la copia, la diferencia con 64 pares, el orden entre ASRN, RWKV-7 y
+Mamba-2 en WikiText (se invierte con 10⁻³, y los dos
 eligieron el borde superior de la grilla), el tamaño de las diferencias y las tasas elegidas. Tres semillas miden la variación por inicialización y lotes, no la de la grilla de tasas ni la del
 protocolo, que es mayor; y con n = 3 ninguna prueba no paramétrica puede bajar de p = 0.10 bilateral (las pruebas t
 de arriba suponen normalidad).
@@ -823,7 +860,7 @@ compilados); sin Hawkes y racha, 5% menos. El grupo B de protecciones no tiene c
 **Para que la ablación diga más:** más semillas en copia (con 0 fallas en n semillas, la cota de la tasa de falla es de
 ~3/n), repetirla con 3·10⁻³ o con más pasos (para que "no aprendió" no sea un corte del presupuesto), una tarea con
 distractores o una ablación corta en WikiText para la puerta y sus señales, un MQAR más exigente, y `mezcla_lse` en
-MQAR con la corrección (la continuación lo hace).
+MQAR con la corrección (pendiente: sección 6).
 
 ### 5.8 Comparación matemática
 
@@ -856,23 +893,25 @@ sección 2.2 bajarían la pendiente.
 
 ### 5.9 Conclusión: dónde domina ASRN y dónde no
 
-Con lo medido en la A100 contra Mamba-2 original y nuestro Transformer++, y con las salvedades de arriba (sin RWKV-7,
-sin compilar, Mamba-2 sin fusionar, escala chica, dos tasas):
+Con lo medido en la A100 contra Mamba-2 y RWKV-7 originales y nuestro Transformer++, y con las salvedades de arriba
+(sin compilar, Mamba-2 sin fusionar, escala chica, dos tasas):
 
 **Domina:**
 
 1. **Entrenar con textos largos.** Un modelo de ~50 M entrena a la misma velocidad con 1 o con 32 mil piezas
    (170–173 mil piezas/s), mientras el Transformer++ pierde 57%: ASRN es 1.07 veces más rápido con 4 096 piezas, 1.54
-   con 16 384 y 2.17 con 32 768, con algo menos de memoria; contra Mamba-2 sin fusionar, 1.5 veces a todo largo. El
-   cruce con el Transformer++ está entre 1 y 4 mil piezas; en la quinta corrida, contra otro Transformer con
+   con 16 384 y 2.17 con 32 768, con algo menos de memoria; contra Mamba-2 sin fusionar, 1.5 veces a todo largo, y contra
+   RWKV-7, 3.5–3.8 veces (también en la quinta corrida RWKV-7 fue el más lento). El cruce con el Transformer++ está entre 1 y 4 mil piezas; en la quinta corrida, contra otro Transformer con
    FlashAttention (26% más rápido que este con 1 024 piezas), la misma receta de ASRN lo alcanzaba recién hacia 4 mil.
 2. **Una capa con contextos muy largos** (lote 1): desde ~19 mil piezas pasa a la atención y al bloque de Mamba-2; con
    262 144 es 22.5 veces más rápida que la atención y 2.7 veces que el bloque de Mamba-2 (una unidad con 2.6 veces sus
-   parámetros: con modelos enteros la razón es 1.5), a cambio de 2.0 y 1.3 veces su memoria.
+   parámetros: con modelos enteros la razón es 1.5), a cambio de 2.0 y 1.3 veces su memoria; contra RWKV-7, 7.8 veces
+   más rápida y con la mitad de memoria.
 3. **Recuperar algo exacto más allá del largo entrenado:** copia con 4 veces el largo casi sin error (≥ 99.67% en las
-   3 semillas), donde el Transformer++, que la aprendió en su largo, cae al azar (Mamba-2 no la aprendió ni en el largo
-   de entrenamiento, así que con él no hay comparación de extrapolación); y MQAR con 2 y 4 veces los pares, en textos
-   2 y 4 veces más largos (99.6% y 98.5% contra 83.4% y 54.4% de Mamba-2; separación completa por semilla), sin separar
+   3 semillas), donde el Transformer++, que la aprendió en su largo, cae al azar (Mamba-2 no la aprendió y RWKV-7 no terminó de
+   aprenderla en el largo de entrenamiento, así que con ellos no hay comparación de extrapolación); y MQAR con 2 y 4
+   veces los pares, en textos 2 y 4 veces más largos (99.6% y 98.5% contra 83.4% y 54.4% de Mamba-2 y 59.2% y 30.0% de
+   RWKV-7, que en el largo entrenado acierta 99.9%; separación completa por semilla), sin separar
    el efecto del largo del de los pares, con Mamba-2 sin converger y en un MQAR que está en el techo para ASRN
    (sección 5.7). Es la tarea que coincide con su mecanismo incorporado. La caída del Transformer++ puede venir de
    RoPE fuera de su largo o de una cabeza que aprendió un desplazamiento fijo: estos datos no lo separan, ni dicen
@@ -880,13 +919,15 @@ sin compilar, Mamba-2 sin fusionar, escala chica, dos tasas):
    documentos con citas textuales; en ellos además hay que decidir cuándo *no* copiar, que estas tareas no ponen a
    prueba.
 4. **Perplejidad en WikiText-103 a este presupuesto** (20 M de posiciones de entrenamiento, ~45 M de parámetros),
-   frente a Mamba-2 y Transformer++: 67.8 contra 74.2 y 93.7 con 1 024 piezas, y 63.0 contra 73.0 y 125.6 con 4 096, en
-   cada semilla, con la mejor de las dos tasas de cada modelo. Vale solo para estas dos tasas (con 10⁻³ Mamba-2 queda
+   frente a RWKV-7, Mamba-2 y Transformer++: 67.8 contra 72.4, 74.2 y 93.7 con 1 024 piezas, y 63.0 contra 70.2, 73.0
+   y 125.6 con 4 096, mejor en cada semilla, con la mejor de las dos tasas de cada modelo (contra RWKV-7, que varía
+   mucho entre semillas, no es significativo con n = 3: p = 0.15). Vale solo para estas dos tasas (con 10⁻³ Mamba-2 queda
    por delante), este corpus y este presupuesto, lejos de converger: la diferencia con Mamba-2 se achicó durante el
    entrenamiento (de ~0.14 a ~0.06 nats), y en la quinta corrida, con 30 M de piezas, los márgenes eran menores (ASRN
-   57.0, Mamba-2 59.5, Transformer 64.3). Y sin RWKV-7, que en esa corrida fue mejor.
+   57.0, Mamba-2 59.5, Transformer 64.3) y RWKV-7 (la reimplementación) fue el mejor, con 47.9: esa contradicción
+   queda sin resolver.
 5. **Estabilidad numérica (la capa estable contra v89):** sin la fuga causal (0 contra 0.016 con γ = 10⁹), con el
-   reloj sin deriva (3.6·10⁻⁶ constante contra 8.8·10⁻² con el reloj corrido 10⁹) y sin NaN con β enorme, a un costo
+   reloj sin deriva (5.5·10⁻⁸ constante contra 8.8·10⁻² con el reloj corrido 10⁹), el reloj inmune a TF32 y sin NaN con β enorme, a un costo
    chico (+3% de tiempo con 262 mil piezas y +4–5% de memoria). **Para textos largos conviene desde ~1 millón de
    piezas y hace falta desde ~16 millones:** el reloj de 32 bits pierde precisión desde 1 M (2.2% en la diferencia
    entre vecinas; 8.6% a 4 M) y se detiene en el 1.1% de los pasos a 4 M y en el 16% a 16 M, también en la GPU.
@@ -895,11 +936,11 @@ sin compilar, Mamba-2 sin fusionar, escala chica, dos tasas):
 **No domina:**
 
 1. **Textos cortos con lote chico:** hasta 16 mil piezas, una capa ASRN tarda ~12 ms, contra 3.2–9.9 de la atención
-   y 7.7–11.1 de Mamba-2; en el modelo con 1 024 piezas, el Transformer++ es 5% más rápido. Probablemente es el costo
+   y 7.7–11.1 de Mamba-2 (RWKV-7 tarda lo mismo que ASRN con 1 y 4 mil y más desde 16 mil); en el modelo con 1 024 piezas, el Transformer++ es 5% más rápido. Probablemente es el costo
    de lanzar kernels (no se perfiló en esta corrida; con CUDA Graph el proyecto midió antes 11.4 → 1.6 ms) y es lo
    primero a atacar (compilar, CUDA graphs).
-2. **Memoria por capa:** ~40 KB por pieza, contra 20 de la atención y 31 de Mamba-2.
-3. **Escribir:** es la más lenta con lote 1 (40–41 ms por pieza, 2.8 veces el Transformer++ y 1.6 veces Mamba-2) y
+2. **Memoria por capa:** ~40 KB por pieza, contra 20 de la atención y 31 de Mamba-2 (RWKV-7 usa 79).
+3. **Escribir:** es la más lenta con lote 1 (40–41 ms por pieza, 2.8 veces el Transformer++, 1.6 veces Mamba-2 y 1.2 veces RWKV-7) y
    guarda una memoria que crece con el contexto (su pico con 64 mil es 3 veces el de Mamba-2, aunque esa cifra incluye
    el prefijo). El algoritmo es O(t) por pieza; la sección 2.4 da el camino a O(1) en tiempo; la memoria sigue
    creciendo con el contexto, aunque se puede acotar a T·2¹⁴·C ≈ 4.2 millones de posiciones.
@@ -910,23 +951,21 @@ sin compilar, Mamba-2 sin fusionar, escala chica, dos tasas):
    pasos, la copia con 16× va de 43 a 97% según la semilla, y la prueba de copia de v89 falla desde la quinta corrida.
 6. **MQAR en el largo entrenado contra Mamba-2** (100% contra 95.9%, p = 0.059, con Mamba-2 aún aprendiendo) y **texto
    con la misma tasa de 10⁻³** (Mamba-2 86.0 contra ASRN 88.6, una semilla): no hay ventaja demostrada.
-7. **Contra RWKV-7 no hay datos de esta revisión.** En la quinta corrida, RWKV-7 (la reimplementación, con el núcleo de
-   fla) superó a ASRN en texto: 47.87 de perplejidad contra 57.02 de la misma receta de ASRN (16% menos). En velocidad
-   fue el más lento de esa corrida (~52 mil piezas/s contra 175–200 mil de las dos recetas de ASRN en el modelo de ~50 M), pero falta medir
-   el `RWKV7Model` original de fla para decir si ASRN es el más rápido de los modelos de costo lineal.
+7. **Texto contra RWKV-7, sin conclusión:** aquí ASRN gana en cada semilla, pero sin significancia (p = 0.15) y con la
+   tasa de RWKV-7 en el borde de la grilla; en la quinta corrida, con otro protocolo y la reimplementación de RWKV-7,
+   RWKV-7 ganó por 16%. Hace falta repetir con el mismo protocolo, más tasas y más datos.
 8. **Generalidad de la ventaja en texto:** un solo corpus, que premia copiar, y la tasa del Transformer++ en el borde
    de la grilla.
 
 ### 5.10 Lo que falta
 
-La continuación de la corrida en A100 (sección 6) mide lo que la primera no pudo: RWKV-7 en las seis secciones,
-`mezcla_lse` en MQAR con la corrección, la escritura del Transformer++ sin el artefacto de memoria, y la estabilidad
-sin TF32 (con una prueba nueva del reloj con TF32 encendido y apagado); opcionalmente, tasas extra para el
-Transformer++ en WikiText. Después de eso quedan, en orden de valor: compilar (PyTorch ≥ 2.14) y medir con
-`causal-conv1d` para Mamba-2; un segundo corpus de texto y una tarea con distractores para juzgar la puerta; la
-ablación con 3·10⁻³ y más semillas; entender la falla de `test_entrenar_aprende_a_copiar_y_reanuda` (desde la quinta corrida); pruebas propias para
-`log_alfa_min` y `mejor_max`;
-y las propuestas de kernel de la sección 2.2, empezando por la ventana persistente y la escritura O(1).
+De la A100 quedan tres cosas cortas (sección 6): `mezcla_lse` en MQAR con la corrección, la escritura del
+Transformer++ sin el artefacto de memoria y las tasas extra del Transformer++ en WikiText. Después, en orden de valor:
+más tasas y más datos en texto para ASRN, RWKV-7 y Mamba-2 (la contradicción con la quinta corrida); compilar
+(PyTorch ≥ 2.14) y medir con `causal-conv1d` para Mamba-2; un segundo corpus de texto y una tarea con distractores para
+juzgar la puerta; la ablación con 3·10⁻³ y más semillas; entender la falla de `test_entrenar_aprende_a_copiar_y_reanuda`
+(desde la quinta corrida); pruebas propias para `log_alfa_min` y `mejor_max`; y las propuestas de kernel de la
+sección 2.2, empezando por la ventana persistente y la escritura O(1).
 
 ## 6. Cómo reproducir
 
@@ -951,19 +990,21 @@ Llama con FlashAttention-2), Mamba-2 de `mamba_ssm` y RWKV-7 de `flash-linear-at
 original entrena y escribe en esa GPU: si uno no entrena, usa en su lugar la reimplementación de
 `rivales_lineales.py` (y lo anota en la columna `implementacion` de cada fila); si solo falla al escribir, no mide su
 escritura. Guarda cada resultado en Drive apenas termina, y si Colab se desconecta retoma solo lo que falta. La corrida
-completa se estimó en ~3 h 20 min (~43 unidades de Colab); la primera tardó 2 h 40 min sin RWKV-7.
+completa se estimó en ~3 h 20 min (~43 unidades de Colab); la primera tardó 2 h 40 min sin RWKV-7, y la segunda, solo con RWKV-7 y la estabilidad, 1 h 30 min.
 
-**Para continuar la corrida del 9 de octubre** (lo que este documento marca como pendiente), con la misma carpeta de
-Drive, la rama actualizada y, en la celda de configuración:
+**Para completar lo que queda** (sección 5.10), con la misma carpeta de Drive, la rama actualizada y, en la celda de
+configuración, **todo** esto (en la segunda ejecución no se pusieron `REHACER` ni `TASAS_EXTRA`, y sin ellos no hay
+nada que borrar ni que agregar):
 
 ```python
-SECCIONES = ['estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext', 'ablacion']
+SECCIONES = ['escritura', 'wikitext', 'ablacion']
 MAMBA_COMPILADO = False                  # causal-conv1d no tiene rueda para esta versión: ahorra 8 min
 REHACER = ['ablacion/ASRN:mezcla_lse/mqar', 'escritura_gpu/Transformer++']
-SEMILLAS = None                          # ~85 min (≈ 18 unidades); SEMILLAS = 1: ~50 min (≈ 11), solo la semilla 0 de todo lo que falta
-TASAS_EXTRA = {'wikitext/Transformer++': (3e-4, 6e-4)}   # opcional: +5 a 12 min
+TASAS_EXTRA = {'wikitext/Transformer++': (3e-4, 6e-4)}
+SEMILLAS = None
 ```
 
-Solo corre lo que falta; los resultados de los otros modelos se conservan tal cual. El cuaderno guarda en `entorno` la
+Unos 25–35 minutos (≈ 6–8 unidades). Solo corre eso; lo demás se conserva tal cual. El cuaderno guarda en `entorno` la
 fecha y una huella (sha256) del código de cada ejecución, aunque venga de un ZIP, y conserva los de las ejecuciones
-anteriores en `entornos_anteriores` (la primera corrida, del 9 de octubre, corrió desde un ZIP sin huella).
+anteriores en `entornos_anteriores` (la primera, del 9 de octubre, corrió desde un ZIP sin huella; la del 11, con la
+huella `176cfe250773`).

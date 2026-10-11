@@ -99,25 +99,23 @@ REHACER = []                # resultados a borrar antes de correr, para rehacerl
 ''')
 
 md(r'''
-### Continuar la corrida del 9 de octubre (falta RWKV-7)
+### Completar las corridas del 9 y 11 de octubre (lo que queda)
 
-La primera corrida completa en A100 (`resultados/banco_a100/` en el repositorio) dejó todo hecho salvo **RWKV-7**, que no
-arrancó por un error del envoltorio (fla no arma un RWKV-7 de 1 capa; ya corregido), y la variante de ablación
-`mezcla_lse` en MQAR (dio NaN por un error del experimento; ya corregido). Para completarla, con la **misma carpeta de
-Drive**:
+Las dos corridas en A100 (`resultados/banco_a100/` en el repositorio) dejaron todo hecho, RWKV-7 incluido, salvo tres
+cosas: `mezcla_lse` en MQAR (dio NaN por un error del experimento, ya corregido), la escritura del Transformer++ (su
+prefijo calculaba la salida de todas las posiciones, ya corregido) y las tasas extra del Transformer++ en WikiText. Con
+la **misma carpeta de Drive**, poner **todo** esto en la celda de configuración (sin `REHACER` no se borra nada y la
+sección no tiene nada que hacer):
 
 ```python
-SECCIONES = ['estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext', 'ablacion']
+SECCIONES = ['escritura', 'wikitext', 'ablacion']
 MAMBA_COMPILADO = False                 # causal-conv1d no tiene rueda para esta versión: ahorra 8 min
-REHACER = ['ablacion/ASRN:mezcla_lse/mqar',          # dio NaN por un error del experimento (corregido)
-           'escritura_gpu/Transformer++']            # su prefijo calculaba la salida de todas las posiciones
-SEMILLAS = None                         # ~85 min (≈ 18 unidades): RWKV-7 con 3 semillas, como los demás
-# SEMILLAS = 1                          # ~50 min (≈ 11 unidades): solo la semilla 0 de todo lo que falta
-TASAS_EXTRA = {'wikitext/Transformer++': (3e-4, 6e-4)}   # opcional, +5 a 12 min: su mejor tasa quedó en el borde
+REHACER = ['ablacion/ASRN:mezcla_lse/mqar', 'escritura_gpu/Transformer++']
+TASAS_EXTRA = {'wikitext/Transformer++': (3e-4, 6e-4)}
+SEMILLAS = None
 ```
 
-Solo corre lo que falta: RWKV-7 en cada sección, `mezcla_lse` en MQAR, la escritura del Transformer++ y la sección de
-estabilidad (medio minuto; ahora sin TF32 en las pruebas numéricas y con una prueba nueva del reloj con TF32).
+Unos 25–35 minutos (≈ 6–8 unidades), con la preparación.
 
 ## 1. Preparación
 ''')
