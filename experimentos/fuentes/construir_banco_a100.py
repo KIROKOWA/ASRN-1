@@ -34,7 +34,7 @@ def code(texto):
 md(r'''
 # ASRN contra los originales en una A100: todas las pruebas
 
-Este cuaderno corre, en una **A100 de Google Colab**, todo el banco de [`docs/ESTABILIDAD_Y_BANCO.md`](../docs/ESTABILIDAD_Y_BANCO.md)
+Este cuaderno corre, en una **A100 de Google Colab**, todo el banco de [`ASRN_Technical_Report.md`](../ASRN_Technical_Report.md)
 a escala de GPU: las pruebas del repositorio, las protecciones numéricas en la GPU de verdad, el costo por capa, la
 velocidad de entrenar y de escribir, la calidad en tres tareas y la ablación. **Nada viene de corridas anteriores.**
 
@@ -42,7 +42,7 @@ velocidad de entrenar y de escribir, la calidad en tres tareas y la ablación. *
 
 | Modelo | Implementación | Kernels |
 |---|---|---|
-| **ASRN** | `asrn_estable.py` (la capa de v89 con las protecciones del grupo A; mismos pesos y cuentas) | Triton propios en modo `ESTABLE`; compilado por partes donde PyTorch lo permite |
+| **ASRN** | el paquete `asrn` (`asrn/estable.py`: la capa de v89 con las protecciones del grupo A; mismos pesos y cuentas) | Triton propios en modo `ESTABLE`; compilado por partes donde PyTorch lo permite |
 | **Transformer++** | La receta de Llama (RMSNorm, SwiGLU, RoPE), la referencia de los artículos de Mamba y RWKV; escrita por nosotros en `modelos_oficiales.py` | `scaled_dot_product_attention` = FlashAttention-2 en A100; caché de llaves para escribir; RMSNorm, RoPE y SwiGLU sin fusionar; compilado donde se puede |
 | **Mamba-2** | `mamba_ssm` oficial (Dao y Gu): `MambaLMHeadModel` con capas `Mamba2` y sus valores por omisión | SSD de Triton de los autores; con `causal-conv1d`, el camino fusionado |
 | **RWKV-7** | `flash-linear-attention` (fla), la implementación de referencia en Hugging Face | Triton de fla (por bloques al entrenar, recurrente al escribir) |
@@ -155,7 +155,7 @@ import glob, shutil, zipfile
 CARPETA = '/content/asrn' if EN_COLAB else os.path.abspath('asrn_codigo')
 
 def _tiene_codigo(carpeta):
-    return os.path.exists(os.path.join(carpeta, 'asrn_estable.py'))
+    return os.path.exists(os.path.join(carpeta, 'asrn', 'estable.py'))
 
 if not _tiene_codigo(CARPETA):
     shutil.rmtree(CARPETA, ignore_errors=True)
@@ -176,15 +176,15 @@ if not _tiene_codigo(CARPETA):
             shutil.rmtree('/content/zip_asrn', ignore_errors=True)
             with zipfile.ZipFile(next(iter(subido))) as z:
                 z.extractall('/content/zip_asrn')
-            raices = sorted(glob.glob('/content/zip_asrn/**/asrn_estable.py', recursive=True), key=len)
+            raices = sorted(glob.glob('/content/zip_asrn/**/asrn/estable.py', recursive=True), key=len)
             if not raices:
-                raise RuntimeError('Ese ZIP no tiene asrn_estable.py: descarga el ZIP de la rama ' + RAMA)
-            shutil.copytree(os.path.dirname(raices[0]), CARPETA)
+                raise RuntimeError('Ese ZIP no tiene asrn/estable.py: descarga el ZIP de la rama ' + RAMA)
+            shutil.copytree(os.path.dirname(os.path.dirname(raices[0])), CARPETA)   # raices[0] = <raiz>/asrn/...py
 os.chdir(CARPETA)
 sys.path[:0] = [CARPETA, os.path.join(CARPETA, 'experimentos')]
 import hashlib
 _huella = hashlib.sha256(b''.join(open(f, 'rb').read() for f in sorted(
-    glob.glob('*.py') + glob.glob('experimentos/*.py')))).hexdigest()[:12]   # el codigo exacto, aunque venga de un ZIP
+    glob.glob('asrn/*.py') + glob.glob('*.py') + glob.glob('experimentos/*.py')))).hexdigest()[:12]   # el codigo exacto, aunque venga de un ZIP
 VERSION_CODIGO = ((subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
                    if os.path.isdir('.git') else 'ZIP') + f' | sha256 {_huella}')
 print('Código listo en', CARPETA, '|', VERSION_CODIGO)
@@ -227,7 +227,7 @@ code(r'''
 # Herramientas: perfil del banco, resultados (en Drive) y cómo correr cada sección.
 import datetime, json, platform, traceback
 import torch
-import asrn_v89 as asrn
+import asrn.nucleo as asrn
 import banco_asrn as banco
 import banco_gpu as bg
 
@@ -354,13 +354,13 @@ md(r'''
 ## 2. Pruebas del repositorio
 
 En CPU (las pruebas del repositorio no necesitan GPU; los kernels Triton se prueban con el intérprete) y, al final,
-las 7 comprobaciones en GPU de `pruebas/verificar_gpu_v89.py`.
+las 7 comprobaciones en GPU de `pruebas/verificar_gpu.py`.
 ''')
 
 code(r'''
 def pruebas():
     out = {}
-    for archivo in ('pruebas/test_asrn_v89.py', 'pruebas/test_asrn_estable.py'):
+    for archivo in ('pruebas/test_nucleo.py', 'pruebas/test_estable.py'):
         t = time.time()
         r = subprocess.run([sys.executable, archivo], capture_output=True, text=True)
         lineas = r.stdout.strip().splitlines()
@@ -371,7 +371,7 @@ def pruebas():
             print('   ', l[:300])
     if GPU:
         t = time.time()
-        r = subprocess.run([sys.executable, 'pruebas/verificar_gpu_v89.py', '--json', '/tmp/verif.json'],
+        r = subprocess.run([sys.executable, 'pruebas/verificar_gpu.py', '--json', '/tmp/verif.json'],
                            capture_output=True, text=True)
         print(r.stdout[-2500:])
         out['verificar_gpu'] = json.load(open('/tmp/verif.json')) if os.path.exists('/tmp/verif.json') else r.stderr[-500:]

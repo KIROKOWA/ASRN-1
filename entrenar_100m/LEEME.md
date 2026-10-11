@@ -7,7 +7,7 @@ Google Colab, con datos de **FineWeb** bajados de Hugging Face.
 |---|---|
 | `entrenar_asrn_100m.ipynb` | El cuaderno de Colab: abre este. Hace todo en orden y se puede volver a correr si se corta |
 | `preparar_fineweb.py` | Baja FineWeb, lo tokeniza con el tokenizador de GPT-2 y escribe los `.bin` (sigue donde quedó si se corta) |
-| `entrenar.py` | Entrena con `asrn_v89.entrenar()`; guarda cada 100 pasos y sigue solo desde ahí |
+| `entrenar.py` | Entrena con `asrn.entrenar()` (capa estable); guarda cada 100 pasos y sigue solo desde ahí |
 
 ## El modelo y la receta
 
@@ -55,7 +55,7 @@ entrenamiento sigue desde el último punto guardado (cada 100 pasos, unos 10 min
 ## Usar el modelo
 
 ```python
-import asrn_v89 as asrn, tiktoken, torch
+import asrn, tiktoken, torch
 modelo = asrn.cargar('asrn_100m.pt', 'cuda')
 enc = tiktoken.get_encoding('gpt2')
 x = torch.tensor([enc.encode_ordinary('The history of the city began')], device='cuda')

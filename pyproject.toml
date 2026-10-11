@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asrn"
+version = "1.0.0"
+description = "ASRN (Adaptive Sparse Recurrence Network): a language-model layer with learned-hash sparse retrieval, a proper-time clock and Hawkes repetition signals, at constant cost per token"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Alexis Calvario" }]
+requires-python = ">=3.11"
+dependencies = ["torch>=2.9", "numpy"]
+keywords = ["language model", "sparse attention", "recurrent neural network", "long context", "triton"]
+classifiers = [
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.optional-dependencies]
+# Benchmarks against the original rivals (experimentos/); mamba-ssm is installed separately (see experimentos/LEEME.md)
+bench = ["flash-linear-attention", "datasets", "tiktoken", "einops", "matplotlib"]
+
+[project.scripts]
+asrn-train = "asrn.__main__:main"
+
+[tool.setuptools]
+packages = ["asrn"]

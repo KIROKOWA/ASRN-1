@@ -47,8 +47,8 @@ import torch.nn.functional as F
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [p for p in (os.path.dirname(_AQUI), _AQUI) if p not in sys.path]
-import asrn_v89 as asrn
-import asrn_estable as estable
+import asrn.nucleo as asrn
+import asrn.estable as estable
 import banco_modelos as bm
 
 GPU = torch.cuda.is_available()
@@ -338,7 +338,7 @@ PERFILES = {
 }
 PERFIL = dict(PERFILES['cpu'], nombre='cpu')
 TAREAS = dict(PERFIL['tareas'])
-# en la ablacion no va 'estable_A' en CPU: calcula lo mismo que la receta salvo el redondeo (test_asrn_estable.py)
+# en la ablacion no va 'estable_A' en CPU: calcula lo mismo que la receta salvo el redondeo (pruebas/test_estable.py)
 ABLACION = tuple(v for v in bm.VARIANTES if v != 'estable_A')
 
 

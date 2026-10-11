@@ -11,9 +11,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Pruebas de ASRN 1.0 (v89). Correr desde la carpeta del repositorio con:
-    python pruebas/test_asrn_v89.py [parte_del_nombre ...]
-(usa asrn_v85.py y asrn_v87.py, que estan en pruebas/versiones_anteriores/, y experimentos/rivales_lineales.py)
+"""Pruebas del nucleo de ASRN 1.0 (asrn/nucleo.py, el codigo de v89). Correr desde la carpeta del repositorio con:
+    python pruebas/test_nucleo.py [parte_del_nombre ...]
+(usa asrn_v85.py y asrn_v87.py, archivados en archive_v89/versiones_anteriores/, como referencias de compatibilidad,
+y experimentos/rivales_lineales.py)
 
 Incluye todas las pruebas de v87 (corridas contra v89), las nuevas de ASRN 1.0 (configuracion, tallas, inicializar
 en meta, checkpoint por niveles y FSDP con 2 procesos en CPU) y las de la revision antes de publicar (casos limite,
@@ -34,13 +35,13 @@ import torch
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
 _RAIZ = os.path.dirname(_AQUI)
-for _ruta in (_RAIZ, os.path.join(_AQUI, 'versiones_anteriores'), os.path.join(_RAIZ, 'experimentos')):
-    # v89 (en la raiz), las versiones con que se compara y los rivales de costo lineal
+for _ruta in (_RAIZ, os.path.join(_RAIZ, 'archive_v89', 'versiones_anteriores'), os.path.join(_RAIZ, 'experimentos')):
+    # el paquete asrn (en la raiz), las versiones con que se compara y los rivales de costo lineal
     if _ruta not in sys.path:
         sys.path.insert(0, _ruta)
 
 import asrn_v85 as v85
-import asrn_v89 as v89
+import asrn.nucleo as v89
 
 
 class Saltada(Exception):
@@ -404,7 +405,7 @@ def test_escaneo_igual_que_la_recurrencia():
 _PRUEBA_TRITON = r"""
 import os, sys
 sys.path.insert(0, sys.argv[1])
-import torch, asrn_v89 as v89
+import torch, asrn.nucleo as v89
 assert v89._usar_triton(torch.zeros(1))
 g = torch.Generator().manual_seed(0)
 for N in (1, 2, 5, 300, 2500):                           # 2500: varios bloques de 1024 con acarreo
@@ -432,7 +433,7 @@ def test_escaneo_triton_igual_que_pytorch():
         import triton  # noqa: F401
     except ImportError:
         raise Saltada('Triton no esta instalado')
-    r = subprocess.run([sys.executable, '-c', _PRUEBA_TRITON, os.path.dirname(os.path.abspath(v89.__file__))],
+    r = subprocess.run([sys.executable, '-c', _PRUEBA_TRITON, _RAIZ],
                        capture_output=True, text=True, env={**os.environ, 'TRITON_INTERPRET': '1'}, timeout=600)
     assert r.returncode == 0 and r.stdout.strip().endswith('ok'), r.stderr[-3000:]
 
@@ -440,7 +441,7 @@ def test_escaneo_triton_igual_que_pytorch():
 _PRUEBA_CASILLEROS = r"""
 import os, sys
 sys.path.insert(0, sys.argv[1])
-import torch, asrn_v89 as v89
+import torch, asrn.nucleo as v89
 assert v89._usar_triton_casilleros(torch.zeros(1), 16, 32, 16)
 
 
@@ -497,7 +498,7 @@ def test_casilleros_triton_igual_que_pytorch():
         import triton  # noqa: F401
     except ImportError:
         raise Saltada('Triton no esta instalado')
-    r = subprocess.run([sys.executable, '-c', _PRUEBA_CASILLEROS, os.path.dirname(os.path.abspath(v89.__file__))],
+    r = subprocess.run([sys.executable, '-c', _PRUEBA_CASILLEROS, _RAIZ],
                        capture_output=True, text=True, env={**os.environ, 'TRITON_INTERPRET': '1'}, timeout=1800)
     assert r.returncode == 0 and r.stdout.strip().endswith('ok'), r.stderr[-3000:]
 
@@ -505,7 +506,7 @@ def test_casilleros_triton_igual_que_pytorch():
 def test_paso_grafado_mismas_cuentas_y_limites():
     """PasoGrafado sin grabar (en CPU) da exactamente los mismos pesos que el paso de siempre, salta los pasos con
     NaN sin tocar nada y rechaza lo que no se puede grabar. Grabar de verdad (CUDA Graphs) solo se puede en GPU:
-    lo mide medir_velocidad_v89.py."""
+    lo mide archive_v89/experimentos/medir_velocidad_v89.py."""
     V, lote, largo = 50, 3, 40
     a = v89.crear_modelo(V, d=32, n_capas=3, semilla=0)
     b = v89.crear_modelo(V, d=32, n_capas=3, semilla=0)

@@ -6,7 +6,7 @@ import sys
 import torch
 import torch.nn.functional as F
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
-import asrn_v89 as v89
+import asrn.nucleo as v89
 
 V, d, TOKENS = 8192, 64, 2 ** 15
 GRUPOS = {

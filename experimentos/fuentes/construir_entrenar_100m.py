@@ -95,7 +95,7 @@ import glob, shutil, zipfile
 CODIGO = os.path.join(CARPETA_DRIVE, 'codigo')
 
 def _tiene(carpeta):
-    return os.path.exists(os.path.join(carpeta, 'asrn_v89.py')) and os.path.isdir(os.path.join(carpeta, 'entrenar_100m'))
+    return os.path.exists(os.path.join(carpeta, 'asrn', 'nucleo.py')) and os.path.isdir(os.path.join(carpeta, 'entrenar_100m'))
 
 if not _tiene(CODIGO):
     tmp = '/content/asrn_repo'
@@ -116,10 +116,10 @@ if not _tiene(CODIGO):
             shutil.rmtree('/content/zip_asrn', ignore_errors=True)
             with zipfile.ZipFile(next(iter(subido))) as z:
                 z.extractall('/content/zip_asrn')
-            raices = sorted(glob.glob('/content/zip_asrn/**/asrn_v89.py', recursive=True), key=len)
+            raices = sorted(glob.glob('/content/zip_asrn/**/asrn/nucleo.py', recursive=True), key=len)
             if not raices:
-                raise RuntimeError('Ese ZIP no tiene asrn_v89.py: descarga el ZIP del repositorio ASRN-1')
-            shutil.copytree(os.path.dirname(raices[0]), tmp)
+                raise RuntimeError('Ese ZIP no tiene asrn/nucleo.py: descarga el ZIP del repositorio ASRN-1')
+            shutil.copytree(os.path.dirname(os.path.dirname(raices[0])), tmp)   # raices[0] = <raiz>/asrn/nucleo.py
     if not _tiene(tmp):
         raise RuntimeError('Ese código no tiene la carpeta entrenar_100m: descarga la versión más nueva del repositorio')
     shutil.rmtree(CODIGO, ignore_errors=True)
@@ -164,7 +164,7 @@ Cuenta los parámetros sin armar el modelo y revisa que pase de 100 millones.
 ''')
 
 code(r'''
-import asrn_v89 as asrn
+import asrn                     # el paquete: capa estable por omision
 cfg = asrn.ConfigASRN(V=50257, d=ANCHO, n_capas=CAPAS)
 des = cfg.contar_parametros(desglose=True)
 total = des['total']
@@ -242,7 +242,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 punto = os.path.join(MODELO, 'modelo.pt')
-estado = asrn._leer(punto)
+estado = asrn.nucleo._leer(punto)
 hist = estado['historial']
 por_paso = LOTE * ACUMULAR * LARGO
 tren = [h for h in hist if 'perdida' in h]
@@ -335,7 +335,7 @@ md(r'''
 ## 10. El modelo final
 
 Al terminar el entrenamiento queda `asrn_100m/modelo/asrn_100m.pt` (solo los pesos y la configuración, ~0.4 GB).
-Se carga con `asrn_v89.cargar('asrn_100m.pt')`. `modelo.mejor.pt` es el de mejor validación y `modelo.pt` el punto
+Se carga con `asrn.cargar('asrn_100m.pt')`. `modelo.mejor.pt` es el de mejor validación y `modelo.pt` el punto
 de control para seguir entrenando (con el optimizador, ~1.2 GB).
 
 **Si algo falla**

@@ -1,6 +1,6 @@
 """Mamba-2 y RWKV-7: dos modelos de lenguaje que, como ASRN, cuestan lo mismo por pieza sin importar el largo del texto.
 
-Sirven de rivales en las pruebas (pruebas_gpu_a100.ipynb y medir_velocidad_v89.py), con el mismo esqueleto que el
+Sirven de rivales en las pruebas (banco_a100.ipynb cuando falta el original, pruebas_gpu_a100.ipynb y archive_v89/experimentos/medir_velocidad_v89.py), con el mismo esqueleto que el
 Transformer de referencia: vocabulario atado a la salida, pre-norma, residual. Lo caro de cada uno (la recurrencia
 lineal) corre con los kernels Triton de flash-linear-attention (`pip install flash-linear-attention`) cuando hay GPU;
 todo lo demas es PyTorch normal. Sin GPU (o sin la libreria) la recurrencia se hace paso a paso en PyTorch: mismas

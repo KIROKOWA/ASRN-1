@@ -5,11 +5,11 @@ import os
 import sys
 import torch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
-import asrn_estable as est
+import asrn.nucleo as v89
 
 torch.manual_seed(0)
 d, L, corte = 32, 96, 60
-capa = est.CapaASRNEstable(d, chunk=16, n_bits=3)        # pocos bits: casilleros llenos, muchas llaves por pregunta
+capa = v89.CapaASRN(d, chunk=16, n_bits=3)        # pocos bits: casilleros llenos, muchas llaves por pregunta
 E = torch.randn(1, L, d)
 h = torch.randn(1, L, d)
 x = torch.randint(0, 7, (1, L))

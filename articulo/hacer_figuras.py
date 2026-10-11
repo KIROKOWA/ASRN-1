@@ -15,9 +15,9 @@
 
     python articulo/hacer_figuras.py
 
-Escribe articulo/figuras/en/*.pdf y articulo/figuras/es/*.pdf. Los datos vienen de resultados/corrida_5,
-resultados/velocidad y articulo/datos/experimento_citas.json (el experimento sintetico de citas). El diagrama de la
-capa sale de docs/arquitectura_capa.svg (traducido para la version en ingles); convertirlo a PDF necesita Playwright
+Escribe articulo/figuras/en/*.pdf y articulo/figuras/es/*.pdf. Los datos vienen de archive_v89/resultados/corrida_5,
+archive_v89/resultados/velocidad y articulo/datos/experimento_citas.json (el experimento sintetico de citas). El diagrama de la
+capa sale de archive_v89/docs/arquitectura_capa.svg (traducido para la version en ingles); convertirlo a PDF necesita Playwright
 con Chromium (si no esta, se salta y queda el PDF que ya habia). Necesita matplotlib."""
 import json
 import os
@@ -25,7 +25,7 @@ import sys
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(AQUI)
-sys.path.insert(0, os.path.join(RAIZ, 'resultados'))
+sys.path.insert(0, os.path.join(RAIZ, 'archive_v89', 'resultados'))   # hacer_graficas y las corridas de v89
 
 import hacer_graficas as hg                          # noqa: E402  (datos, colores y entidades del repositorio)
 
@@ -66,7 +66,7 @@ TEXTOS = {
     },
 }
 
-# Diagrama de la capa: las etiquetas de docs/arquitectura_capa.svg en ingles
+# Diagrama de la capa: las etiquetas de archive_v89/docs/arquitectura_capa.svg en ingles
 DIAGRAMA_EN = {
     '8 tablas de casilleros': '8 bucket tables', 'confianza': 'confidence',
     'confirmación (contexto)': 'confirmation (context)', 'cuánto y cuán seguido se repite': 'how much and how often',
@@ -263,8 +263,8 @@ def fig_racha(idioma):
 
 
 def diagrama(idioma):
-    """docs/arquitectura_capa.svg -> PDF (traducido al ingles para 'en'). Necesita Playwright con Chromium."""
-    with open(os.path.join(RAIZ, 'docs', 'arquitectura_capa.svg')) as f:
+    """archive_v89/docs/arquitectura_capa.svg -> PDF (traducido al ingles para 'en'). Necesita Playwright con Chromium."""
+    with open(os.path.join(RAIZ, 'archive_v89', 'docs', 'arquitectura_capa.svg')) as f:
         svg = f.read()
     if idioma == 'en':
         for a, b in sorted(DIAGRAMA_EN.items(), key=lambda e: -len(e[0])):
