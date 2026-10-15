@@ -7,7 +7,8 @@ This document describes how the **1.0 release** of ASRN (Adaptive Sparse Recurre
 layout, the data flow through the model and through one ASRN layer, the proper-time clock, the training and writing
 paths, and how the modules call each other at run time. The equations, the stability analysis and the ablation are in
 the [technical report](ASRN_Technical_Report.md); every measured number quoted here comes from
-[`archive_v89/docs/ESTABILIDAD_Y_BANCO.md`](archive_v89/docs/ESTABILIDAD_Y_BANCO.md) (stability and benchmark report),
+[`archive_v89/docs/ESTABILIDAD_Y_BANCO.md`](archive_v89/docs/ESTABILIDAD_Y_BANCO.md) (stability and benchmark report,
+cited below as “report §n”),
 [`resultados/banco_a100/RESUMEN.md`](resultados/banco_a100/RESUMEN.md),
 [`resultados/banco_cpu/RESUMEN.md`](resultados/banco_cpu/RESUMEN.md) or the development reports in
 [`archive_v89/docs/`](archive_v89/docs/), and is cited where it appears.
@@ -85,8 +86,11 @@ archive_v89/                  development history, not part of the release (see 
 **Layering.** `asrn/__init__.py` → `asrn/estable.py` → `asrn/nucleo.py`. The core never imports the stable module;
 the stable layer subclasses `CapaASRN` and reuses the core's kernels (`_CasillerosTriton`, `escaneo`). The CLI in
 `__main__.py` is the core's `_principal()` with `preparar=estable.convertir`, so `python -m asrn` trains the stable
-layer and `python -m asrn.nucleo` trains the unprotected one. The only code that reads `archive_v89/` is the
-compatibility suite in `pruebas/test_nucleo.py`, which loads `versiones_anteriores/asrn_v85.py` and `asrn_v87.py`.
+layer and `python -m asrn.nucleo` trains the unprotected one. Within the package, its tests and the 1.0 benchmark, the
+only code that reads `archive_v89/` is the compatibility suite in `pruebas/test_nucleo.py`, which loads
+`versiones_anteriores/asrn_v85.py` and `asrn_v87.py`. Outside them, the paper-figure script `articulo/hacer_figuras.py`
+reads the v89 GPU runs in `archive_v89/resultados/` and the layer diagram in `archive_v89/docs/`, and the older GPU
+notebook `experimentos/pruebas_gpu_a100.ipynb` runs `archive_v89/resultados/hacer_graficas.py`.
 
 **Runtime dependencies.** Python ≥ 3.11, PyTorch ≥ 2.9, NumPy (`pyproject.toml`). Triton is optional: without it, or
 on CPU, every kernel has a PyTorch reference path that computes the same thing up to rounding. `torch.compile`
@@ -472,7 +476,7 @@ more seeds would settle the rest; the [technical report](ASRN_Technical_Report.m
    5.19, 5.14 and 5.13 MFLOP per token at L = 1,024, 4,096 and 16,384 for one layer with d = 512, and constant bytes
    saved for backward (report §5.2). What is not constant per token: the sorts (8 bucket sorts and the n-gram key sort
    per layer — O(N log N) for a comparison sort, a fixed number of passes for the radix sort used on GPUs), a ~12 ms
-   floor per layer below 16k tokens on the A100 (probably launch overhead, not profiled), and **writing, which is O(t)
+   floor per layer up to 16k tokens on the A100 (probably launch overhead, not profiled), and **writing, which is O(t)
    per token**.
 3. **Neutral initialization.** The parameters added after v85 (`w_reloj`, `b_reloj`, `gamma`, `log_kappa`,
    `log_kappa_racha`, `u_hawkes`, `d_racha`) start where they have no effect and draw nothing from the random

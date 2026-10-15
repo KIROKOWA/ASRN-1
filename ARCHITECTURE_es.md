@@ -1,14 +1,15 @@
 # ASRN 1.0 — Arquitectura
 
-[English version](ARCHITECTURE.md) · [README](README.md) · [Notas de la versión](RELEASE_NOTES.md) ·
-[Reporte técnico](ASRN_Technical_Report.md) · Autor: Alexis Calvario · Licencia: Apache 2.0
+[English version](ARCHITECTURE.md) · [README](README.es.md) · [Notas de la versión](RELEASE_NOTES_es.md) ·
+[Reporte técnico](ASRN_Technical_Report_es.md) · Autor: Alexis Calvario · Licencia: Apache 2.0
 
 Este documento describe cómo está construida la **versión 1.0** de ASRN (Adaptive Sparse Recurrence Network): la
 organización del paquete, el flujo de datos por el modelo y por una capa ASRN, el reloj de tiempo propio, los caminos de
 entrenamiento y de escritura, y cómo se llaman los módulos entre sí al correr. Las ecuaciones, el análisis de
-estabilidad y la ablación están en el [reporte técnico](ASRN_Technical_Report.md); cada cifra medida que aparece aquí
-sale de [`archive_v89/docs/ESTABILIDAD_Y_BANCO.md`](archive_v89/docs/ESTABILIDAD_Y_BANCO.md) (informe de estabilidad y
-banco de pruebas), [`resultados/banco_a100/RESUMEN.md`](resultados/banco_a100/RESUMEN.md),
+estabilidad y la ablación están en el [reporte técnico](ASRN_Technical_Report_es.md); cada cifra medida que
+aparece aquí sale de [`archive_v89/docs/ESTABILIDAD_Y_BANCO.md`](archive_v89/docs/ESTABILIDAD_Y_BANCO.md) (informe de
+estabilidad y banco de pruebas, que abajo se cita como «informe §n»),
+[`resultados/banco_a100/RESUMEN.md`](resultados/banco_a100/RESUMEN.md),
 [`resultados/banco_cpu/RESUMEN.md`](resultados/banco_cpu/RESUMEN.md) o de los informes de desarrollo de
 [`archive_v89/docs/`](archive_v89/docs/), y se cita donde aparece.
 
@@ -86,9 +87,12 @@ archive_v89/                  historial de desarrollo, fuera del lanzamiento (ve
 **Capas del código.** `asrn/__init__.py` → `asrn/estable.py` → `asrn/nucleo.py`. El núcleo nunca importa el módulo
 estable; la capa estable hereda de `CapaASRN` y reutiliza los kernels del núcleo (`_CasillerosTriton`, `escaneo`). La
 línea de comandos de `__main__.py` es `_principal()` del núcleo con `preparar=estable.convertir`, así que
-`python -m asrn` entrena la capa estable y `python -m asrn.nucleo` la capa sin protecciones. El único código que lee
-`archive_v89/` es la batería de compatibilidad de `pruebas/test_nucleo.py`, que carga
-`versiones_anteriores/asrn_v85.py` y `asrn_v87.py`.
+`python -m asrn` entrena la capa estable y `python -m asrn.nucleo` la capa sin protecciones. Dentro del paquete, sus
+pruebas y el banco de 1.0, el único código que lee `archive_v89/` es la batería de compatibilidad de
+`pruebas/test_nucleo.py`, que carga `versiones_anteriores/asrn_v85.py` y `asrn_v87.py`. Fuera de eso, el programa de
+las figuras del artículo, `articulo/hacer_figuras.py`, lee las corridas en GPU de v89 de `archive_v89/resultados/` y el
+diagrama de la capa de `archive_v89/docs/`, y el cuaderno anterior para GPU, `experimentos/pruebas_gpu_a100.ipynb`,
+corre `archive_v89/resultados/hacer_graficas.py`.
 
 **Dependencias.** Python ≥ 3.11, PyTorch ≥ 2.9, NumPy (`pyproject.toml`). Triton es opcional: sin él, o en CPU, cada
 kernel tiene un camino de referencia en PyTorch que calcula lo mismo salvo el redondeo. `torch.compile`
@@ -201,7 +205,7 @@ flowchart TD
 ```
 
 Los bordes gruesos marcan los dos kernels Triton y el reloj. Las cantidades del diagrama, tal como las calcula el
-código (T = 8, b = 14, C = 32; el [reporte técnico](ASRN_Technical_Report.md) las deriva y las discute):
+código (T = 8, b = 14, C = 32; el [reporte técnico](ASRN_Technical_Report_es.md) las deriva y las discute):
 
 - **Reloj** (por capa, desde $\hat h_t=\mathrm{LN}(h_t)$):
 
@@ -462,7 +466,7 @@ concluyente); el grupo B no tuvo costo ni efecto medible. La evidencia para la p
 experimento sintético de citas, donde la puerta aprendió a cortar las citas en el largo máximo de los datos (la racha
 citada más larga baja de 63 a 12 piezas con el muestreo por omisión; [whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md)
 §4, §6). Una tarea con distractores, una ablación corta en texto y más semillas resolverían lo demás; el
-[reporte técnico](ASRN_Technical_Report.md) discute cada caso.
+[reporte técnico](ASRN_Technical_Report_es.md) discute cada caso.
 
 ---
 
@@ -480,7 +484,7 @@ citada más larga baja de 63 a 12 piezas con el muestreo por omisión; [whitepap
    L: 5.19, 5.14 y 5.13 MFLOP por pieza con L = 1 024, 4 096 y 16 384 para una capa con d = 512, y bytes guardados para
    la vuelta constantes (informe §5.2). Lo que no es constante por pieza: los ordenamientos (8 por casillero y el de las
    claves de los grupos, por capa: O(N log N) con un ordenamiento por comparación, un número fijo de pasadas con el
-   radix que se usa en GPU), un piso de ~12 ms por capa por debajo de 16 mil piezas en la A100 (probablemente el costo
+   radix que se usa en GPU), un piso de ~12 ms por capa hasta 16 mil piezas en la A100 (probablemente el costo
    de lanzar kernels, no se perfiló) y **la escritura, que es O(t) por pieza**.
 3. **Arranque neutro.** Los parámetros agregados después de v85 (`w_reloj`, `b_reloj`, `gamma`, `log_kappa`,
    `log_kappa_racha`, `u_hawkes`, `d_racha`) arrancan donde no tienen efecto y no consumen el generador de azar:

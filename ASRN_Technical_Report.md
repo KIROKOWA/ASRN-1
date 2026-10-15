@@ -32,15 +32,19 @@ but limited exact recall. ASRN (Adaptive Sparse Recurrence Network) is a languag
 earlier occurrences with bounded work per token: learned sign hashes (8 tables, 14 bits) restrict each position to its
 32 most recent bucket mates, scored by hash similarity, confirmation, exact suffix matches and a learned proper-time
 clock; the token that followed each match is copied through a gate reading Hawkes intensities and a repetition streak.
-Release 1.0 adds a numerically protected layer (exact masking, 64-bit clock, bounds) that closes a measured causal leak
-and removes clock drift for +3% time and +4–5% memory. On one uncompiled A100, at 262,144 tokens an ASRN layer is 22.5×
-faster than FlashAttention-2 attention and 2.7× faster than a Mamba-2 block run without causal-conv1d (a unit with 2.6×
-its parameters); a ~50M model trains at 170–173k tokens/s from 1k to 32k tokens, 2.17× our Transformer++ at 32k. With
-2.5–46M parameters and 3 seeds, ASRN copies at 4× the training length (99.9%), keeps MQAR recall with 4× the pairs
-(98.5% vs 54.4% for Mamba-2, 30.0% for RWKV-7) and reaches WikiText-103 perplexity 67.8 (RWKV-7 72.4, not significant;
-Mamba-2 74.2), far from convergence. ASRN is slower on short inputs, uses about twice attention's memory and generates
-slowest (41 ms/token). Ablations establish only that the ASRN layer is necessary for copy and MQAR; the value of the gate,
-clock and Hawkes signals remains unproven.
+Release 1.0 adds a numerically protected layer (exact masking, 64-bit clock, bounds) that closes a causal leak measured
+when every valid score falls below −10⁹ (γ=10⁹) and removes clock drift that appears from about a million tokens, for
++3% time at 262k tokens and +4–5% memory (one measurement, taken before the TF32-free clock projection was added). On
+one uncompiled A100, at 262,144 tokens an ASRN layer is 22.5× faster than FlashAttention-2 attention and 2.7× faster
+than a Mamba-2 block run without causal-conv1d (a unit with 2.6× its parameters); a ~50M model trains at 170–173k
+tokens/s from 1k to 32k tokens, 2.17× our Transformer++ at 32k. With 2.5–46M parameters and 3 seeds, ASRN copies at 4×
+the training length (99.9%), keeps MQAR recall with 4× the pairs (98.5% vs 54.4% for Mamba-2, 30.0% for RWKV-7) and
+reaches WikiText-103 perplexity 67.8 (RWKV-7 72.4, not significant; an earlier run with another protocol and a
+reimplemented RWKV-7 found RWKV-7 best, 47.87 vs 57.02; Mamba-2 74.2, but ahead of ASRN when both use a learning rate
+of 10⁻³, one seed). The models are far from convergence, the corpus rewards copying, and ASRN has exact token matching
+built in, a bias aligned with copy and MQAR. ASRN is slower on short inputs, uses about twice attention's memory and
+generates slowest (41 ms/token). Ablations establish only that the ASRN layer is necessary for copy and MQAR; the value
+of the gate, clock and Hawkes signals remains unproven.
 
 ## 1. Introduction
 
@@ -85,7 +89,7 @@ This report documents release 1.0 of ASRN: the v89 core (`asrn/nucleo.py`) plus 
    measurement — a causal leak caused by a finite mask, and loss of clock precision from about one million tokens —
    and closed by protections whose cost was measured.
 3. **An evaluation against the original Mamba-2 (`mamba_ssm`), the original RWKV-7 (`flash-linear-attention`) and a
-   Llama-style Transformer** at matched width and parameter count (Section 6), reporting where ASRN is ahead, where it
+   Llama-style Transformer** at matched width and approximately matched parameter count (Section 6), reporting where ASRN is ahead, where it
    is behind, and which conclusions this scale does not support.
 4. **An ablation and a per-component evidence audit** (Section 7) that separates the components justified by
    measurement from those that remain plausible but unproven, and names the experiment that would settle each case.
@@ -105,8 +109,8 @@ evidence (exact suffix matches) and a proper-time decay, and the value is the ne
 repetition-aware gate. Reformer combines its hash rounds weighted by their normalizers, which ASRN does not (Section 7).
 
 **Linear-time sequence models.** Linear attention [Katharopoulos et al., 2020], selective state-space models [Gu & Dao,
-2023; Dao & Gu, 2024] and RWKV-7 [Peng et al., 2025] carry a fixed-size state with data-dependent decay (Mamba's
-input-dependent step size, RWKV's dynamic decay). ASRN's clock is related in spirit — a data-dependent step $\beta_t$
+2023; Dao & Gu, 2024] and RWKV-7 [Peng et al., 2025] carry a fixed-size state (without decay in linear attention;
+data-dependent decay through Mamba's input-dependent step size and RWKV-7's dynamic decay). ASRN's clock is related in spirit — a data-dependent step $\beta_t$
 accumulated into a proper time $B_t$ — but it is used differently: the decay acts on sparse *exact* matches, as a
 normalized recency bias in the retrieval scores and as the kernel of a point-process intensity, rather than on the
 transition of a dense state. The recall limits of fixed-state models are documented by Jelassi et al. [2024] and by the
@@ -135,8 +139,8 @@ local convolutions and the clock. We did not test Transformers with ALiBi or oth
 ### 2.1 Model recipe
 
 Tokens $x_t\in\{0,\dots,V-1\}$ are embedded as $E_t=\mathrm{Emb}[x_t]\in\mathbb{R}^d$, and $h^{(0)}=E$. The model stacks
-$n$ causal *local blocks* and inserts an ASRN layer after block $i$ whenever $i \bmod 2 = 0$ and $i<n-1$
-(`largo_cada=2`, the default since October 2026): $\lceil (n-1)/2\rceil$ ASRN layers in total. A local block mixes the
+$N_b$ causal *local blocks* and inserts an ASRN layer after block $i$ whenever $i \bmod 2 = 0$ and $i<N_b-1$
+(`largo_cada=2`, the default since October 2026): $\lceil (N_b-1)/2\rceil$ ASRN layers in total. A local block mixes the
 current position and the $k-1=3$ previous ones with a dense causal convolution, then applies an MLP of width $2d$:
 
 $$
@@ -145,8 +149,8 @@ h \leftarrow h + W_2\,\mathrm{GELU}\big(W_1\,\mathrm{LN}_2 h\big).
 $$
 
 The output matrix is tied to the embedding, $p(x_{t+1}\mid x_{\le t})=\mathrm{softmax}(\mathrm{Emb}\,\mathrm{LN}_f h_t)$,
-and there is no positional table. For $n\ge 8$, the outputs that are added to the residual stream are scaled by
-$1/\sqrt{2n}$ at initialization. Weights are kept in fp32 and 16-bit arithmetic is used through autocast: the layer
+and there is no positional table. For $N_b\ge 8$, the outputs that are added to the residual stream are scaled by
+$1/\sqrt{2N_b}$ at initialization. Weights are kept in fp32 and 16-bit arithmetic is used through autocast: the layer
 mixes 32- and 64-bit arithmetic (clock, token signatures, $n$-gram keys), and the code rejects models converted to 16-bit
 weights. The models of Section 6 are, for example, $d=512$ with 8 local blocks and 4 ASRN layers (~45M parameters,
 WikiText-103) and $d=512$ with 14 local blocks and 7 ASRN layers (~50M, speed).
@@ -219,8 +223,8 @@ against the $2C=64$ keys formed by the previous and the current block. Key $j$ i
 the same bucket, (b) the key is one of the $C$ sorted positions immediately preceding the query, and (c) the key is a
 real position. Because the order is (bucket, position), (a)–(b) select exactly the at most $C$ most recent earlier
 positions in the same bucket, $\mathcal{N}_\tau(t)$, and causality ($s<t$) holds by construction. Half of every
-$32\times64$ tile lies outside this band and is discarded; this is immaterial because the layer is limited by memory
-traffic, not arithmetic (Section 2.10).
+$32\times64$ tile lies outside this band and is discarded; this is likely immaterial because, by an estimate from the
+kernel code, the kernels are limited by memory traffic, not arithmetic (Section 2.10).
 
 The work per position is therefore bounded by $T\cdot C=256$ candidates, whatever the sequence length. The price is
 **truncated recency**: in a frequent bucket (a common token) only its 32 most recent occurrences are visible, so
@@ -240,21 +244,23 @@ Mixing tables by their log-normalizers, as Reformer does, was tested and not ado
 The suffix length $\ell(t,s)\in\{0,\dots,4\}$ counts consecutive exact matches backwards, $x_{t-1}=x_{s-1}$,
 $x_{t-2}=x_{s-2}$, and so on. It is computed from token ids (the "signature" of a token is its id stored in fp32, exact
 for vocabularies up to $2^{24}$, which the code enforces), and contributes a learned weight $w^{\mathrm{suf}}_\ell$ (five
-numbers). It is discrete evidence that a vector similarity cannot provide, and the reason the layer can be exact when
-copying. The confirmation term is a 16-dimensional bilinear form on the normalized state, with $W_q$ initialized at zero
+numbers). It is discrete evidence that a vector similarity cannot provide, and it was designed to make copying exact. The ablation
+does not show that copying needs it: without it (`sin_sufijo`), the runs that learned copied at 4× with ≥ 99.06%, and
+MQAR did not change (Section 7). The confirmation term is a 16-dimensional bilinear form on the normalized state, with $W_q$ initialized at zero
 so that it starts inactive.
 
 ### 2.7 Repetition memory: seen flags, Hawkes intensity and streak
 
 For each order $n=1,\dots,4$, the $n$-gram ending at $t$ is identified by a key
-$K_n(t)=\sum_{j=0}^{n-1}c_j\,x_{t-j}$, computed in fp64 with fixed random coefficients $c_j\in[0.5,1.5)$. A stable sort
+$k_n(t)=\sum_{j=0}^{n-1}c_j\,x_{t-j}$, computed in fp64 with fixed random coefficients $c_j\in[0.5,1.5)$. A stable sort
 of the keys places the previous occurrence of the same $n$-gram immediately before each position, which gives the
 *seen* flag $v_n(t)$ and the order in which the Hawkes intensity is scanned (no extra sort). The stability review
 estimates the probability that two different $n$-grams share a key at about $10^{-16}$ per pair.
 
 - The **Hawkes intensity** $\lambda_n(t)$ sums $\alpha_s e^{-\kappa_n(B_t-B_s)}$ over the earlier occurrences $s$ of the
-  same $n$-gram: how often, how recently in proper time, and how memorable. Its support, $\mathbf{1}[\lambda_n>0]$, is
-  exactly $v_n$.
+  same $n$-gram: how often, how recently in proper time, and how memorable. Its support, $\mathbf{1}[\lambda_n>0]$, equals
+  $v_n$ except when the decay underflows in fp32 ($\kappa_n(B_t-B_s)\gtrsim104$): then $\lambda_n=0$ while $v_n=1$, and
+  the seen flag keeps that information.
 - The **streak** $\rho_t=v_4(t)\,(e^{-\kappa_r\beta_t}\rho_{t-1}+1)$ measures how long the current quotation has been
   running (with $\kappa_r=0$ it is the exact run length of seen 4-grams).
 
@@ -309,8 +315,8 @@ $w^{\mathrm{suf}}$ are written one row per program and summed afterwards.
 The measured effects of these choices (saved memory 43.8 → 20.1 KB per token, backward 6.4 → 0.99 ms, scan ~290 → ~6
 launched operations, all with identical arithmetic up to rounding) are collected in Section 7.4.
 
-The layer is **memory-bound**. Counting from the kernel code ($d=512$, bf16, per token and layer), the forward pass
-moves about 41 KB and the backward about 81 KB, about 122 KB in total, at roughly 10 arithmetic operations per byte
+**By a count from the kernel code, the layer's kernels are memory-bound** (estimated, not profiled). With $d=512$, bf16,
+per token and layer, the forward pass moves about 41 KB and the backward about 81 KB, about 122 KB in total, at roughly 10 arithmetic operations per byte
 (an A100 needs about 100 to become compute-bound). At about 2.0 TB/s this is a floor of about 60 ns per token. The
 measured marginal cost of the whole stable layer between 65,536 and 262,144 tokens is 239 ns per token [A100-Oct9],
 about four times that floor: the operations around the kernels (hashing, sorting, gathering previous tokens, dtype
@@ -326,11 +332,13 @@ step as a CUDA Graph earlier reduced one layer at 1,024 tokens from 11.4 to 1.6 
 bucket ids, values, $K_c$, the four previous token ids, the $n$-gram keys, the clock $B$ and $\log\alpha$; the streak is
 one scalar per layer, and each local block keeps its last $k-1$ normalized inputs. A new token is scored against the
 **whole** cached memory and then restricted, per table, to the $C$ most recent valid bucket mates (the same set the
-parallel path sees); its Hawkes intensities compare its keys with all previous keys. Generation is therefore $O(t)$ per
+parallel path sees when prompt-only copy memory is off); its Hawkes intensities compare its keys with all previous keys. Generation is therefore $O(t)$ per
 token. Two defaults shape generation: *prompt-only copy memory* (`memoria_de_lo_ajeno=True`: candidates are restricted to
 positions whose continuation lies inside the prompt, so the model cannot get trapped copying its own output), and a
-*quotation-preserving temperature* (Section 4.7). Step-by-step generation matches full-sequence processing (on the A100,
-100% of 80 steps equal, maximum difference $2.3\cdot10^{-7}$ [A100-Oct9, GPU check 7]).
+*quotation-preserving temperature* (Section 4.7). With prompt-only copy memory disabled
+(`memoria_de_lo_ajeno=False`), step-by-step generation matches full-sequence processing (on the A100, TF32 off, a small
+test model: 100% of 80 steps equal, maximum difference $2.3\cdot10^{-7}$ [A100-Oct9, GPU check 7]). With the default,
+the candidate set is deliberately smaller than the parallel path's.
 
 ## 3. The system clock
 
@@ -340,9 +348,11 @@ From the normalized state $\hat h_t=\mathrm{LN}(h_t)$, each ASRN layer computes 
 
 $$
 \beta_t=\mathrm{softplus}(w_\beta^\top\hat h_t+b_\beta)\ \ge 0,\qquad
-\alpha_t=2\,\sigma(w_\alpha^\top\hat h_t)\in(0,2),\qquad
+\alpha_t=2\,\sigma(w_\alpha^\top\hat h_t+b_\alpha)\in(0,2),\qquad
 B_t=\sum_{u\le t}\beta_u .
 $$
+
+The biases $b_\beta$ and $b_\alpha$ are learned; $b_\alpha$ is initialized at 0.
 
 $B_t$ is a monotone, data-dependent reparametrization of time: a token may advance the clock a lot (for example at a
 change of topic) or almost nothing (inside a quotation, where nothing should be forgotten). $\alpha_s$ states how
@@ -354,7 +364,7 @@ $$
 
 an exponential kernel whose distance is proper time rather than token count. At initialization $\beta_t=\alpha_t=1$.
 
-### 3.2 Why the clock is critical
+### 3.2 Why clock precision matters
 
 The clock is the only notion of time and distance in an ASRN layer: there is no positional table, and the local
 convolutions see four positions. It is used in three places:
@@ -509,11 +519,11 @@ $$
 
 $$
 \varphi_t=\big[f_{\mathrm{word}}(E_t)\,;\,f_{\mathrm{ctx}}([E_t;E_{t-1}])\big]\in\mathbb{R}^{P},\qquad
-\kappa_\tau(t)=\sum_{j=0}^{b-1}2^{j}\,\mathbf{1}\big[\varphi_{t,\tau,j}>0\big]
+\mathrm{id}_\tau(t)=\sum_{j=0}^{b-1}2^{j}\,\mathbf{1}\big[\varphi_{t,\tau,j}>0\big]
 $$
 
 $$
-\mathcal{N}_\tau(t)=\big\{\text{the at most }C\text{ largest }s<t\text{ with }\kappa_\tau(s)=\kappa_\tau(t)\big\}
+\mathcal{N}_\tau(t)=\big\{\text{the at most }C\text{ largest }s<t\text{ with }\mathrm{id}_\tau(s)=\mathrm{id}_\tau(t)\big\}
 $$
 
 ### 4.3 Score
@@ -554,25 +564,25 @@ In the normal regime both give the same bits (the softmax already subtracts the 
 
 $$
 \beta_t=\min\big(\mathrm{softplus}(w_\beta^\top\hat h_t+b_\beta),\ \beta_{\max}\big),\qquad
-\log\alpha_t=\max\big(\log 2+\log\sigma(w_\alpha^\top\hat h_t),\ \log\alpha_{\min}\big),\qquad
+\log\alpha_t=\max\big(\log 2+\log\sigma(w_\alpha^\top\hat h_t+b_\alpha),\ \log\alpha_{\min}\big),\qquad
 B_t=\sum_{u\le t}\beta_u
 $$
 
 (the bounds $\beta_{\max}=10^4$ and $\log\alpha_{\min}=-30$ belong to the stable layer; v89 has none.)
 
 $$
-v_n(t)=\mathbf{1}\big[\exists\,s<t:\ K_n(s)=K_n(t)\big],\qquad K_n(t)=\sum_{j=0}^{n-1}c_j\,x_{t-j}
+v_n(t)=\mathbf{1}\big[\exists\,s<t:\ k_n(s)=k_n(t)\big],\qquad k_n(t)=\sum_{j=0}^{n-1}c_j\,x_{t-j}
 $$
 
 $$
-\lambda_n(t)=\sum_{s<t,\ K_n(s)=K_n(t)}\alpha_s\,e^{-\kappa_n(B_t-B_s)},\qquad n=1,\dots,4
+\lambda_n(t)=\sum_{s<t,\ k_n(s)=k_n(t)}\alpha_s\,e^{-\kappa_n(B_t-B_s)},\qquad n=1,\dots,4
 $$
 
 $$
 \rho_t=v_4(t)\big(e^{-\kappa_r\beta_t}\rho_{t-1}+1\big),\qquad \rho_0=0
 $$
 
-In the order sorted by key, where $i-1$ is the previous element and $r_i=\mathbf{1}[K(i)=K(i-1)]$, the Hawkes intensity
+In the order sorted by key, where $i-1$ is the previous element and $r_i=\mathbf{1}[k(i)=k(i-1)]$, the Hawkes intensity
 is the linear recurrence
 
 $$
@@ -632,12 +642,13 @@ q'_w=q_w\,\frac{1-p(\mathcal{C}_t)}{1-q(\mathcal{C}_t)}\ \ (w\notin\mathcal{C}_t
 $$
 
 so that the probability of continuing a quotation is the model's own and temperature only sharpens the choice within
-each part (unchanged if $q$ zeroes one of the parts).
+each part (unchanged if $q$ zeroes one of the parts). It does not cover the start of a quotation: in the synthetic
+experiment (Section 7.2), at $T<1$ the model quoted more often than the real text (20.5–23.4% against 15.6%).
 
 ### 4.8 Dynamic gradient clipping
 
 `RecorteDinamico` (optional; not used in the benchmarks, which clip the global norm at 1) partitions parameters into
-groups $G$ (clock and rates; gate; rest). For group norm $\nu_G$ it keeps exponential moving averages $\mu_G,\mu^{(2)}_G$
+groups $G$ (clock and rates; gate and suffix weight; rest). For group norm $\nu_G$ it keeps exponential moving averages $\mu_G,\mu^{(2)}_G$
 with decay 0.98 and bias correction, and uses, after a warm-up of 50 steps,
 
 $$
@@ -658,9 +669,10 @@ $$
 $$
 
 independent of $N$ except for the sort. With a comparison sort the total time would be $O(N\log N)$; the GPU sort of
-32-bit bucket ids is a radix sort with a fixed number of passes, so the work per token is constant in practice, and the
-measured FLOPs per token are flat (Section 6.2). The CPU latency grows slightly faster than linearly (exponent
-1.14–1.22), attributed to sorting and cache effects. Saved memory for the backward pass is $O(N)$. The comparison below
+32-bit bucket ids is a radix sort with a fixed number of passes, so the work per token is constant in practice. The
+counted FLOPs per token are flat (Section 6.2), but `FlopCounterMode` does not count the sort, whose cost shows up only in
+timings: the model's training throughput on the A100 is flat (−1.7% from 1k to 32k tokens, Section 6.5), while the CPU
+latency grows slightly faster than linearly (exponent 1.14–1.22), attributed to sorting and cache effects. Saved memory for the backward pass is $O(N)$. The comparison below
 is per sequence-mixing layer, without the dense layer that accompanies it ($N_s$: Mamba-2 state size, 64 on CPU and 128
 on the A100; $D_h$: RWKV-7 head width, 64):
 
@@ -668,7 +680,7 @@ on the A100; $D_h$: RWKV-7 head width, 64):
 |---|---|---|---|---|
 | Training FLOPs per token | $6\cdot4d^2+\mathbf{6Nd}$ | $\approx6\cdot6d^2+O(dN_s)$ | $\approx6\cdot4d^2+O(dD_h)$ | $6(2d^2+\text{hash})+6T\cdot2C(P+c_f+d)$ |
 | Grows with $N$ | **yes (linearly)** | no | no | no (radix sort: fixed passes) |
-| Limit on GPU | arithmetic (tensor cores) | arithmetic and memory | arithmetic and memory | **memory** (~10 FLOP/byte) |
+| Limit on GPU | arithmetic (tensor cores) | arithmetic and memory | arithmetic and memory | **memory** (~10 FLOP/byte, estimated) |
 | Activation memory | $O(Nd)$ | $O(Nd)$ + per-chunk states | $O(Nd)$ + per-chunk states | $O(N(d+P+T))$ |
 | Generation time per token | $O(Nd)$ | $O(dN_s)$, constant | $O(dD_h)$, constant | $O(N(P+T))$ today; $O(TC(P+d))$ with Section 7.5 |
 | Generation memory | cache $2Nd$ | fixed $2dN_s$ | fixed $dD_h$ | $O(N(d+P))$, boundable to $T\cdot2^{b}\cdot C$ positions |
@@ -729,8 +741,10 @@ parameter count closest to ASRN's):
 **Parameters.** Copy: ASRN 2,631,236 (4 local blocks + 2 ASRN layers, $d=256$), Transformer++ 2,541,312 (3 blocks),
 Mamba-2 2,458,488 (5 blocks), RWKV-7 2,915,328. MQAR: 4,597,316, 4,507,392, 4,424,568 and 4,881,408 (larger vocabulary).
 WikiText-103: 45,138,568 (8 local blocks + 4 ASRN layers, $d=512$), 44,416,000 (6 blocks), 44,656,912 (11 blocks) and
-46,320,640. Without the vocabulary matrix, ASRN has 3.9% more parameters than the Transformer++ and 2.6% more than
-Mamba-2; RWKV-7 (3, 3 and 6 blocks) has more than ASRN (+10.8%, +6.2%, +2.6% in the three tasks).
+46,320,640. On WikiText-103, without the vocabulary matrix, ASRN has 3.9% more parameters than the Transformer++ and 2.6% more
+than Mamba-2 (whose vocabulary matrix is padded to 50,264 rows); on copy and MQAR, 3.7% and 7.4% more. RWKV-7 (3, 3 and
+6 blocks) has 10.8%, 6.2% and 2.6% more parameters in total than ASRN in the three tasks (11.4%, 11.4% and 6.1% more
+without the vocabulary matrix).
 
 **Training.** Identical loop for all models: AdamW (betas 0.9/0.95, weight decay 0.1 on matrices only), 2% warm-up and
 cosine decay to lr/10, global gradient clipping at 1, bf16, the same batches for every model within a seed. For each
@@ -777,8 +791,9 @@ inputs without gradient); saved bytes with `saved_tensors_hooks`, excluding weig
 | RWKV-7 (reference PyTorch, step by step) | 8.26 | — | — | 183.3 |
 
 - ASRN costs the same per token at any length; attention grows linearly and costs 11× more at 16k tokens. With $d=512$
-  the ASRN layer costs fewer FLOPs than an attention layer even at zero length (its projections are $2d^2$ against
-  $4d^2$).
+  the counted ASRN layer costs fewer FLOPs than an attention layer even at zero length (its projections are $2d^2$
+  against $4d^2$). The count excludes the backward into the embeddings $E$ (value projection and hash MLPs), which the
+  model does compute, so the margin inside the model is smaller.
 - `FlopCounterMode` does not count CPU SDPA, so $6Ld$ FLOPs per token (causal attention, forward and backward) were added
   to the Transformer row. It also miscounts the backward of a grouped convolution: for Mamba-2's depthwise convolution
   (1,152 groups) it reported about 1,000× the real value, and a first version of this table gave 22.1 MFLOP; the
@@ -826,12 +841,13 @@ meaningful comparisons (RWKV-7 runs step by step in Python; the chunked SSD back
 
 - **Up to 16k tokens ASRN is among the slowest layers**: its time is a ~12 ms floor (Section 2.10); FlashAttention-2 is
   3.6–3.8× faster at 1k–4k tokens, Mamba-2 is also faster, and RWKV-7 ties at 1k–4k.
-- **From about 19k tokens** (interpolating between 16k and 65k) ASRN overtakes attention and the Mamba-2 block. At
+- **From about 18–19k tokens** (linear interpolation between 16k and 65k: ~17.7k against attention, ~19.2k against the
+  Mamba-2 block) ASRN overtakes both. At
   65,536 tokens it is 5.3× faster than attention and 1.8× faster than the Mamba-2 block; at 262,144, 22.5× and 2.7×.
   Against Mamba-2, these are ratios between different units (2.6× the parameters) and an unfused Mamba-2; with whole
   models the ratio is 1.5 (Section 6.5).
-- **RWKV-7 is the slowest from 16k tokens** and uses the most memory: at 262,144 tokens it takes 7.8× ASRN's time with
-  1.9× its memory (measured as the first layer of a two-layer fla model).
+- **RWKV-7 is the slowest layer at 16k and 65k tokens** (at 262,144 attention is slower: 1,488.9 vs 519.7 ms) and uses
+  the most memory at every length: at 262,144 tokens it takes 7.8× ASRN's time with 1.9× its memory (measured as the first layer of a two-layer fla model).
 - **ASRN uses more memory than attention**: ~40 KB per token, 2.0× attention (20 KB) and 1.3× Mamba-2 (31 KB).
 
 ### 6.5 Training a ~50M model on the A100
@@ -919,7 +935,7 @@ RWKV-7 reached 5.3% in its single CPU run (step by step it takes 10 minutes per 
 | Mamba-2 | 3e-3 | 74.17 ± 1.03 | 72.98 ± 1.03 | −1.6% | 142 |
 | RWKV-7 | 3e-3 | 72.35 ± 4.03 | 70.24 ± 4.05 | −2.9% | 305 |
 
-**Copy.** ASRN copies without error at the training length and at 4× (99.67–99.99% per seed). At 16× the result depends
+**Copy.** ASRN copies without error at the training length and nearly without error at 4× (99.67–99.99% per seed). At 16× the result depends
 on the seed (43.5%, 62.5%, 96.8%): what is solid is that ASRN *sometimes* generalizes to 16×, not how much on average;
 the run with $3\cdot10^{-3}$ (not selected because both rates tied at 100% at the training length) gave 99.0% at 16×. The
 Transformer++ falls **exactly to chance** outside its training length (0.16–0.23% against 0.196%); these data do not
@@ -947,7 +963,7 @@ more training): that row is not evidence against attention.
 (73.3–75.3) the paired t-test gives $p=0.0077$ at 1,024 and $p=0.0033$ at 4,096. RWKV-7 lies between them and varies
 strongly across seeds (70.4, 69.7, 77.0): behind ASRN in all three seeds (by 2.4, 2.9 and 8.5), but **not significant**
 with $n=3$ ($p=0.15$ at 1,024, $p=0.067$ at 4,096). With 4,096 tokens of context ASRN improves by 7.0%, RWKV-7 by 2.9% and
-Mamba-2 by 1.6% (they use the extra context); the Transformer++ degrades by 34% (RoPE beyond its training length). The
+Mamba-2 by 1.6% (they use the extra context); the Transformer++ degrades by 34% (plausibly RoPE beyond its training length; not tested). The
 caveats weigh heavily here:
 
 - **Far from convergence**: 0.44 training positions per parameter (0.28 counting distinct tokens per run); the loss curves
@@ -967,8 +983,8 @@ caveats weigh heavily here:
 
 **Training time** (equal data, not equal compute): relative to the Transformer++, a run takes 1.76×, 1.51× and 1.19×
 longer for ASRN on copy, MQAR and WikiText, 2.16×, 1.71× and 1.17× for Mamba-2, and 6.3×, 3.9× and 2.5× for RWKV-7 (first
-run's compilation included). With 2.5–4.6M-parameter models these times mostly measure overheads; at ~45M the gap
-narrows to 1.17–1.19×. Three seeds measure variation from initialization and batches, not from the learning-rate grid or
+run's compilation included). With 2.5–4.9M-parameter models these times mostly measure overheads; at ~45M the gap
+narrows to 1.17–1.19× for ASRN and Mamba-2 (RWKV-7 stays at 2.5×). Three seeds measure variation from initialization and batches, not from the learning-rate grid or
 the protocol, which is larger; with $n=3$ no non-parametric test can go below two-sided $p=0.10$ (the t-tests above
 assume normality).
 
@@ -1070,9 +1086,12 @@ compiled), without Hawkes and streak 5% less. Group B has no measurable cost or 
 ### 7.2 Earlier evidence for the repetition machinery: the synthetic quotation experiment
 
 The only evidence for Hawkes, the streak and the non-monotone response comes from a controlled synthetic experiment of
-the v86–v87 development (`archive_v89/experimentos/experimento_cita_v87.py`; whitepaper in `archive_v89/docs/`). Text is
-random, unpredictable tokens with occasional quotations of an earlier span of uniform length 6–12, so that in the real
-text runs of already-seen 4-grams rarely exceed 9 (0.9% do; the maximum is 10). v85 (saturating signals) and v86 (clock, Hawkes,
+the v86–v87 development (whitepaper in `archive_v89/docs/`). The table below compares v85 with v86, which is not in the
+repository, in the original setup: 400k training tokens, each seen about 30 times (a memorizing regime). The archived
+script `archive_v89/experimentos/experimento_cita_v87.py` compares v85 with v87 and uses fresh data by default
+(`--piezas 400000` approximates the original setup); its numbers are not the ones below. Text is random, unpredictable
+tokens with occasional quotations of an earlier span of uniform length 6–12, so that in the real text runs of
+already-seen 4-grams rarely exceed 9 (0.9% do; the maximum is 10). v85 (saturating signals) and v86 (clock, Hawkes,
 streak, non-monotone response) were trained with $d=64$, 2 layers, $L=256$, 3,000 steps and seeds 0 and 1; each model
 continued 128 tokens from 128-token prompts of 64 validation texts, with prompt-only copy memory (the default); the runs
 of both seeds are pooled.
@@ -1090,10 +1109,11 @@ without supervision. Validation loss was unchanged (3.8875 / 3.8879 for v85, 3.8
 comparison supports the non-monotone response specifically: a first version with the monotone response
 $u_r\log(1+\rho)$ did not brake long quotations (it learned $u_r=+0.28$). In v87 the increment parametrization fixed the
 extrapolation (the brake stays at −8.3 / −9.0 up to $\rho=256$; maximum written run 10–11 in all conditions), and the
-quotation-preserving temperature reduced runs > 9 at $T=0.8$ from 3.5–6.0% to 0.5–1.0% (real: 0.9%).
+quotation-preserving temperature reduced runs > 9 at $T=0.8$ from 3.5–6.0% to 0.5–1.0% (real: 0.9%); it does not cover
+the start of a quotation, so at $T<1$ the model quoted more often than the real text (20.5–23.4% against 15.6%).
 
-**Limits of this evidence.** It is one synthetic task, two seeds, $d=64$; v85 and v86 differ in several components at
-once, so it supports the repetition machinery *as a bundle* (plus the monotone-vs-non-monotone comparison), not Hawkes
+**Limits of this evidence.** It is one synthetic task, two seeds, $d=64$, and the v85/v86 table comes from a memorizing
+regime; v85 and v86 differ in several components at once, so it supports the repetition machinery *as a bundle* (plus the monotone-vs-non-monotone comparison), not Hawkes
 or the clock individually; and it has not been reproduced on natural text.
 
 ### 7.3 Per-component evidence audit
@@ -1147,7 +1167,9 @@ Only decisions backed by a measurement are listed; each was made against a measu
   keeping [A100-dev].
 - **Fewer dtype conversions.** Converted numbers per token fell from 15,954 to 9,032 (−43%) with identical results up
   to rounding [CPU]; the GPU speed effect was not measured.
-- **Stability protections.** Close a measured leak and drift for +3% time and +4–5% memory (Section 5).
+- **Stability protections.** Close a causal leak measured when every valid score falls below $-10^9$ ($\gamma=10^9$)
+  and the clock drift that appears from about a million tokens, for +3% time at 262,144 tokens and +4–5% memory (one
+  measurement, taken before `_ProyeccionIEEE` was added; Section 5).
 - **All of the above together.** Measured in one session, the 50M model went from 44,879 tokens/s (first version) to
   214,536 tokens/s (kernels, `largo_cada=2`, compiled), at 1,024 × 32 tokens per step [A100-dev].
 - **Not adopted: `mezcla_lse`** (3× slower in its PyTorch-only form, no generalization gain); **off by default: group
@@ -1156,9 +1178,9 @@ Only decisions backed by a measurement are listed; each was made against a measu
 ### 7.5 Where efficiency is not yet demonstrated
 
 - **Short sequences.** The ~12 ms single-layer floor below 16k tokens and the 5% deficit of the 50M model at 1,024
-  tokens [A100-Oct9]. CUDA Graphs removed most of the floor for a single layer [A100-dev] but gave little in training,
-  where the GPU was already busy 95–98% of the step; compiled, the Transformer is still 1.27× faster at 1,024 tokens
-  [A100-dev]. The development analysis attributed the remaining short-input gap to work per token, not to scheduling.
+  tokens [A100-Oct9]. CUDA Graphs removed most of the floor for a single layer [A100-dev]; in training they could gain at
+  most a few percent, because the GPU was already busy 95–98% of the step (an estimate: the graphed training step failed
+  in that run and was not measured); compiled, the Transformer is still 1.27× faster at 1,024 tokens [A100-dev]. The development analysis attributed the remaining short-input gap to work per token, not to scheduling.
 - **Generation.** Slowest of the four models on the A100 and $O(t)$ per token. A design for $O(1)$ time exists but is
   unimplemented: per table, a ring buffer per bucket with its last $C$ positions ($T\times2^{14}\times C$ int32 = 16 MB per
   layer), and per $n$-gram a hash map key → ($\lambda$, $B$, $\alpha$ of the last occurrence), updated as
@@ -1188,8 +1210,9 @@ Only decisions backed by a measurement are listed; each was made against a measu
   with another protocol and a reimplemented RWKV-7, RWKV-7 was best (47.87 vs 57.02).
 - **Robustness of copy learning.** 3 of 24 light ablation runs did not leave the plateau in 2,000 steps; 16×
   generalization ranges from 43% to 97% by seed; and the core copy test fails on the A100 since run 5, unexplained.
-- **Speed.** Slower than attention and Mamba-2 for single layers below ~19k tokens; generation is the slowest measured
-  (41 ms/token, launch-bound) and $O(t)$ per token; memory per layer is about twice attention's.
+- **Speed.** Slower than attention and Mamba-2 for single layers below ~18–19k tokens; generation is the slowest
+  measured (41 ms/token, most likely launch-bound; not profiled) and $O(t)$ per token; memory per layer is about twice
+  attention's.
 - **Components.** The gate, its signals, the clock, the suffix and the confirmation showed no measurable effect on the
   tasks run; their value is unproven beyond one synthetic experiment.
 - **Engineering gaps.** `log_alfa_min` and `mejor_max` have no dedicated tests; `RecorteDinamico` is untested with FSDP;
@@ -1201,10 +1224,12 @@ ASRN removes the dependence of training work per token on context length for one
 current context occurred before and reusing what followed — while keeping that access exact. At the scale tested, the
 measurements support four statements: (i) a ~50M ASRN model trains at a speed independent of sequence length, ahead of
 our Transformer++ from about 2.3k tokens and of an unfused Mamba-2 by 1.5×; (ii) a single ASRN layer is the fastest
-layer measured beyond about 19k tokens, with about twice attention's memory; (iii) ASRN retrieves exact content beyond
-its training length (copy at 4×, MQAR with 4× the pairs) where the other models did not, on tasks aligned with its
-built-in exact matching; and (iv) the stable layer of release 1.0 has no causal leak, no clock drift and a TF32-immune
-clock, at a small cost and with the same function as v89 in the normal regime. On text, ASRN led at this small budget,
+of the measured units beyond about 18–19k tokens (uncompiled; the Mamba-2 unit is a whole block with 2.6× the parameters
+and ran without causal-conv1d), with about twice attention's memory; (iii) ASRN retrieves exact content beyond its
+training length: copy at 4×, where the Transformer++ (the only rival that learned copy at the training length) fell to
+chance; and MQAR with 4× the pairs and 4× the length, where Mamba-2 (not converged) and RWKV-7 fell to 54.4% and 30.0%;
+both are tasks aligned with its built-in exact matching; and (iv) the stable layer of release 1.0 has no causal leak,
+no clock drift and a TF32-immune clock, at a small cost and with the same function as v89 in the normal regime. On text, ASRN led at this small budget,
 but against RWKV-7 the result is not significant and contradicts an earlier run. The ablation proves that the ASRN layer
 is necessary for copy and MQAR, not yet the value of the gate, the Hawkes signals or the clock.
 
@@ -1212,7 +1237,7 @@ The expected results below are **predictions**, each with the experiment that wo
 
 | # | Prediction | Experiment | Confirmed if | Refuted if |
 |---|---|---|---|---|
-| 1 | Compilation (PyTorch ≥ 2.14) or CUDA Graphs remove most of the ~12 ms single-layer floor and move the single-layer crossover with FlashAttention-2 well below ~19k tokens | Re-run the single-layer section compiled and with graphs | Floor approaches the 1.6 ms measured earlier with CUDA Graphs at 1,024 tokens | Floor persists |
+| 1 | Compilation (PyTorch ≥ 2.14) or CUDA Graphs remove most of the ~12 ms single-layer floor and move the single-layer crossover with FlashAttention-2 well below ~18k tokens | Re-run the single-layer section compiled and with graphs | Floor approaches the 1.6 ms measured earlier with CUDA Graphs at 1,024 tokens | Floor persists |
 | 2 | ASRN's 1.5× training advantage over Mamba-2 shrinks when Mamba-2 uses `causal-conv1d` | Re-run the 50M speed section with the fused path | Ratio below 1.5 | Ratio unchanged |
 | 3 | Length-independent training throughput persists at ~100M parameters | Run `entrenar_100m/` and time 1k–32k tokens per sequence at fixed tokens per step | Throughput flat within a few percent | Throughput falls with length |
 | 4 | Part of the WikiText-103 advantage comes from corpus repetition and the built-in exact matching | Same protocol on a corpus with less repetition (e.g. FineWeb), learning rates widened to $3\cdot10^{-4}$, $6\cdot10^{-4}$ and $6\cdot10^{-3}$ | The gap to Mamba-2 and RWKV-7 shrinks | The gap persists or grows |
@@ -1243,7 +1268,7 @@ TRITON_INTERPRET=1 python experimentos/banco_asrn.py costo_kernel     # saved by
 python experimentos/banco_asrn.py calidad ablacion --tareas copia,mqar
 python experimentos/banco_asrn.py resumir      # tables in resultados/banco_cpu/RESUMEN.md
 python archive_v89/sondas/reloj.py             # clock probes (also fuga.py, corrimiento.py, gradientes.py)
-python archive_v89/experimentos/experimento_cita_v87.py              # synthetic quotation experiment
+python archive_v89/experimentos/experimento_cita_v87.py              # synthetic quotation experiment (v85 vs v87)
 ```
 
 The A100 benchmark is `experimentos/banco_a100.ipynb` (Colab; it saves each section to Drive and resumes after a
@@ -1261,8 +1286,8 @@ logits artifact, and extra Transformer++ learning rates on WikiText.
 | `articulo/` | LaTeX preprint drafts (English and Spanish) and bibliography |
 
 **Author's note.** The ideas and research direction are by the author. Code, tests, optimizations and parts of the text
-were written with the assistance of an AI system under the author's direction. Every claim in this report is backed by
-code that can be run and by the published measurements.
+were written with the assistance of an AI system under the author's direction. Every measured figure in this report
+comes from code in this repository and from the published result files; estimates and deductions are labelled as such.
 
 ## References
 
