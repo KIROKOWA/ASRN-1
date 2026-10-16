@@ -32,5 +32,5 @@
       "resource_type": "software"
     }
   ],
-  "notes": "The ideas and research direction are by the author. The code, tests, optimizations and parts of the text were written with the assistance of an AI system (Claude, by Anthropic) under the author's direction."
+  "notes": "Author: Alexis Calvario (conception, architecture, implementation, experiments and direction). Code: Apache 2.0; text and figures: CC BY 4.0."
 }

@@ -189,6 +189,30 @@ def test_api_del_paquete_usa_la_capa_estable():
     assert asrn.__version__ == '1.0.0' and set(asrn.__all__) <= set(dir(asrn))
 
 
+def test_alias_en_ingles_son_los_mismos_objetos():
+    """Los alias en ingles del paquete (ASRNLayer, create_model, train, generate, ...) son exactamente los objetos en
+    espanol, estan en __all__, y una capa suelta y un modelo se construyen y corren con ellos."""
+    import asrn
+    pares = {'ASRNLayer': 'CapaASRNEstable', 'ASRNCoreLayer': 'CapaASRN', 'ASRNModel': 'ModeloASRN',
+             'ASRNConfig': 'ConfigASRN', 'LocalBlock': 'BloqueLocal', 'Protections': 'Protecciones',
+             'DynamicClip': 'RecorteDinamico', 'create_model': 'crear_modelo',
+             'create_from_config': 'crear_desde_config', 'convert': 'convertir', 'train': 'entrenar',
+             'evaluate': 'evaluar', 'generate': 'escribir', 'save': 'guardar', 'load': 'cargar'}
+    for ingles, espanol in pares.items():
+        assert getattr(asrn, ingles) is getattr(asrn, espanol), ingles
+        assert ingles in asrn.__all__ and espanol in asrn.__all__, ingles
+    assert asrn.ASRNLayer is est.CapaASRNEstable and asrn.ASRNCoreLayer is v89.CapaASRN
+    torch.manual_seed(0)
+    capa = asrn.ASRNLayer(32)                                   # una capa suelta: (E, h, piezas) -> (B, L, d)
+    piezas = torch.randint(0, 50, (2, 40))
+    E, h = torch.randn(50, 32)[piezas], torch.randn(2, 40, 32)
+    assert capa(E, h, piezas).shape == (2, 40, 32)
+    modelo = asrn.create_model(V=50, d=32, n_capas=2, semilla=0)
+    assert isinstance(modelo, asrn.ASRNModel) and isinstance(modelo.largos[0], asrn.ASRNLayer)
+    secuencias, _ = asrn.generate(modelo, piezas[0, :8], n_nuevos=4, devolver_logits=False)
+    assert secuencias.shape == (1, 12)
+
+
 def test_linea_de_comandos_del_paquete_entrena_con_la_capa_estable():
     """python -m asrn: la linea de comandos del nucleo con la capa estable (preparar=convertir)."""
     import contextlib

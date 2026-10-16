@@ -49,7 +49,10 @@ __all__ = ['CapaASRN', 'CapaASRNEstable', 'BloqueLocal', 'ModeloASRN', 'ConfigAS
            'RecorteDinamico', 'PasoGrafado', 'crear_modelo', 'crear_desde_config', 'cargar', 'guardar', 'convertir',
            'inicializar', 'materializar', 'repartir_fsdp', 'esta_repartido', 'pesos_completos', 'compilar_partes',
            'crear_optimizador', 'tasa_aprendizaje', 'entrenar', 'evaluar', 'escribir', 'leer_piezas',
-           'leer_cantidad', 'firmas_de_piezas', 'escaneo', 'nucleo', 'estable', '__version__']
+           'leer_cantidad', 'firmas_de_piezas', 'escaneo', 'nucleo', 'estable', '__version__',
+           # English aliases (same objects; see the end of this file)
+           'ASRNLayer', 'ASRNCoreLayer', 'ASRNModel', 'ASRNConfig', 'LocalBlock', 'Protections', 'DynamicClip',
+           'create_model', 'create_from_config', 'convert', 'train', 'evaluate', 'generate', 'save', 'load']
 
 
 def crear_modelo(V, d=64, n_capas=2, largo_cada=2, semilla=None, protecciones=None, **kw):
@@ -68,3 +71,25 @@ def crear_desde_config(cfg, semilla=None, dispositivo=None, protecciones=None):
 def cargar(archivo, dispositivo=None, confiar=False, protecciones=None):
     """Carga un modelo guardado con guardar() o entrenar() (de v83 en adelante), con la capa estable."""
     return convertir(nucleo.cargar(archivo, dispositivo=dispositivo, confiar=confiar), protecciones)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# English aliases: the same objects under English names, so the package can be used without the Spanish identifiers.
+# They are plain assignments (asrn.train is asrn.entrenar); arguments and keywords keep their Spanish names.
+# ----------------------------------------------------------------------------------------------------------------
+
+ASRNLayer = CapaASRNEstable           # the ASRN layer with group-A protections (the default layer of the package)
+ASRNCoreLayer = CapaASRN              # the unprotected core layer (v89 numerics)
+ASRNModel = ModeloASRN
+ASRNConfig = ConfigASRN
+LocalBlock = BloqueLocal
+Protections = Protecciones
+DynamicClip = RecorteDinamico
+create_model = crear_modelo
+create_from_config = crear_desde_config
+convert = convertir
+train = entrenar
+evaluate = evaluar
+generate = escribir
+save = guardar
+load = cargar
