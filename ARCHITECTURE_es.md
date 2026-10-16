@@ -66,14 +66,15 @@ asrn/                         el paquete de producción (pip install .)
 ├── __init__.py               API pública: crear_modelo, crear_desde_config, cargar → modelos con CapaASRNEstable
 │                             (grupo A); reexporta entrenar, evaluar, escribir, guardar, ConfigASRN, TALLAS,
 │                             Protecciones, RecorteDinamico, convertir, inicializar, materializar, repartir_fsdp, …
-│                             __version__ = '1.0.0'
+│                             alias en inglés de los mismos objetos (ASRNLayer, ASRNModel, create_model, train,
+│                             generate, load, …); __version__ = '1.0.0'
 ├── __main__.py               python -m asrn  /  asrn-train: la línea de comandos del núcleo con convertir() como gancho
 ├── estable.py                CapaASRNEstable, Protecciones, _ProyeccionIEEE, _TiempoRelativo, convertir(),
 │                             RecorteDinamico (antes asrn_estable.py)
 └── nucleo.py                 el núcleo (antes asrn_v89.py): CapaASRN y sus kernels Triton (con el modo ESTABLE),
                               escaneo, BloqueLocal, ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir,
                               guardar/cargar, FSDP, compilar_partes, PasoGrafado, línea de comandos (_principal)
-pruebas/                      test_nucleo.py (62 pruebas, con la compatibilidad con v85/v87), test_estable.py (17 pruebas
+pruebas/                      test_nucleo.py (62 pruebas, con la compatibilidad con v85/v87), test_estable.py (18 pruebas
                               de la capa estable y de la API del paquete), verificar_gpu.py (7 comprobaciones en GPU)
 experimentos/                 banco de pruebas: banco_a100.ipynb, banco_asrn.py, banco_gpu.py, banco_modelos.py,
                               modelos_oficiales.py (rivales), rivales_lineales.py, pruebas_gpu_a100.ipynb, fuentes/
@@ -453,7 +454,7 @@ Donde se da un tamaño, es con d = 512. "Informe" = [`ESTABILIDAD_Y_BANCO.md`](a
 | Escalar | `asrn/nucleo.py` | `repartir_fsdp`, `materializar`, `inicializar`, `pesos_completos` | — | FSDP2 comprobado con 2 procesos en CPU (gloo) y NCCL con 1 GPU; varias GPU de verdad, sin probar |
 | Velocidad | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compilar necesita PyTorch ≥ 2.14; un CUDA Graph bajó una capa con 1 024 piezas de 11.4 a 1.6 ms en el desarrollo ([RENDIMIENTO.md](archive_v89/docs/RENDIMIENTO.md) §5d) |
 | Guardar y cargar | `asrn/nucleo.py` | `guardar`, `cargar`, `_cargar_pesos`, `_migrar_racha` | — | escritura atómica; carga segura (`weights_only`); los archivos de v83 a v89 cargan con los mismos números |
-| Pruebas | `pruebas/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 62 + 17 pruebas y 7 comprobaciones en GPU |
+| Pruebas | `pruebas/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 62 + 18 pruebas y 7 comprobaciones en GPU |
 
 **Lo que muestra la ablación, componente por componente.** Las dos ramas del diagrama 3.2 son dos responsabilidades
 de diseño. La rama *dónde copiar* (tablas de hash aprendidas, ventanas de candidatos y puntajes con el sufijo exacto, la

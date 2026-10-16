@@ -67,14 +67,15 @@ asrn/                         the production package (pip install .)
 ├── __init__.py               public API: crear_modelo, crear_desde_config, cargar → models with CapaASRNEstable
 │                             (group A); re-exports entrenar, evaluar, escribir, guardar, ConfigASRN, TALLAS,
 │                             Protecciones, RecorteDinamico, convertir, inicializar, materializar, repartir_fsdp, …
-│                             __version__ = '1.0.0'
+│                             English aliases of the same objects (ASRNLayer, ASRNModel, create_model, train,
+│                             generate, load, …); __version__ = '1.0.0'
 ├── __main__.py               python -m asrn  /  asrn-train: the core CLI with convertir() as its model hook
 ├── estable.py                CapaASRNEstable, Protecciones, _ProyeccionIEEE, _TiempoRelativo, convertir(),
 │                             RecorteDinamico (formerly asrn_estable.py)
 └── nucleo.py                 the core (formerly asrn_v89.py): CapaASRN and its Triton kernels (incl. ESTABLE mode),
                               escaneo, BloqueLocal, ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir,
                               guardar/cargar, FSDP, compilar_partes, PasoGrafado, CLI (_principal)
-pruebas/                      test_nucleo.py (62 tests, incl. v85/v87 compatibility), test_estable.py (17 tests of the
+pruebas/                      test_nucleo.py (62 tests, incl. v85/v87 compatibility), test_estable.py (18 tests of the
                               stable layer and the package API), verificar_gpu.py (7 GPU checks)
 experimentos/                 benchmark: banco_a100.ipynb, banco_asrn.py, banco_gpu.py, banco_modelos.py,
                               modelos_oficiales.py (rivals), rivales_lineales.py, pruebas_gpu_a100.ipynb, fuentes/
@@ -449,7 +450,7 @@ d = 512 is used where a size is quoted. "Report" = [`ESTABILIDAD_Y_BANCO.md`](ar
 | Scale-out | `asrn/nucleo.py` | `repartir_fsdp`, `materializar`, `inicializar`, `pesos_completos` | — | FSDP2 checked with 2 CPU processes (gloo) and NCCL on 1 GPU; several real GPUs not yet tested |
 | Speed options | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compile needs PyTorch ≥ 2.14; a CUDA Graph took one layer at 1,024 tokens from 11.4 to 1.6 ms in development ([RENDIMIENTO.md](archive_v89/docs/RENDIMIENTO.md) §5d) |
 | Save and load | `asrn/nucleo.py` | `guardar`, `cargar`, `_cargar_pesos`, `_migrar_racha` | — | atomic write; safe load (`weights_only`); v83–v89 files load with the same numbers |
-| Tests | `pruebas/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 62 + 17 tests and 7 GPU checks |
+| Tests | `pruebas/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 62 + 18 tests and 7 GPU checks |
 
 **What the ablation shows, component by component.** The two branches of diagram 3.2 are two design
 responsibilities. The *where to copy* branch (learned hash tables, candidate windows, and scores with the exact suffix,

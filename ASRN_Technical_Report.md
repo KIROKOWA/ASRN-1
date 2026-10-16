@@ -1015,15 +1015,27 @@ assume normality).
 ### 6.8 Tests
 
 `pruebas/test_nucleo.py` holds 62 tests of the core (including bit-level equivalence with v85 and v87 and loading their
-checkpoints), `pruebas/test_estable.py` 17 tests of the stable layer and the package API (15 at the time of the stability
-review, plus the package API and command-line tests), and `pruebas/verificar_gpu.py` 7 GPU checks. In the stability
-review all core tests and the stable-layer tests passed on CPU. On the A100 [A100-Oct9] the core suite gave 59 passed,
-2 skipped and **1 failed**: `test_entrenar_aprende_a_copiar_y_reanuda` (copy loss 4.19 after 600 steps against a
-threshold of 1.5). It has failed on Colab with PyTorch 2.11 since run 5 (code `d9927a1bba79`), passed with PyTorch 2.11
-in runs 2–4 and passes on CPU with PyTorch 2.14; whether the cause is the code change, the version or the machine has not
-been isolated. The stable suite (14 tests at that time) had one failure of the test itself (it compared a GPU model on
-the CPU), since fixed. Of the 7 GPU checks, 6 pass (bf16 training, tiered checkpointing, FSDP with NCCL in one process,
-GPU = CPU to $6.1\cdot10^{-7}$, causality, generation = full sequence) and `torch.compile` is skipped on PyTorch < 2.14.
+checkpoints), `pruebas/test_estable.py` 18 tests of the stable layer and the package API (15 at the time of the
+stability review, plus the package API, command-line and English-alias tests), and `pruebas/verificar_gpu.py` 7 GPU
+checks. For release 1.0.0 both suites pass in full on CPU with PyTorch 2.14.1: 62 / 62 and 18 / 18. With PyTorch 2.11.0
+the core suite gives 60 passed and 2 skipped (the `torch.compile` tests, which need 2.14) and the stable suite 18 / 18.
+
+On the A100 [A100-Oct9] the core suite gave 59 passed, 2 skipped and 1 failed:
+`test_entrenar_aprende_a_copiar_y_reanuda` (copy loss 4.19 after 600 steps against a threshold of 1.5). It had failed on
+Colab with PyTorch 2.11 since run 5 (code `d9927a1bba79`) and passed with PyTorch 2.11 in runs 2–4. The test trains on
+the CPU, also on that machine, and the failure was reproduced off Colab with PyTorch 2.11 on 6 and 12 CPU threads (copy
+loss 4.19–4.20; the previous version of the test itself gives 4.199 on 12 threads, and the current one passes there).
+The cause is the initial copy plateau (loss ≈ ln 63 = 4.14): at the test's former learning rate of 3e-3, whether the
+model leaves it in 600 steps depends on the order of floating-point sums. With PyTorch 2.14.1 on 1 and 4 threads, model
+seed 6 also stayed on the plateau (4.22–4.23) and seed 4 ended at 0.83–0.91, while the other six seeds reached
+0.23–0.52; with PyTorch 2.11, 2 threads passed (0.24) and 6 threads with AVX2 kernels barely passed (1.19). More steps
+do not help (1,000 steps: seed 6 still at 4.28). The test now trains at 6e-3 with the same steps, batch, threshold and
+resume check; it leaves the plateau by step 250 in every case tried (22 runs, model seeds 0–7 on 4 threads and 0–3 on 12
+threads with PyTorch 2.14.1; seeds 0–3 on 12 threads, 0–3 on 6 threads with MKL set to AVX-512 and 0–1 on 12 threads
+with ATen and MKL set to AVX2 with PyTorch 2.11.0; final copy loss 0.118–0.159). The stable suite (14 tests at that
+time) had one failure of the test itself (it compared a GPU model on the CPU), since fixed. Of the 7 GPU checks, 6 pass
+(bf16 training, tiered checkpointing, FSDP with NCCL in one process, GPU = CPU to $6.1\cdot10^{-7}$, causality,
+generation = full sequence) and `torch.compile` is skipped on PyTorch < 2.14.
 
 ## 7. Ablation study and justification of components
 
@@ -1268,7 +1280,9 @@ The kernel proposals that address these limits, estimated from the code, are col
 - **Text quality against RWKV-7 is unresolved**: here ASRN 67.8 vs RWKV-7 72.4, not significant ($p=0.15$); in run 5,
   with another protocol and a reimplemented RWKV-7, RWKV-7 was best (47.87 vs 57.02).
 - **Robustness of copy learning.** 3 of 24 light ablation runs did not leave the plateau in 2,000 steps; 16×
-  generalization ranges from 43% to 97% by seed; and the core copy test fails on the A100 since run 5, unexplained.
+  generalization ranges from 43% to 97% by seed; and at a learning rate of 3e-3 the core copy test left the plateau or
+  not depending on the order of floating-point sums, which made it fail on the Colab machine (now trained at 6e-3;
+  Section 6.8).
 - **Speed.** Slower than attention and Mamba-2 for single layers below ~18–19k tokens; generation is the slowest
   measured (41 ms/token, most likely launch-bound; not profiled) and $O(t)$ per token (the $O(1)$ design is in Section
   10); memory per layer is about twice attention's.
@@ -1363,7 +1377,7 @@ execution ran from a ZIP without fingerprint.
 ```bash
 pip install .
 python pruebas/test_nucleo.py                  # 62 tests of the core (CPU; kernels in the Triton interpreter)
-python pruebas/test_estable.py                 # 17 tests of the stable layer and the package API
+python pruebas/test_estable.py                 # 18 tests of the stable layer and the package API
 python pruebas/verificar_gpu.py                # 7 GPU checks (on a GPU)
 python experimentos/banco_asrn.py costo latencia escritura            # exact cost, CPU latency, CPU generation
 TRITON_INTERPRET=1 python experimentos/banco_asrn.py costo_kernel     # saved bytes with the Triton kernel

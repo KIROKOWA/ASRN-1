@@ -354,14 +354,17 @@ python -m asrn --datos tokens.bin --reanudar modelo.pt --guardar modelo.pt --pas
 ```bash
 python pruebas/test_nucleo.py          # 62 tests of the core, incl. loading v85/v87 checkpoints (a few minutes on CPU)
 python pruebas/test_nucleo.py fsdp     # only the tests whose name contains "fsdp"
-python pruebas/test_estable.py         # 17 tests of the stable layer and the package API
+python pruebas/test_estable.py         # 18 tests of the stable layer, the package API and the English aliases
 python pruebas/verificar_gpu.py        # 7 GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile,
                                        #   GPU = CPU, causality, step-by-step generation = full sequence
 ```
 
 The core tests cover equality with v85 and v87, gradient checkpointing, meta-device construction, FSDP2 with two CPU
 processes, causality and edge cases. The compatibility tests load `archive_v89/versiones_anteriores/`. On CPU, the
-Triton kernels run in the interpreter.
+Triton kernels run in the interpreter. For 1.0.0 both suites pass in full on CPU with PyTorch 2.14.1: 62 / 62 and
+18 / 18. With PyTorch 2.11.0, 60 core tests pass and the two `torch.compile` tests are skipped (they need 2.14); on that
+version, Triton 3.6 runs the kernel tests in its interpreter only with NumPy < 2.4. See the [release
+notes](RELEASE_NOTES.md#verification).
 
 ## Reproducing the benchmark
 
@@ -399,7 +402,7 @@ asrn/                     the package (pip install .)
 ├── estable.py            CapaASRNEstable, Protecciones, convertir(), RecorteDinamico
 └── nucleo.py             the v89 core: CapaASRN and its Triton kernels (incl. the ESTABLE mode), BloqueLocal,
                           ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir, guardar/cargar, FSDP, CLI
-pruebas/                  test_nucleo.py (62 tests), test_estable.py (17 tests), verificar_gpu.py (7 GPU checks)
+pruebas/                  test_nucleo.py (62 tests), test_estable.py (18 tests), verificar_gpu.py (7 GPU checks)
 experimentos/             the benchmark: banco_a100.ipynb (Colab A100), banco_asrn.py (CPU and A100 profiles),
                           banco_gpu.py, banco_modelos.py, modelos_oficiales.py (Transformer++, Mamba-2, RWKV-7),
                           rivales_lineales.py (reimplementations), pruebas_gpu_a100.ipynb, fuentes/ (notebook builders)
@@ -438,9 +441,11 @@ pyproject.toml            package metadata; requirements.txt, LICENSE
 - **Inductive bias.** ASRN receives token ids and has exact matching built in. The MQAR variant used here is at
   ceiling for ASRN.
 - **Robustness of copy learning.** Generalization to 16× the training length ranges from 43% to 97% depending on the
-  seed. 3 of 24 light ablation runs did not leave the initial plateau within 2,000 steps. One core test
-  (`test_entrenar_aprende_a_copiar_y_reanuda`) fails on the A100 with PyTorch 2.11 since development run 5, although it
-  passes on CPU with PyTorch 2.14. The cause is not yet understood.
+  seed. 3 of 24 light ablation runs did not leave the initial plateau within 2,000 steps. The same sensitivity made one
+  core test (`test_entrenar_aprende_a_copiar_y_reanuda`) fail on the Colab A100 machine during development: at a
+  learning rate of 3e-3, whether a small model leaves the plateau in 600 steps depends on the order of floating-point
+  sums (thread count, MKL instruction set, PyTorch version). The test now trains at 6e-3, which left the plateau in
+  every seed, thread count and PyTorch version tried; the plateau itself remains a property of copy learning.
 - **Speed and memory.** There is a ~12 ms floor per layer on short inputs. The layer uses about twice attention's memory
   per token. Generation is the slowest of the four models and O(t) per token; O(1)-time generation is on the roadmap.
 - **Regulation mechanisms on natural text.** The gate, the clock and the Hawkes and streak signals are non-intrusive on

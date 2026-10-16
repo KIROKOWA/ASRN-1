@@ -1066,18 +1066,30 @@ normalidad).
 
 ### 6.8 Pruebas
 
-`pruebas/test_nucleo.py` tiene 62 pruebas del núcleo (incluida la equivalencia bit a bit con v85 y v87 y la carga de
-sus archivos guardados), `pruebas/test_estable.py` 17 pruebas de la capa estable y de la API del paquete (15 en el
-momento de la revisión de estabilidad, más las pruebas de la API del paquete y de la línea de comandos), y
-`pruebas/verificar_gpu.py` 7 verificaciones de GPU. En la revisión de estabilidad, todas las pruebas del núcleo y las de
-la capa estable pasaron en CPU. En la A100 [A100-Oct9], la batería del núcleo dio 59 pasan, 2 saltadas y **1 falla**:
-`test_entrenar_aprende_a_copiar_y_reanuda` (pérdida de copia 4.19 después de 600 pasos contra un umbral de 1.5). Falla
-en Colab con PyTorch 2.11 desde la corrida 5 (código `d9927a1bba79`), pasó con PyTorch 2.11 en las corridas 2–4 y pasa
-en CPU con PyTorch 2.14; no se ha aislado si la causa es el cambio de código, la versión o la máquina. La batería de la
-capa estable (14 pruebas en ese momento) tuvo una falla de la prueba misma (comparaba un modelo de GPU en la CPU), ya
-corregida. De las 7 verificaciones de GPU, 6 pasan (entrenamiento en bf16, checkpoint por niveles, FSDP con NCCL en un
-proceso, GPU = CPU hasta $6.1\cdot10^{-7}$, causalidad, generación = secuencia entera) y `torch.compile` se salta con
-PyTorch < 2.14.
+`pruebas/test_nucleo.py` tiene 62 pruebas del núcleo (incluida la equivalencia bit a bit con v85 y v87 y la carga de sus
+archivos guardados), `pruebas/test_estable.py` 18 pruebas de la capa estable y de la API del paquete (15 en el momento
+de la revisión de estabilidad, más las pruebas de la API del paquete, de la línea de comandos y de los alias en inglés),
+y `pruebas/verificar_gpu.py` 7 verificaciones de GPU. En el lanzamiento 1.0.0 las dos baterías pasan completas en CPU
+con PyTorch 2.14.1: 62 / 62 y 18 / 18. Con PyTorch 2.11.0 la del núcleo da 60 pasan y 2 saltadas (las de
+`torch.compile`, que necesitan 2.14) y la de la capa estable 18 / 18.
+
+En la A100 [A100-Oct9], la batería del núcleo dio 59 pasan, 2 saltadas y 1 falla:
+`test_entrenar_aprende_a_copiar_y_reanuda` (pérdida de copia 4.19 después de 600 pasos contra un umbral de 1.5). Fallaba
+en Colab con PyTorch 2.11 desde la corrida 5 (código `d9927a1bba79`) y pasó con PyTorch 2.11 en las corridas 2–4. La
+prueba entrena en la CPU, también en esa máquina, y la falla se reprodujo fuera de Colab con PyTorch 2.11 con 6 y 12
+hilos de CPU (pérdida de copia 4.19–4.20; la versión anterior de la prueba misma da 4.199 con 12 hilos, y la actual pasa
+ahí). La causa es la meseta inicial de la copia (pérdida ≈ ln 63 = 4.14): con la tasa de aprendizaje anterior de la
+prueba, 3e-3, que el modelo salga de ella en 600 pasos depende del orden de las sumas en coma flotante. Con PyTorch
+2.14.1 y 1 o 4 hilos, la semilla 6 del modelo también se quedó en la meseta (4.22–4.23) y la semilla 4 terminó en
+0.83–0.91, mientras que las otras seis semillas llegaron a 0.23–0.52; con PyTorch 2.11, 2 hilos pasaron (0.24) y 6 hilos
+con kernels AVX2 pasaron por poco (1.19). Más pasos no ayudan (con 1 000 pasos la semilla 6 sigue en 4.28). La prueba
+ahora entrena con 6e-3 con los mismos pasos, lote, umbral y comprobación de reanudación; sale de la meseta antes del
+paso 250 en todos los casos probados (22 corridas, semillas del modelo 0–7 con 4 hilos y 0–3 con 12 hilos con PyTorch
+2.14.1; semillas 0–3 con 12 hilos, 0–3 con 6 hilos con MKL en AVX-512 y 0–1 con 12 hilos con ATen y MKL en AVX2 con
+PyTorch 2.11.0; pérdida de copia final 0.118–0.159). La batería de la capa estable (14 pruebas en ese momento) tuvo una
+falla de la prueba misma (comparaba un modelo de GPU en la CPU), ya corregida. De las 7 verificaciones de GPU, 6 pasan
+(entrenamiento en bf16, checkpoint por niveles, FSDP con NCCL en un proceso, GPU = CPU hasta $6.1\cdot10^{-7}$,
+causalidad, generación = secuencia entera) y `torch.compile` se salta con PyTorch < 2.14.
 
 ## 7. Estudio de ablación y justificación de los componentes
 
@@ -1332,8 +1344,9 @@ Las propuestas para el kernel que atacan estos límites, estimadas a partir del 
 - **La calidad en texto frente a RWKV-7 no está resuelta**: aquí ASRN 67.8 contra RWKV-7 72.4, no significativo
   ($p=0.15$); en la corrida 5, con otro protocolo y un RWKV-7 reimplementado, RWKV-7 fue el mejor (47.87 contra 57.02).
 - **Robustez del aprendizaje de la copia.** 3 de 24 corridas livianas de la ablación no salieron de la meseta en 2 000
-  pasos; la generalización con 16× va de 43% a 97% según la semilla; y la prueba de copia del núcleo falla en la A100
-  desde la corrida 5, sin explicación.
+  pasos; la generalización con 16× va de 43% a 97% según la semilla; y con una tasa de aprendizaje de 3e-3 la prueba de
+  copia del núcleo salía o no de la meseta según el orden de las sumas en coma flotante, lo que la hacía fallar en la
+  máquina de Colab (ahora entrena con 6e-3; sección 6.8).
 - **Velocidad.** Más lenta que la atención y que Mamba-2 en capas solas por debajo de ~18–19k piezas; la generación es
   la más lenta de las medidas (41 ms/pieza, muy probablemente limitada por los lanzamientos; no se perfiló) y $O(t)$ por
   pieza (el diseño $O(1)$ está en la sección 10); la memoria por capa es cerca del doble de la de la atención.
@@ -1434,7 +1447,7 @@ aparte. Entornos medidos: CPU con 4 hilos y PyTorch 2.14.1; A100-SXM4-80GB con P
 ```bash
 pip install .
 python pruebas/test_nucleo.py                  # 62 pruebas del núcleo (CPU; kernels en el intérprete de Triton)
-python pruebas/test_estable.py                 # 17 pruebas de la capa estable y de la API del paquete
+python pruebas/test_estable.py                 # 18 pruebas de la capa estable y de la API del paquete
 python pruebas/verificar_gpu.py                # 7 verificaciones de GPU (en una GPU)
 python experimentos/banco_asrn.py costo latencia escritura            # costo exacto, latencia en CPU, generación en CPU
 TRITON_INTERPRET=1 python experimentos/banco_asrn.py costo_kernel     # bytes guardados con el kernel Triton

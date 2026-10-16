@@ -363,14 +363,17 @@ python -m asrn --datos piezas.bin --reanudar modelo.pt --guardar modelo.pt --pas
 ```bash
 python pruebas/test_nucleo.py          # 62 pruebas del núcleo, incluida la carga de modelos de v85/v87 (minutos en CPU)
 python pruebas/test_nucleo.py fsdp     # solo las pruebas cuyo nombre contiene "fsdp"
-python pruebas/test_estable.py         # 17 pruebas de la capa estable y de la API del paquete
+python pruebas/test_estable.py         # 18 pruebas de la capa estable, la API del paquete y los alias en inglés
 python pruebas/verificar_gpu.py        # 7 comprobaciones en GPU: bf16, memoria con checkpoint, FSDP con NCCL,
                                        #   torch.compile, GPU = CPU, causalidad, escribir paso a paso = texto entero
 ```
 
 Las pruebas del núcleo cubren la igualdad con v85 y v87, el checkpoint de gradientes, la construcción en el dispositivo
 `meta`, FSDP2 con dos procesos en CPU, la causalidad y los casos límite. Las pruebas de compatibilidad cargan
-`archive_v89/versiones_anteriores/`. En CPU, los kernels Triton corren en el intérprete.
+`archive_v89/versiones_anteriores/`. En CPU, los kernels Triton corren en el intérprete. En 1.0.0 las dos baterías pasan
+completas en CPU con PyTorch 2.14.1: 62 / 62 y 18 / 18. Con PyTorch 2.11.0 pasan 60 pruebas del núcleo y se saltan las
+dos de `torch.compile` (necesitan 2.14); con esa versión, Triton 3.6 corre las pruebas de los kernels en su intérprete
+solo con NumPy < 2.4. Ver las [notas de la versión](RELEASE_NOTES_es.md#verificación).
 
 ## Reproducir el banco
 
@@ -408,7 +411,7 @@ asrn/                     el paquete (pip install .)
 ├── estable.py            CapaASRNEstable, Protecciones, convertir(), RecorteDinamico
 └── nucleo.py             el núcleo de v89: CapaASRN y sus kernels Triton (incluido el modo ESTABLE), BloqueLocal,
                           ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir, guardar/cargar, FSDP, CLI
-pruebas/                  test_nucleo.py (62 pruebas), test_estable.py (17 pruebas), verificar_gpu.py (7 comprobaciones)
+pruebas/                  test_nucleo.py (62 pruebas), test_estable.py (18 pruebas), verificar_gpu.py (7 comprobaciones)
 experimentos/             el banco: banco_a100.ipynb (A100 en Colab), banco_asrn.py (perfiles cpu y a100),
                           banco_gpu.py, banco_modelos.py, modelos_oficiales.py (Transformer++, Mamba-2, RWKV-7),
                           rivales_lineales.py (reimplementaciones), pruebas_gpu_a100.ipynb, fuentes/ (arman los cuadernos)
@@ -448,9 +451,12 @@ pyproject.toml            metadatos del paquete; requirements.txt, LICENSE
 - **Sesgo inductivo.** ASRN recibe los números de pieza y trae incorporada la coincidencia exacta. La variante de MQAR
   usada aquí está en el techo para ASRN.
 - **Robustez del aprendizaje de la copia.** La generalización con 16 veces el largo de entrenamiento va de 43% a 97%
-  según la semilla. 3 de 24 corridas livianas de la ablación no salieron de la meseta inicial en 2 000 pasos. Una prueba
-  del núcleo (`test_entrenar_aprende_a_copiar_y_reanuda`) falla en la A100 con PyTorch 2.11 desde la quinta corrida
-  del desarrollo, aunque pasa en CPU con PyTorch 2.14. Todavía no se entiende la causa.
+  según la semilla. 3 de 24 corridas livianas de la ablación no salieron de la meseta inicial en 2 000 pasos. La misma
+  sensibilidad hizo fallar una prueba del núcleo (`test_entrenar_aprende_a_copiar_y_reanuda`) en la máquina de la A100
+  de Colab durante el desarrollo: con una tasa de aprendizaje de 3e-3, que un modelo chico salga de la meseta en 600
+  pasos depende del orden de las sumas en coma flotante (número de hilos, instrucciones de MKL, versión de PyTorch). La
+  prueba ahora entrena con 6e-3, que salió de la meseta en todas las semillas, hilos y versiones de PyTorch probados; la
+  meseta en sí sigue siendo una propiedad del aprendizaje de la copia.
 - **Velocidad y memoria.** Hay un piso de ~12 ms por capa con textos cortos. La capa usa cerca del doble de memoria por
   pieza que la atención. La escritura es la más lenta de los cuatro modelos y es O(t) por pieza; la escritura en tiempo
   O(1) está en la hoja de ruta.

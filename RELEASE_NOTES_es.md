@@ -23,7 +23,11 @@ v89 y el registro de velocidad).
 ## Lo principal
 
 - **Un paquete instalable.** `pip install .` da `import asrn` (versión `1.0.0`), `python -m asrn` y el comando
-  `asrn-train`. Python ≥ 3.11, PyTorch ≥ 2.9, NumPy.
+  `asrn-train`. Python ≥ 3.11, PyTorch ≥ 2.9, NumPy. Los alias en inglés (`asrn.ASRNLayer`, `asrn.ASRNModel`,
+  `asrn.create_model`, `asrn.train`, `asrn.generate`, `asrn.load`, …) nombran los mismos objetos que la API en español.
+- **La batería completa de pruebas pasa.** En CPU con PyTorch 2.14.1, 62 / 62 pruebas del núcleo (incluida la igualdad
+  bit a bit con v85 y v87) y 18 / 18 pruebas de la capa estable y de la API del paquete. Con PyTorch 2.11.0 se saltan
+  las dos pruebas de `torch.compile` y pasan las demás (ver [Verificación](#verificación)).
 - **La capa estable es la de por omisión.** `asrn.crear_modelo`, `asrn.crear_desde_config` y `asrn.cargar` devuelven
   modelos cuyas capas ASRN son `CapaASRNEstable` con el grupo A de protecciones. Tienen los mismos parámetros que la capa
   de v89 y dan los mismos números salvo el redondeo (1.3·10⁻⁷ en los logits). Los modelos guardados cargan en las dos
@@ -73,10 +77,10 @@ v89 y el registro de velocidad).
 |---|---|
 | `asrn/nucleo.py` | El núcleo: lo que antes era `asrn_v89.py`. Trae `CapaASRN` y sus kernels Triton (con el modo `ESTABLE`), `BloqueLocal`, `ModeloASRN`, `ConfigASRN` / `TALLAS` / `para_parametros`, `entrenar`, `evaluar`, `escribir`, `guardar` / `cargar`, FSDP (`repartir_fsdp`, `materializar`), `compilar_partes`, `PasoGrafado` y la línea de comandos |
 | `asrn/estable.py` | Lo que antes era `asrn_estable.py`: `CapaASRNEstable`, `Protecciones`, `_ProyeccionIEEE`, `_TiempoRelativo`, `convertir()`, `RecorteDinamico` |
-| `asrn/__init__.py` | La API pública (capa estable por omisión); `__version__ = '1.0.0'` |
+| `asrn/__init__.py` | La API pública (capa estable por omisión), con alias en inglés de los mismos objetos (`ASRNLayer`, `ASRNCoreLayer`, `ASRNModel`, `ASRNConfig`, `LocalBlock`, `Protections`, `DynamicClip`, `create_model`, `create_from_config`, `convert`, `train`, `evaluate`, `generate`, `save`, `load`); `__version__ = '1.0.0'` |
 | `asrn/__main__.py` | `python -m asrn` y el comando `asrn-train`: la línea de comandos del núcleo con la capa estable |
 | `pyproject.toml`, `requirements.txt` | `pip install .`; Python ≥ 3.11, `torch>=2.9`, `numpy`; extra `[bench]` |
-| `pruebas/` | `test_nucleo.py` (62 pruebas del núcleo, con la igualdad con v85/v87 y la carga de sus archivos), `test_estable.py` (17 pruebas de la capa estable y de la API del paquete), `verificar_gpu.py` (7 comprobaciones en GPU) |
+| `pruebas/` | `test_nucleo.py` (62 pruebas del núcleo, con la igualdad con v85/v87 y la carga de sus archivos), `test_estable.py` (18 pruebas de la capa estable, la API del paquete y los alias en inglés), `verificar_gpu.py` (7 comprobaciones en GPU) |
 | `experimentos/` | El banco de pruebas: `banco_a100.ipynb` (cuaderno de Colab para la A100), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (los rivales), `rivales_lineales.py` (reimplementaciones de respaldo), `pruebas_gpu_a100.ipynb`, `fuentes/` (los programas que arman los cuadernos) |
 | `resultados/` | `banco_a100/` (ejecuciones en la A100 del 9 y el 11 de octubre de 2026: `resultados.json`, `RESUMEN.md`, gráficas) y `banco_cpu/` (costo exacto, latencia y escritura en CPU, copia a escala chica) |
 | `entrenar_100m/` | Un kit listo para correr que entrena un ASRN de 103.5 M de parámetros con FineWeb en Colab, con `import asrn`; su primera corrida está en la [hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11) |
@@ -313,6 +317,7 @@ del reloj de 32 bits y su detención, la cancelación en el puntaje, β sin tech
 | `test_convertir_guardar_cargar` en la A100 | Fallaba: el modelo cargado iba a la GPU y se comparaba en la CPU (un error de la prueba, no de la biblioteca) | La prueba carga en `'cpu'` |
 | La proyección del reloj de la capa estable podía pasar por TF32 (primera ejecución en la A100) | La protección era más débil de lo previsto en GPU | `_ProyeccionIEEE` (segunda ejecución: 1.2·10⁻¹⁰) |
 | El 3.55·10⁻⁶ constante de la capa estable con el reloj corrido no tenía una causa confirmada | Se podía confundir con una deriva del reloj | Las pruebas numéricas corren ahora sin TF32. La segunda ejecución dio 5.5·10⁻⁸, constante, lo que confirma que era TF32 en las multiplicaciones que siguen al término de tiempo |
+| `test_entrenar_aprende_a_copiar_y_reanuda` en la máquina de la A100 de Colab (PyTorch 2.11) | Falló desde la quinta corrida en GPU (código del núcleo `d9927a1bba79`; con 2.11 pasó en las corridas 2 a 4): pérdida de copia 4.19 tras 600 pasos, con un umbral de 1.5. La prueba entrena en la CPU, y con su tasa de aprendizaje de 3e-3, salir de la meseta inicial de la copia (ln 63 ≈ 4.14) en 600 pasos dependía del orden de las sumas en coma flotante (número de hilos, instrucciones de MKL, versión de PyTorch). Se reprodujo fuera de Colab con PyTorch 2.11 con 6 y 12 hilos de CPU (4.19–4.20); con 2.14.1, la semilla 6 del modelo también se quedó en la meseta (4.22–4.23), incluso con 1 000 pasos (4.28) | La prueba entrena con 6e-3, con los mismos pasos, lote, umbral y comprobación de reanudación. Salió de la meseta antes del paso 250 en todos los casos probados: 22 corridas, semillas del modelo 0–7 con 4 hilos y 0–3 con 12 hilos con PyTorch 2.14.1; semillas 0–3 con 12 hilos, 0–3 con 6 hilos con MKL en AVX-512 y 0–1 con 12 hilos con ATen y MKL en AVX2 con PyTorch 2.11.0; pérdida de copia final 0.118–0.159 |
 
 **Ya corregidos durante el ciclo de v89 (forman parte del núcleo en 1.0):**
 - NumPy es ahora una dependencia declarada, necesaria para guardar con el modelo repartido. La versión mínima de
@@ -398,15 +403,16 @@ inválido en CPU y un error interno de Triton en una A100 con 2.11. `entrenar()`
 sin compilar. Todas las cifras de la A100 en `resultados/banco_a100/` son sin compilar. Las velocidades compiladas del
 ciclo de v89 son de la capa del núcleo; compilar la capa estable no se ha medido.
 
-**`test_entrenar_aprende_a_copiar_y_reanuda` falla en una A100 de Colab con PyTorch 2.11.**
-- La pérdida de copia queda en 4.19 tras 600 pasos, con un umbral de 1.5.
-- Falla desde la quinta corrida en GPU (código del núcleo `d9927a1bba79`). Pasó con PyTorch 2.11 en las corridas 2 a 4
-  y pasa en CPU con 2.14.
-- No está aislado si la causa es el cambio de código, la versión o la máquina. Puede estar relacionada con la meseta
-  de la copia (pérdida ≈ ln 63 = 4.14), pero no se comprobó.
-- Hasta entenderla, no se puede presentar el aprendizaje de la copia como robusto. En la ablación, 3 de 24 corridas
-  livianas no salieron de la meseta en 2 000 pasos, y la exactitud de la copia con 16 veces el largo entrenado va de 43%
-  a 97% según la semilla.
+**El aprendizaje de la copia empieza en una meseta.** Un modelo se queda primero en la pérdida de copia de ln 63 ≈ 4.14
+y sale de ella en un paso que depende de la semilla, de la tasa de aprendizaje y hasta del orden de las sumas en coma
+flotante. En la ablación, 3 de 24 corridas livianas no salieron de ella en 2 000 pasos, y la exactitud de la copia con
+16 veces el largo entrenado va de 43% a 97% según la semilla. La misma sensibilidad hizo fallar la prueba de copia del
+núcleo en la máquina de Colab (ver Problemas resueltos).
+
+**Las pruebas de los kernels en CPU con Triton 3.6 necesitan NumPy < 2.4.** En CPU, las pruebas corren los kernels
+Triton en el intérprete de Triton. El intérprete de Triton 3.6 (el que va con PyTorch 2.11) convierte arreglos de un
+elemento en enteros de Python, y NumPy 2.4 convirtió eso en un error, así que ahí fallan tres pruebas de kernels con
+NumPy ≥ 2.4. Triton 3.8 (PyTorch 2.14) y las corridas en GPU no están afectados.
 
 **Notas de método del banco.** Describen qué se midió:
 - **Escritura del Transformer++.** Su tiempo y su memoria del prefijo incluyen un artefacto del banco: el envoltorio
@@ -519,15 +525,19 @@ con FineWeb, y el reparto con FSDP2 (`repartir_fsdp`), cubierto por una prueba d
 | Dónde | Qué | Resultado |
 |---|---|---|
 | CPU (4 núcleos, Python 3.13, PyTorch 2.14.1, Triton 3.8 en modo intérprete), desde una copia limpia del commit del lanzamiento, 15 de octubre de 2026 | `python pruebas/test_nucleo.py`; `python pruebas/test_estable.py` | Pasan **62 / 62** (~4.5 min) y **17 / 17** (~50 s) |
+| CPU (4 núcleos, Python 3.13, PyTorch 2.14.1, Triton 3.8, NumPy 2.5.3), 16 de octubre de 2026, después del arreglo de la prueba de copia y de los alias en inglés | `python pruebas/test_nucleo.py`; `python pruebas/test_estable.py` | Pasan **62 / 62** (~3 min) y **18 / 18** (~40 s) |
+| La misma CPU, PyTorch 2.11.0 (la versión de las corridas en Colab), Triton 3.6, NumPy 2.3.5, 16 de octubre de 2026 | Las mismas dos baterías | 60 pasan y 2 se saltan (`torch.compile`, necesita 2.14); pasan **18 / 18**. Con NumPy ≥ 2.4, el intérprete de Triton 3.6 falla en las tres pruebas de kernel contra PyTorch (`TypeError: only 0-dimensional arrays can be converted to Python scalars`), un problema de Triton que Triton 3.8 no tiene |
+| La misma CPU, PyTorch 2.11.0 y 2.14.1, 12 hilos (`torch.set_num_threads(12)`), 16 de octubre de 2026 | `test_entrenar_aprende_a_copiar_y_reanuda` | Pasa en las dos. La versión anterior de la prueba (lr 3e-3) falla en 2.11 con pérdida de copia 4.199, la cifra vista en Colab |
 | Un entorno virtual nuevo (Python 3.13, PyTorch 2.14.1), 15 de octubre de 2026 | `pip install .` (sin aislamiento de compilación y sin resolver dependencias) | Instala `asrn 1.0.0` y el comando `asrn-train` |
 | CPU, PyTorch 2.14.1 | Costo exacto (FLOPs, bytes guardados), latencia, escritura, copia a escala chica; sondas del reloj, la fuga, el corrimiento y los gradientes | `resultados/banco_cpu/`, `archive_v89/sondas/` |
 | NVIDIA A100-SXM4-80GB (Colab; PyTorch 2.11.0+cu130, CUDA 13.0, Python 3.13; `mamba_ssm` 2.3.2.post1, `flash-linear-attention` 0.5.2; sin compilar), ejecuciones del 9 y el 11 de octubre de 2026 (huella del código `176cfe250773`) | Estabilidad en la GPU, capa sola, modelo de ~50 M, escritura, copia, MQAR, WikiText-103, ablación | `resultados/banco_a100/` |
-| La misma A100, con los nombres de antes de 1.0 | `test_asrn_v89.py` (ahora `test_nucleo.py`) | 59 pasan, 2 se saltan (`torch.compile`, necesita 2.14), 1 falla (`test_entrenar_aprende_a_copiar_y_reanuda`, ver arriba) |
+| La misma A100, con los nombres de antes de 1.0 | `test_asrn_v89.py` (ahora `test_nucleo.py`) | 59 pasan, 2 se saltan (`torch.compile`, necesita 2.14), 1 falla (`test_entrenar_aprende_a_copiar_y_reanuda`; causa encontrada y corregida después, ver Problemas resueltos) |
 | La misma A100, con los nombres de antes de 1.0 | `test_asrn_estable.py` (14 pruebas en ese momento) | 13 pasan y 1 falló por un error de la prueba misma (dispositivo), ya corregido |
 | La misma A100 | Las 7 comprobaciones de `verificar_gpu_v89.py` (ahora `verificar_gpu.py`) | 6 pasan y `torch.compile` se salta: entrenamiento en bf16 de un modelo de 30 M (pérdida 9.806 → 0.203); checkpoint por niveles 2 009 / 1 708 / 1 099 MB; FSDP con NCCL en un proceso igual que sin repartir; GPU = CPU (diferencia máxima 6.1·10⁻⁷, gradiente 4.4·10⁻⁷ relativa); causalidad (1.8·10⁻⁷); escritura paso a paso = texto entero (2.3·10⁻⁷) |
 
-**Todavía no corrieron en una GPU:** los archivos de prueba renombrados, incluidas las dos pruebas nuevas del paquete
-(la API y la línea de comandos del paquete).
+**Todavía no corrieron en una máquina con GPU:** los archivos de prueba renombrados, incluidas las tres pruebas nuevas
+del paquete (la API, la línea de comandos del paquete y los alias en inglés) y la prueba de copia con su nueva tasa de
+aprendizaje.
 
 Las pruebas necesitan el repositorio completo: las de compatibilidad importan v85 y v87 de
 `archive_v89/versiones_anteriores/`. Para reproducir el banco de la A100, corre `experimentos/banco_a100.ipynb` en

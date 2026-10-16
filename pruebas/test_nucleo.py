@@ -782,7 +782,10 @@ def test_entrenar_aprende_a_copiar_y_reanuda():
     with tempfile.TemporaryDirectory() as d:
         arch = os.path.join(d, 'modelo.pt')
         m = v89.crear_modelo(V, d=64, n_capas=2, semilla=0, chunk=16)
-        v89.entrenar(m, datos, validacion=val, largo=L + 1, lote=16, pasos=600, lr=3e-3, evaluar_cada=300,
+        # lr 6e-3 y no 3e-3: con 3e-3 la salida de la meseta inicial (log 63) dependia del orden de las sumas (numero de
+        # hilos, instrucciones de MKL, version de PyTorch) y en algunas maquinas no llegaba en 600 pasos (4.19 > 1.5).
+        # Con 6e-3 sale antes del paso 250 en todas las semillas, hilos y versiones probadas, con el mismo costo
+        v89.entrenar(m, datos, validacion=val, largo=L + 1, lote=16, pasos=600, lr=6e-3, evaluar_cada=300,
                      guardar_en=arch, guardar_cada=300, registrar_cada=100, registro=lambda *_: None)
         # la convolucion solo ve 4 piezas atras: la segunda mitad (32 atras) solo se acierta si ASRN copia.
         # sin copiar cuesta log(63) = 4.14
