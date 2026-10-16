@@ -64,10 +64,11 @@ v89 y el registro de velocidad).
   posición evaluada pide copiar, el núcleo de recuperación basta por sí solo, y sin la capa ASRN las dos tareas quedan
   en el azar. Ahí los mecanismos de regulación no interfieren: con ellos ASRN llega a 99.9% y 98.5%, y quitarlos de a
   uno deja la exactitud de las corridas que aprendieron dentro de la variación entre semillas. Su papel activo se valida
-  en un experimento sintético controlado de citas de largo acotado, donde, sin supervisión explícita, bajan la racha de
-  repetición máxima al escribir libremente de 63 a 10–12 piezas con la misma pérdida de validación. Mezclar las tablas
-  por log-suma-exp (`mezcla_lse`) es una candidata, no adoptada en 1.0.
-  Ver [Problemas conocidos y limitaciones](#problemas-conocidos-y-limitaciones).
+  en un experimento sintético controlado de citas de largo acotado corrido con la capa de 1.0 (3 semillas), donde, sin
+  supervisión explícita, mantienen la racha de repetición escrita más larga en 10 piezas, como en el texto real, contra
+  21–27 cuando se quitan las señales de Hawkes y de racha o las señales de la puerta. Mezclar las tablas por
+  log-suma-exp (`mezcla_lse`) es una candidata, no adoptada en 1.0. Ver [Problemas conocidos y
+  limitaciones](#problemas-conocidos-y-limitaciones).
 
 ---
 
@@ -474,15 +475,20 @@ copia al escribir libremente. La ablación corrió en la A100 con 3 semillas.
   4× los pares son 98.51% la base, 98.88% sin la puerta (`sin_puerta`), 98.49% con la puerta pero sin sus señales
   (`puerta_sin_senales`), 99.25% sin el reloj (`sin_reloj`) y 97.81% sin Hawkes ni la racha (`sin_hawkes_racha`).
 - **Mecanismos de regulación: validados al escribir libremente, en condiciones controladas.** En el experimento
-  sintético controlado de citas de largo acotado de v86–v87 (whitepaper §4 y §6: piezas al azar con citas de 6 a 12
-  piezas de vez en cuando; d = 64, 2 capas, semillas 0 y 1), el reloj, Hawkes y la racha con una respuesta no monótona
-  de la puerta, que llegaron juntos en v86 y se evalúan juntos contra v85, aprenden solo con la pérdida del modelo de
-  lenguaje, sin supervisión explícita, un "acantilado": un empujón a copiar cuando empieza una cita y un freno fuerte
-  pasado el largo máximo de cita de los datos. Así frenan el *aliasing de estado* (sin la racha, una cita de 5 piezas y
-  una de 50 son el mismo estado). Con el muestreo por defecto, la racha escrita más larga baja de 63 piezas (v85) a 12
-  (v86) y a 10–11 (v87), contra 10 del texto real, con la misma pérdida de validación. Una respuesta monótona no
-  frenaba. Límite conocido: el *arranque* de una cita no está calibrado por debajo de T = 1 (fracción citada
-  20.5–23.4%, contra 15.6% del texto real).
+  sintético controlado de citas de largo acotado (`benchmarks/experimento_citas.py`: piezas al azar con citas de 6 a 12
+  piezas de vez en cuando; d = 64, 2 capas, 6 000 pasos, semillas 0–2; [resultados](../results/citas/RESUMEN.md)), la
+  capa completa de 1.0 se compara con la misma capa sin las señales de Hawkes y de racha (`sin_hawkes_racha`), con una
+  puerta que solo ve el estado oculto (`puerta_sin_senales`) y sin puerta (`sin_puerta`). Solo con la pérdida del
+  modelo de lenguaje, sin supervisión explícita, la puerta de la capa completa aprende un "acantilado": un empujón a
+  copiar cuando empieza una cita (+0.6 a +0.8 con una racha de una pieza) y un freno fuerte cuando la racha supera las
+  citas de los datos (−7.7 a −9.2 desde 12 piezas). Así frena el *aliasing de estado* (sin la racha, una cita de 5
+  piezas y una de 50 son el mismo estado). Con el muestreo por omisión (T = 0.8, top-k 40), la racha escrita más larga
+  es de 10 piezas (texto real: 10) contra 21, 27 y 23 en las tres variantes, y las rachas de más de 9 piezas son el 0.3%
+  de todas (texto real: 0.9%) contra 7.2%, 9.3% y 11.8%. Quitar solo las señales de Hawkes y de racha casi no cambia la
+  pérdida de validación (3.703–3.706 contra 3.707–3.708); las variantes sin las señales de la puerta o sin puerta
+  pierden 0.03–0.05. Límites conocidos: cuán seguido empieza una cita no está calibrado (fracción citada 20.9% con
+  T = 0.8 y 9.3% con T = 1, contra 15.6% del texto real), en este experimento no se quitó el reloj, y es una sola tarea
+  sintética con d = 64.
 - **Refinamientos de la recuperación: no se pueden separar en estas tareas saturadas.** El sufijo exacto (`sin_sufijo`,
   MQAR 99.26%), la confirmación (`sin_confirmacion`, 99.57%) y el número de tablas refinan la recuperación; su aporte
   individual no se puede separar en copia y MQAR. `dos_tablas` (1 + 1 tablas) aprendió la copia en 1 de 3 semillas, lo

@@ -178,13 +178,19 @@ pieza, una a la vez, en copia y MQAR, con 3 semillas.
    livianas no salieron de la meseta en 2 000 pasos (una sin la puerta, una sin el reloj y una sin el sufijo), y con 3
    semillas una sola falla no distingue una variante de la base.
 3. **Su papel activo se valida en escritura libre, en condiciones controladas.** En un experimento sintético
-   controlado con citas de largo acotado (v86–v87: piezas al azar con citas de 6 a 12 piezas de vez en cuando, 2
-   semillas), la puerta aprendió, solo con la pérdida del modelo de lenguaje y sin supervisión explícita, a empujar la
-   copia cuando empieza una cita y a cerrarse con fuerza pasado el largo máximo de cita de los datos. Así frena el
-   *aliasing de estado*: sin la racha, una cita de 5 piezas y una de 50 son el mismo estado. Con el muestreo por
-   defecto, la racha de repetición escrita más larga bajó de 63 piezas (v85) a 12 (v86) y a 10–11 (v87), contra 10 del
-   texto real, con la misma pérdida de validación. Una respuesta monótona de la racha no frenaba. Un límite conocido: el
-   *arranque* de las citas no está calibrado por debajo de T = 1 (fracción citada 20.5–23.4%, contra 15.6% del texto
+   controlado con citas de largo acotado ([`benchmarks/experimento_citas.py`](benchmarks/experimento_citas.py): piezas
+   al azar con citas de 6 a 12 piezas de vez en cuando; 2 capas, d = 64, 6 000 pasos, 3 semillas;
+   [resultados](results/citas/RESUMEN.md)), la capa completa de 1.0 se comparó con la misma capa sin las señales de
+   Hawkes y de racha, con una puerta que solo ve el estado oculto y sin puerta. Solo con la pérdida del modelo de
+   lenguaje y sin supervisión explícita, la puerta de la capa completa aprendió a empujar la copia cuando empieza una
+   cita (+0.6 a +0.8 con una racha de una pieza) y a cerrarse con fuerza cuando la racha supera las citas de los datos
+   (−7.7 a −9.2 desde 12 piezas). Así frena el *aliasing de estado*: sin la racha, una cita de 5 piezas y una de 50 son
+   el mismo estado. Con el muestreo por omisión (T = 0.8, top-k 40), la racha de repetición escrita más larga es de 10
+   piezas con la capa completa (texto real: 10), contra 21 sin las señales de Hawkes y de racha, 27 con una puerta que
+   no ve las señales y 23 sin puerta; las rachas de más de 9 piezas son el 0.3% de todas (texto real: 0.9%), contra
+   7.2%, 9.3% y 11.8%. Quitar solo las señales de Hawkes y de racha casi no cambia la pérdida de validación (3.703–3.706
+   contra 3.707–3.708): el efecto se ve en lo que el modelo escribe, no en su pérdida. Un límite conocido: cuán seguido
+   empiezan las citas no está calibrado (fracción citada 20.9% con T = 0.8 y 9.3% con T = 1, contra 15.6% del texto
    real).
 4. **Refinamientos de la recuperación.** El sufijo exacto, la confirmación y el número de tablas refinan la
    recuperación; su aporte individual no se puede separar en estas tareas saturadas. Con solo dos tablas, la copia se
@@ -500,9 +506,10 @@ Guías de cada carpeta, con qué hay, cómo correrlo y dónde quedan sus salidas
   pieza que la atención. La escritura es la más lenta de los cuatro modelos y es O(t) por pieza; la escritura en tiempo
   O(1) está en la hoja de ruta.
 - **Mecanismos de regulación en texto natural.** La puerta, el reloj y las señales de Hawkes y de racha no interfieren
-  en copia ni en MQAR, y su papel activo se valida en un experimento sintético controlado (dos semillas). Su ablación en
-  corpus naturales con distractores y cambios de tema está prevista para v1.1. El sufijo y la confirmación son
-  refinamientos de la recuperación cuyo aporte individual no se puede separar en estas tareas saturadas.
+  en copia ni en MQAR, y su papel activo se valida en un experimento sintético controlado (3 semillas, d = 64; ahí no se
+  quitó el reloj). Su ablación en corpus naturales con distractores y cambios de tema está prevista para v1.1. El sufijo
+  y la confirmación son refinamientos de la recuperación cuyo aporte individual no se puede separar en estas tareas
+  saturadas.
 - **Ingeniería.** FSDP se probó con dos procesos en CPU y con un proceso en GPU (NCCL), pero todavía no entre varias
   GPUs. `RecorteDinamico` no se probó con FSDP y vuelve a calentar después de reanudar. fp16 con FSDP se rechaza (usar
   bf16). Guardar un modelo repartido junta los pesos completos y el estado de AdamW en la RAM del proceso 0, unos 12

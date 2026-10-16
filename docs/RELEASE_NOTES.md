@@ -60,9 +60,10 @@ development documents are in Spanish.
   position requires copying, the retrieval core is sufficient on its own, and without the ASRN layer both tasks stay at
   chance. The regulation mechanisms are non-intrusive there: with them ASRN reaches 99.9% and 98.5%, and removing them
   one at a time leaves the accuracy of the runs that learned within seed variation. Their active role is validated in a
-  controlled synthetic bounded-quotation experiment, where, without explicit supervision, they cut the maximum
-  repetition streak in free generation from 63 to 10–12 tokens with unchanged validation loss. Log-sum-exp table mixing
-  (`mezcla_lse`) is a candidate, not adopted in 1.0. See [Known issues & limitations](#known-issues--limitations).
+  controlled synthetic bounded-quotation experiment run with the 1.0 layer (3 seeds), where, without explicit
+  supervision, they keep the longest written repetition streak at 10 tokens, as in the real text, against 21–27 when the
+  Hawkes and streak signals or the gate's signals are removed. Log-sum-exp table mixing (`mezcla_lse`) is a candidate,
+  not adopted in 1.0. See [Known issues & limitations](#known-issues--limitations).
 
 ---
 
@@ -459,14 +460,19 @@ generation. The ablation ran on the A100 with 3 seeds.
   (`sin_puerta`), 98.49% with the gate but without its signals (`puerta_sin_senales`), 99.25% without the clock
   (`sin_reloj`) and 97.81% without Hawkes and the streak (`sin_hawkes_racha`).
 - **Regulation mechanisms: validated in controlled open-ended generation.** In the controlled synthetic
-  bounded-quotation experiment of v86–v87 (whitepaper §4 and §6: random tokens with occasional quotations of 6–12
-  tokens; d = 64, 2 layers, seeds 0 and 1), the clock, Hawkes and the streak with a non-monotone gate response,
-  introduced together in v86 and evaluated jointly against v85, learn from the language-modelling loss alone, without
-  explicit supervision, a "cliff": a push to copy when a quotation starts and a hard brake past the data's maximum
-  quotation length. This brakes *state aliasing* (without the streak, a 5-token and a 50-token quotation are the same
-  state). With default sampling, the longest written streak falls from 63 tokens (v85) to 12 (v86) and to 10–11 (v87),
-  against 10 in the real text, with unchanged validation loss. A monotone response did not brake. Known limit: the
-  *start* of a quotation is not calibrated below T = 1 (quoted fraction 20.5–23.4%, against 15.6% in the real text).
+  bounded-quotation experiment (`benchmarks/experimento_citas.py`: random tokens with occasional quotations of 6–12
+  tokens; d = 64, 2 layers, 6,000 steps, seeds 0–2; [results](../results/citas/RESUMEN.md)), the full 1.0 layer is
+  compared with the same layer without the Hawkes and streak signals (`sin_hawkes_racha`), with a gate that sees only
+  the hidden state (`puerta_sin_senales`) and with no gate (`sin_puerta`). From the language-modelling loss alone,
+  without explicit supervision, the full layer's gate learns a "cliff": a push to copy when a quotation starts (+0.6 to
+  +0.8 at a streak of one token) and a hard brake once the streak outgrows the data's quotations (−7.7 to −9.2 from 12
+  tokens on). This brakes *state aliasing* (without the streak, a 5-token and a 50-token quotation are the same state).
+  With default sampling (T = 0.8, top-k 40), the longest written streak is 10 tokens (real text: 10) against 21, 27 and
+  23 for the three variants, and streaks longer than 9 tokens are 0.3% of all streaks (real text: 0.9%) against 7.2%,
+  9.3% and 11.8%. Removing only the Hawkes and streak signals leaves the validation loss practically unchanged
+  (3.703–3.706 against 3.707–3.708); the variants without the gate's signals or without a gate lose 0.03–0.05. Known
+  limits: how often a quotation starts is not calibrated (quoted fraction 20.9% at T = 0.8 and 9.3% at T = 1, against
+  15.6% in the real text), the clock was not ablated in this experiment, and it is one synthetic task at d = 64.
 - **Retrieval refinements: not separable on these saturated tasks.** The exact suffix (`sin_sufijo`, MQAR 99.26%), the
   confirmation (`sin_confirmacion`, 99.57%) and the number of tables refine retrieval; their individual contribution
   cannot be separated on copy and MQAR. `dos_tablas` (1 + 1 tables) learned copy in 1 of 3 seeds, which is
