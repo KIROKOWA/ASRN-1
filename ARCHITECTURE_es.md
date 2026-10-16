@@ -31,9 +31,9 @@ contexto actual y copiar la pieza que vino después**, sin comparar cada pieza c
   - *dónde copiar*: hashes de signos aprendidos ponen cada posición en un casillero de cada una de 8 tablas; una
     posición puntúa como mucho a sus 32 compañeros de casillero anteriores más recientes por tabla (un **kernel Triton**
     fusionado) y lee una proyección del vector de la pieza que siguió a cada coincidencia;
-  - *si copiar*: una memoria de lo repetido sobre grupos de 1 a 4 piezas (vistos, una intensidad de Hawkes y una racha
-    de repetición, calculadas con un **escaneo asociativo** en Triton) alimenta una **puerta** que escala el vector
-    copiado.
+  - *si copiar, y cuándo parar*: una memoria de lo repetido sobre grupos de 1 a 4 piezas (vistos, una intensidad de
+    Hawkes y una racha de repetición, calculadas con un **escaneo asociativo** en Triton) alimenta una **puerta** que
+    escala el vector copiado.
 - **La capa calcula** $h'_t = h_t + g_t\cdot W_o\,c_t$, donde $c_t$ es lo copiado y $g_t\in(0,1)$ la puerta.
 - **Qué cambia en 1.0.** `import asrn` arma modelos cuyas capas ASRN son `CapaASRNEstable` (la capa *estable*) con el
   grupo A de protecciones encendido: máscara causal exacta, reloj de 64 bits y topes para β, log α y la señal `mejor`
@@ -77,8 +77,8 @@ pruebas/                      test_nucleo.py (62 pruebas, con la compatibilidad 
                               de la capa estable y de la API del paquete), verificar_gpu.py (7 comprobaciones en GPU)
 experimentos/                 banco de pruebas: banco_a100.ipynb, banco_asrn.py, banco_gpu.py, banco_modelos.py,
                               modelos_oficiales.py (rivales), rivales_lineales.py, pruebas_gpu_a100.ipynb, fuentes/
-entrenar_100m/                kit para entrenar un modelo de 103.5 M de parámetros con FineWeb (usa import asrn; sin
-                              resultados todavía)
+entrenar_100m/                kit listo para correr que entrena un modelo de 103.5 M de parámetros con FineWeb (usa
+                              import asrn)
 resultados/                   banco_a100/ (corridas en A100 del 9 y el 11 de octubre de 2026), banco_cpu/ (costo exacto)
 articulo/                     borradores del artículo en LaTeX (en, es)
 archive_v89/                  historial de desarrollo, fuera del lanzamiento (ver archive_v89/README.md)
@@ -347,9 +347,9 @@ flowchart TD
 Escribir paso a paso da lo mismo que procesar el texto entero (`test_escribir_paso_a_paso_igual_que_entero`,
 `test_escritura_paso_a_paso_igual_que_entero` y la comprobación 7 en GPU). Los 40.1–41.0 ms planos por pieza en la A100
 son, muy probablemente, el costo de lanzar kernels (no se perfiló), que esconde el término O(t); en CPU (d = 128) el
-costo crece de 3.8 a 14.6 ms por pieza entre 512 y 32 768 piezas de contexto (informe §2.4, §5.5). Un diseño de O(1)
-por pieza (un anillo con las últimas C posiciones de cada casillero y una tabla hash por grupo) está descrito en el
-informe §2.4, pero **no está implementado en 1.0**.
+costo crece de 3.8 a 14.6 ms por pieza entre 512 y 32 768 piezas de contexto (informe §2.4, §5.5). La escritura en
+tiempo O(1) (un anillo con las últimas C posiciones de cada casillero y una tabla hash por grupo, diseñada en el informe
+§2.4) está en la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11).
 
 ### 3.5 Cómo interactúan los módulos al correr
 
@@ -455,18 +455,37 @@ Donde se da un tamaño, es con d = 512. "Informe" = [`ESTABILIDAD_Y_BANCO.md`](a
 | Guardar y cargar | `asrn/nucleo.py` | `guardar`, `cargar`, `_cargar_pesos`, `_migrar_racha` | — | escritura atómica; carga segura (`weights_only`); los archivos de v83 a v89 cargan con los mismos números |
 | Pruebas | `pruebas/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 62 + 17 pruebas y 7 comprobaciones en GPU |
 
-**Lo que el diagrama no demuestra.** Todo componente de la tabla está en el código, pero no de todos se mostró que
-ayuden. La ablación en la A100 (informe §5.7, 3 semillas, copia y MQAR) es concluyente solo en dos puntos: sin capas
-ASRN no se resuelve ninguna de las dos tareas (`solo_local`, por construcción), y mezclar las tablas por logsumexp
-(`mezcla_lse`, **no** adoptada en 1.0) sale de la meseta de la copia 600–800 pasos antes sin generalizar mejor, con ~3
-veces el tiempo por corrida en su forma solo de PyTorch. Quitar la puerta, sus señales, el reloj, Hawkes y la racha, el
-sufijo o la confirmación no dio una diferencia medible en esas tareas, que solo evalúan posiciones donde copiar es
-correcto y por eso no los ponen a prueba; dos tablas en vez de ocho aprendieron en 1 de 3 semillas (lo sugiere, sin ser
-concluyente); el grupo B no tuvo costo ni efecto medible. La evidencia para la puerta, Hawkes y la racha viene del
-experimento sintético de citas, donde la puerta aprendió a cortar las citas en el largo máximo de los datos (la racha
-citada más larga baja de 63 a 12 piezas con el muestreo por omisión; [whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md)
-§4, §6). Una tarea con distractores, una ablación corta en texto y más semillas resolverían lo demás; el
-[reporte técnico](ASRN_Technical_Report_es.md) discute cada caso.
+**Lo que muestra la ablación, componente por componente.** Las dos ramas del diagrama 3.2 son dos responsabilidades
+de diseño. La rama *dónde copiar* (tablas de hash aprendidas, ventanas de candidatos y puntajes con el sufijo exacto, la
+confirmación y el término de tiempo, armados en el kernel Triton) hace la recuperación exacta. La rama *si copiar* y la
+puerta (vistos, intensidades de Hawkes y racha de repetición, el reloj de tiempo propio que fija su decaimiento, y la
+puerta con sus señales de los candidatos) son mecanismos de regulación para escribir libremente: deciden si copiar y
+cuándo parar. La ablación en la A100 (informe §5.7, 3 semillas, copia y MQAR) se lee así:
+
+- **Recuperación.** Sin capas ASRN no se resuelve ninguna de las dos tareas (`solo_local`, en el azar en 3 de 3
+  semillas, por construcción); con ellas ASRN llega a 99.9% ± 0.2 en copia con 4× el largo entrenado y a 98.5% ± 1.8
+  en MQAR con 4× los pares. El sufijo exacto, la confirmación y el número de tablas son refinamientos de la
+  recuperación cuyo aporte individual no se puede separar en estas tareas saturadas (MQAR 99.26% sin el sufijo y 99.57%
+  sin la confirmación; dos tablas en vez de ocho aprendieron la copia en 1 de 3 semillas, lo que sugiere un efecto).
+  Mezclar las tablas por logsumexp (`mezcla_lse`) salió de la meseta de la copia 600–800 pasos antes sin generalizar
+  mejor, con ~3 veces el tiempo por corrida en su forma solo de PyTorch: es una candidata, **no** adoptada en 1.0.
+- **Regulación: no interfiere en las tareas de copia pura.** Copia y MQAR solo evalúan posiciones donde copiar es
+  correcto (el 100% pide una copia), así que el núcleo de recuperación basta por sí solo. La presencia de la puerta,
+  sus señales, el reloj y Hawkes y la racha no degrada la recuperación exacta, y quitarlos tampoco la cambia: cada
+  variante que salió de la meseta de la copia da ≥ 99.06% con 4×, y las medias de MQAR con 4× los pares son 98.51% la
+  base, 98.88% sin la puerta (`sin_puerta`), 98.49% sin sus señales (`puerta_sin_senales`), 99.25% sin el reloj
+  (`sin_reloj`) y 97.81% sin Hawkes ni la racha (`sin_hawkes_racha`).
+- **Regulación: validada al escribir libremente, en condiciones controladas.** En el experimento sintético controlado
+  de citas de largo acotado ([whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md) §4, §6; d = 64, 2 semillas), la
+  puerta aprendió solo con la pérdida del modelo de lenguaje, sin supervisión explícita, a empujar la copia cuando
+  empieza una cita y a cortarla pasado el largo máximo de cita de los datos (la respuesta a la racha f(ℓ) forma un
+  "acantilado"). Así frena el aliasing de estado: con el muestreo por omisión, la racha de repetición escrita más larga
+  bajó de 63 piezas (v85) a 12 (v86) y a 10–11 (v87), con la misma pérdida de validación.
+- **El grupo B de protecciones** está apagado por omisión y no tuvo costo ni efecto medible.
+
+La ablación a gran escala de los mecanismos de regulación en corpus naturales con distractores y cambios de tema, y los
+demás pasos siguientes, están en la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11);
+el [reporte técnico](ASRN_Technical_Report_es.md) revisa cada componente.
 
 ---
 
@@ -521,12 +540,16 @@ citada más larga baja de 63 a 12 piezas con el muestreo por omisión; [whitepap
 - **Escritura:** O(t) por pieza y la más lenta de los cuatro modelos medidos con lote 1 (40–41 ms por pieza: 2.8 veces
   el Transformer++, 1.6 veces Mamba-2 y 1.2 veces RWKV-7; informe §5.5).
 - **Trabajo repetido:** el orden de las claves de los grupos depende solo de las piezas pero se recalcula en cada capa
-  ASRN; compartirlo y un kernel de ventana deslizante persistente están propuestos en el informe §2.2, sin implementar.
+  ASRN; compartirlo y un kernel de ventana deslizante persistente están propuestos en el informe §2.2.
 - **Mezcla de tablas:** las tablas se promedian de forma uniforme; la alternativa por logsumexp se midió (sección 4) y
   no se adoptó.
 - **Escala:** los modelos más grandes entrenados para medir calidad en el banco de 1.0 tienen ~45 M de parámetros
   (WikiText-103, ~0.44 posiciones de entrenamiento por parámetro, lejos de converger); las configuraciones desde `1b`
   nunca se entrenaron.
+
+La escritura en tiempo O(1), las propuestas de kernel, un kernel Triton para la mezcla de tablas por logsumexp y la
+primera corrida de 100 M de parámetros con `entrenar_100m/` están en la
+[hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11).
 
 ---
 

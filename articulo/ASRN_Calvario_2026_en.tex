@@ -56,8 +56,10 @@ processes 262{,}144 tokens in 60\,ms (FlashAttention 1{,}485\,ms, Mamba-2 216\,m
 96k at 32k). On a long-range copy task ASRN learns verbatim copying in every seed and is the only model of the
 comparison that keeps copying on inputs 4$\times$ longer than in training (99.3\%; Transformer, Mamba-2 and RWKV-7:
 $\le$0.25\%). On WikiText-103 at $\approx$45M parameters, ASRN (perplexity 57.0) improves on a same-size Transformer
-(64.3) and Mamba-2 (59.5) and keeps improving on 4$\times$ longer inputs, while RWKV-7 is better (47.9). Code, tests and
-all measurements are public.
+(64.3) and Mamba-2 (59.5) and keeps improving on 4$\times$ longer inputs, while RWKV-7 is better (47.9). In a controlled
+synthetic experiment with quotations of bounded length, the gate learns this stopping rule without explicit supervision,
+cutting the longest written repetition from 63 to 10--12 tokens (real text: 10) with unchanged validation loss. Code,
+tests and all measurements are public.
 \end{abstract}
 
 \noindent\textbf{Resumen (español).} La autoatención compara cada pieza con todas las anteriores y su tiempo crece al
@@ -279,7 +281,10 @@ not represent their official, optimized versions). Every model uses the same tra
 matrices), warm-up and cosine decay to 1/10, gradient clipping at 1.0, identical batches. For each model the better of
 two learning rates ($10^{-3}$, $3\cdot10^{-3}$) is chosen on seed 0 and repeated with 3 seeds; we report mean $\pm$
 standard deviation. ``ASRN (every 2)'' is the default shape (one ASRN layer every two local blocks); ``ASRN (every 1)''
-is the earlier shape with one ASRN layer per block.
+is the earlier shape with one ASRN layer per block. The comparisons with the baselines (Sections~\ref{sec:layer}
+to~\ref{sec:lm}) are the fifth GPU run of the development (raw results in
+\nolinkurl{archive_v89/resultados/corrida_5}), except where another setup is stated; Section~\ref{sec:quote} also cites
+the release benchmark of the \texttt{asrn} 1.0 package (\nolinkurl{resultados/banco_a100}).
 
 \subsection{The bottleneck: one layer from 1k to 262k tokens}
 \label{sec:layer}
@@ -371,6 +376,7 @@ extrapolate~\cite{press2022alibi}. Mamba-2 and RWKV-7 stay at chance: a fixed-si
 verbatim~\cite{jelassi2024repeat}. Removing the ASRN layers removes the ability entirely, so the copying comes from them.
 
 \subsection{Language modeling}
+\label{sec:lm}
 
 \begin{figure}[t]
 \centering
@@ -458,8 +464,14 @@ recurrences.
 \section{Limitations}
 
 \begin{itemize}
-\item \textbf{Scale.} Models up to $\approx$50M parameters and 30M training tokens. A 103M-parameter model trained on
-  FineWeb~\cite{penedo2024fineweb} is prepared in the repository but not yet run; scaling behaviour is unknown.
+\item \textbf{Scale.} Models up to $\approx$50M parameters and 30M training tokens; behaviour at larger scale is not
+  measured here. The repository includes FSDP2 sharding and a ready-to-run kit for a 103.5M-parameter model on
+  FineWeb~\cite{penedo2024fineweb} (\nolinkurl{entrenar_100m/}), whose first run is planned for v1.1.
+\item \textbf{Regulation mechanisms.} The gate, the clock and the Hawkes and streak signals are non-intrusive on
+  pure-copy tasks, where they have no occasion to act, and their active role is validated in one controlled synthetic
+  experiment (Section~\ref{sec:quote}: two seeds, $d=64$, mechanisms evaluated jointly rather than one by one). Their
+  large-scale ablation on natural corpora with distractors and topic shifts is planned for v1.1
+  (Section~\ref{sec:future}).
 \item \textbf{Quality.} RWKV-7 models text better at this scale; ASRN's advantage is copying and long-context speed.
   On text that never repeats, earlier experiments found ASRN slightly worse than a local-only baseline.
 \item \textbf{Speed.} With short sequences the Transformer trains faster (1.16$\times$ uncompiled, 1.27$\times$
@@ -470,14 +482,44 @@ recurrences.
   copying varies across seeds.
 \end{itemize}
 
+\section{Roadmap / Future work (v1.1+)}
+\label{sec:future}
+
+ASRN 1.0 trains a $\approx$50M-parameter model at a throughput that is flat in sequence length on a single A100
+($\approx$200k tokens/s from 1k to 32k tokens in Fig.~\ref{fig:throughput}; 170--173k tokens/s from 1{,}024 to
+32{,}768 tokens in the release benchmark of the \texttt{asrn} 1.0 package). To scale beyond 100M parameters, the release
+includes FSDP2 sharding (\texttt{repartir\_fsdp}) and \nolinkurl{entrenar_100m/}, a ready-to-run kit for a
+103.5M-parameter model on FineWeb. The next steps are:
+\begin{itemize}
+\item \textbf{Large-scale ablation of the regulation mechanisms} (the gate and its signals, the clock, Hawkes and
+  streak) on natural corpora with distractors and topic shifts.
+\item \textbf{The first 100M-parameter run} on FineWeb with \nolinkurl{entrenar_100m/}.
+\item \textbf{$O(1)$-time generation}: a ring buffer per bucket holding its $C$ most recent positions, and a hash map
+  per $n$-gram holding the Hawkes state of its last occurrence, so that each new token reads a constant number of
+  positions.
+\item \textbf{Mixing the tables by their log-normalizers}: a Triton kernel for this candidate retrieval refinement,
+  which is not part of 1.0, and its re-run on MQAR.
+\item \textbf{Wider learning-rate grids} for every model, including $3\cdot10^{-4}$ and $6\cdot10^{-4}$ for the
+  Transformer.
+\item \textbf{Compiled and fused baselines}: every model compiled (PyTorch $\ge$ 2.14) and Mamba-2 with
+  \texttt{causal-conv1d}.
+\item \textbf{Kernel proposals}, none of which changes the model: a persistent sliding window that reads each key once,
+  one $n$-gram sort shared across layers, a 14-bit radix sort for the bucket order and a grid-parallel scan.
+\end{itemize}
+
 \section{Conclusion}
 
 ASRN removes the quadratic term of attention for the job that most needs exact access to the past---finding and
-reusing what already appeared---while keeping that access exact. A learned proper-time clock gives the layer one
-data-dependent notion of time for both retrieval and repetition; a Hawkes intensity and a streak, read through a
-learned non-monotonic response, let the gate learn when copying should stop. At the scale tested, ASRN is the fastest
-layer for long inputs, trains at a speed independent of sequence length, and is the only model of the comparison that
-copies from far back and generalizes that skill to longer inputs.
+reusing what already appeared---while keeping that access exact. Its design separates responsibilities: hashed sparse
+retrieval decides where to copy from and performs exact recall; a gate that reads Hawkes intensities and a repetition
+streak through a learned non-monotonic response decides whether to copy and when to stop; and a learned proper-time
+clock gives both one data-dependent notion of time. On pure-copy tasks the retrieval core is sufficient on its own and
+the regulation mechanisms are non-intrusive; in a controlled synthetic experiment with bounded quotations they learn,
+without explicit supervision, to brake state aliasing, cutting the longest written repetition from 63 to 10--12 tokens
+with unchanged validation loss. At the scale tested, ASRN is the fastest layer for long inputs, trains at a speed
+independent of sequence length, and is the only model of the comparison that copies from far back and generalizes that
+skill to longer inputs. The large-scale ablation of the regulation mechanisms on natural corpora and the first
+100M-parameter run are the next steps (Section~\ref{sec:future}).
 
 \section*{Reproducibility}
 The complete implementation (the v89 code, now \nolinkurl{asrn/nucleo.py} in the \texttt{asrn} package), its automated
@@ -485,7 +527,8 @@ tests, the GPU notebooks that produced every number in this paper, the raw resul
 (\nolinkurl{archive_v89/resultados/*/resultados.json}) and the scripts that draw the figures are
 public~\cite{calvario2026asrncode} under the Apache 2.0 license and archived together with this preprint. The synthetic
 quotation experiment is \nolinkurl{archive_v89/experimentos/experimento_cita_v87.py}; the GPU comparison is
-\nolinkurl{experimentos/pruebas_gpu_a100.ipynb}.
+\nolinkurl{experimentos/pruebas_gpu_a100.ipynb}; the release benchmark cited in Section~\ref{sec:quote} is
+\nolinkurl{experimentos/banco_a100.ipynb}, with its results in \nolinkurl{resultados/banco_a100}.
 
 \section*{Author contributions}
 Alexis Calvario conceived, designed, implemented and directed ASRN: the idea of a copy layer that finds earlier

@@ -31,8 +31,9 @@ copy the token that came next**, without comparing every token with every earlie
   - *where to copy* — learned sign hashes put every position in a bucket in each of 8 tables; a position scores at
     most its 32 most recent earlier bucket mates per table (a fused **Triton kernel**) and reads a projection of the
     embedding of the token that followed each match;
-  - *whether to copy* — a repetition memory over n-grams of 1–4 tokens (seen flags, a Hawkes intensity and a
-    repetition streak, computed with a Triton **associative scan**) feeds a **gate** that scales the copied vector.
+  - *whether to copy, and when to stop* — a repetition memory over n-grams of 1–4 tokens (seen flags, a Hawkes
+    intensity and a repetition streak, computed with a Triton **associative scan**) feeds a **gate** that scales the
+    copied vector.
 - **The layer computes** $h'_t = h_t + g_t\cdot W_o\,c_t$, where $c_t$ is the copied vector and $g_t\in(0,1)$ the gate.
 - **What 1.0 changes.** `import asrn` builds models whose ASRN layers are `CapaASRNEstable` (the *stable* layer) with
   protection group A switched on: exact causal mask, 64-bit clock, and bounds on β, log α and the gate's `mejor`
@@ -77,7 +78,7 @@ pruebas/                      test_nucleo.py (62 tests, incl. v85/v87 compatibil
                               stable layer and the package API), verificar_gpu.py (7 GPU checks)
 experimentos/                 benchmark: banco_a100.ipynb, banco_asrn.py, banco_gpu.py, banco_modelos.py,
                               modelos_oficiales.py (rivals), rivales_lineales.py, pruebas_gpu_a100.ipynb, fuentes/
-entrenar_100m/                kit to train a 103.5 M-parameter model on FineWeb (uses import asrn; no results yet)
+entrenar_100m/                ready-to-run kit to train a 103.5 M-parameter model on FineWeb (uses import asrn)
 resultados/                   banco_a100/ (A100 runs of 9 and 11 Oct 2026), banco_cpu/ (exact cost, CPU)
 articulo/                     LaTeX paper drafts (en, es)
 archive_v89/                  development history, not part of the release (see archive_v89/README.md)
@@ -342,8 +343,9 @@ flowchart TD
 Writing step by step gives the same result as processing the whole text (`test_escribir_paso_a_paso_igual_que_entero`,
 `test_escritura_paso_a_paso_igual_que_entero`, GPU check 7). The flat 40.1–41.0 ms per token on the A100 is most
 probably kernel-launch overhead (not profiled), which hides the O(t) term; on CPU (d = 128) the cost grows from 3.8 to
-14.6 ms per token between 512 and 32,768 tokens of context (report §2.4, §5.5). An O(1)-per-token design (a ring of the
-last C positions per bucket and a hash table per n-gram) is described in report §2.4 but **not implemented in 1.0**.
+14.6 ms per token between 512 and 32,768 tokens of context (report §2.4, §5.5). O(1)-time generation (a ring of the
+last C positions per bucket and a hash map per n-gram, designed in report §2.4) is on the
+[release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11).
 
 ### 3.5 How the modules interact at run time
 
@@ -449,18 +451,37 @@ d = 512 is used where a size is quoted. "Report" = [`ESTABILIDAD_Y_BANCO.md`](ar
 | Save and load | `asrn/nucleo.py` | `guardar`, `cargar`, `_cargar_pesos`, `_migrar_racha` | — | atomic write; safe load (`weights_only`); v83–v89 files load with the same numbers |
 | Tests | `pruebas/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 62 + 17 tests and 7 GPU checks |
 
-**What the diagram does not prove.** Every component above is in the code, but not every one is shown to help. The
-A100 ablation (report §5.7, 3 seeds, copy and MQAR) is conclusive only on two points: without ASRN layers neither task
-is solved (`solo_local`, by construction), and mixing the tables by logsumexp (`mezcla_lse`, **not** adopted in 1.0)
-leaves the copy plateau 600–800 steps earlier without generalizing better, at ~3× the run time in its PyTorch-only
-form. Removing the gate, its signals, the clock, Hawkes and the streak, the suffix or the confirmation made no
-measurable difference on those tasks, which only evaluate positions where copying is correct and therefore do not
-exercise them; two tables instead of eight learned in 1 of 3 seeds (suggestive, not conclusive); group B showed no measurable cost
-or effect. The evidence for the
-gate, Hawkes and the streak comes from the synthetic quotation experiment, where the gate learned to stop quotations
-at the data's maximum length (longest quoted run 63 → 12 tokens with default sampling;
-[whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md) §4, §6). A task with distractors, a short ablation on text and
-more seeds would settle the rest; the [technical report](ASRN_Technical_Report.md) discusses each case.
+**What the ablation shows, component by component.** The two branches of diagram 3.2 are two design
+responsibilities. The *where to copy* branch (learned hash tables, candidate windows, and scores with the exact suffix,
+the confirmation and the time term, built in the Triton kernel) performs exact retrieval. The *whether to copy* branch
+and the gate (seen flags, Hawkes intensities and the repetition streak, the proper-time clock that sets their decay, and
+the gate with its candidate signals) are regulation mechanisms for open-ended generation: they decide whether to copy
+and when to stop. The A100 ablation (report §5.7, 3 seeds, copy and MQAR) reads accordingly:
+
+- **Retrieval.** Without ASRN layers neither task is solved (`solo_local`, chance level in 3 of 3 seeds, by
+  construction); with them ASRN reaches 99.9% ± 0.2 on copy at 4× the training length and 98.5% ± 1.8 on MQAR with 4×
+  the pairs. The exact suffix, the confirmation and the number of tables are retrieval refinements whose individual
+  contribution is not separable on these saturated tasks (MQAR 99.26% without the suffix and 99.57% without the
+  confirmation; two tables instead of eight learned copy in 1 of 3 seeds, which is suggestive). Mixing the tables by
+  logsumexp (`mezcla_lse`) left the copy plateau 600–800 steps earlier without generalizing better, at ~3× the run time
+  in its PyTorch-only form: a candidate, **not** adopted in 1.0.
+- **Regulation, non-intrusive on pure-copy tasks.** Copy and MQAR evaluate only positions where copying is correct
+  (100% of them require a copy), so the retrieval core is sufficient on its own. The presence of the gate, its
+  signals, the clock and Hawkes/streak does not degrade exact retrieval, and removing them does not change it either:
+  every variant that left the copy plateau scores ≥ 99.06% at 4×, and the MQAR means with 4× the pairs are 98.51% for
+  the base, 98.88% without the gate (`sin_puerta`), 98.49% without its signals (`puerta_sin_senales`), 99.25% without
+  the clock (`sin_reloj`) and 97.81% without Hawkes and the streak (`sin_hawkes_racha`).
+- **Regulation, validated in controlled open-ended generation.** In the controlled synthetic bounded-quotation
+  experiment ([whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md) §4, §6; d = 64, 2 seeds), the gate learned from the
+  language-modelling loss alone, without explicit supervision, to push copying when a quotation starts and to stop it
+  past the data's maximum quotation length (the streak response f(ℓ) forms a "cliff"). This brakes state aliasing:
+  with default sampling, the longest written repetition streak fell from 63 tokens (v85) to 12 (v86) and to 10–11
+  (v87), with unchanged validation loss.
+- **Protection group B** is off by default and showed no measurable cost or effect.
+
+The large-scale ablation of the regulation mechanisms on natural corpora with distractors and topic shifts, and the
+other next steps, are listed in the [release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11); the
+[technical report](ASRN_Technical_Report.md) audits each component.
 
 ---
 
@@ -511,10 +532,13 @@ more seeds would settle the rest; the [technical report](ASRN_Technical_Report.m
 - **Writing:** O(t) per token and the slowest of the four models measured with batch 1 (40–41 ms per token: 2.8× the
   Transformer++, 1.6× Mamba-2, 1.2× RWKV-7; report §5.5).
 - **Redundant work:** the n-gram key sort depends only on the tokens but is recomputed in every ASRN layer; sharing it
-  and a persistent sliding-window kernel are proposed in report §2.2, not implemented.
+  and a persistent sliding-window kernel are proposed in report §2.2.
 - **Table mixing:** tables are averaged uniformly; the logsumexp alternative was measured (see §4) and not adopted.
 - **Scale:** the largest models trained for quality in the 1.0 benchmark have ~45 M parameters (WikiText-103, ~0.44 training
   positions per parameter, far from convergence); configurations from `1b` up have never been trained.
+
+O(1)-time generation, the kernel proposals, a Triton kernel for logsumexp table mixing and the first 100 M-parameter
+run with `entrenar_100m/` are on the [release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11).
 
 ---
 

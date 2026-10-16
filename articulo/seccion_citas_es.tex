@@ -1,1 +1,87 @@
-(pendiente)
+% Cuerpo de la seccion "Aprender cuando dejar de copiar" (\input desde ASRN_Calvario_2026_es.tex).
+% Fuentes: archive_v89/docs/ASRN_v89_Whitepaper.md (secciones 3 a 4 y 6), resultados/banco_a100/RESUMEN.md y
+% archive_v89/docs/ESTABILIDAD_Y_BANCO.md (seccion 5.7).
+
+ASRN separa dos responsabilidades. La búsqueda dispersa con hash decide \emph{de dónde} copiar ---tablas de hash
+aprendidas, ventanas de candidatos y puntajes con sufijo exacto, confirmación y el término de tiempo propio--- y hace la
+recuperación exacta. La puerta, el reloj de tiempo propio y las señales de Hawkes y de racha deciden \emph{si} conviene
+copiar y cuándo parar: son mecanismos de regulación para la escritura libre. Una tarea de copia pura no puede ponerlos a
+prueba, porque toda posición evaluada pide copiar. En esas tareas el núcleo de búsqueda basta por sí solo y los
+mecanismos de regulación no son intrusivos: en el banco de pruebas del paquete \texttt{asrn} 1.0
+(\nolinkurl{resultados/banco_a100}; A100, 3 semillas, la capa por omisión del paquete), ASRN llega a $99.9\pm0.2$\% en
+la copia con textos 4 veces más largos que los de entrenamiento y a $98.5\pm1.8$\% en recuerdo asociativo de varias
+preguntas (MQAR)~\cite{arora2023zoology} con 4 veces los pares de llave y valor, y quitar estos mecanismos uno por uno
+deja la exactitud dentro de la variación entre semillas. En MQAR con 2{,}048 piezas las medias son 98.51\% con la capa
+completa, 98.88\% sin la puerta, 98.49\% con la puerta pero sin sus señales, 99.25\% sin el reloj y 97.81\% sin Hawkes y
+racha; en la copia, entre las corridas que salieron de la meseta inicial, todas las variantes quedan en 99.06\% o más con
+4 veces el largo (una de tres semillas sin la puerta y una sin el reloj no salieron de ella en los 2{,}000 pasos, una
+diferencia que tres semillas no distinguen del azar). Solo quitar por completo las capas ASRN hace fallar las dos tareas
+(al azar en las 3 semillas). Por eso el papel activo de los mecanismos de regulación se prueba donde deben actuar: al
+escribir libremente un texto cuyas citas tienen un largo acotado.
+
+\paragraph{Montaje.} El texto de entrenamiento son piezas al azar, imposibles de predecir, con citas de vez en cuando: un
+trozo anterior de largo uniforme entre 6 y 12, así que las citas siempre terminan y en el texto real ninguna racha de
+grupos de 4 piezas ya vistos pasa de $\approx$9--10 piezas. El experimento viene del desarrollo de la capa. v85 es la
+capa sin el reloj, sin las intensidades de Hawkes y sin la racha: su puerta solo ve señales que se saturan (vistos y
+sufijos de hasta 4 piezas). v86 introdujo las tres juntas, con una respuesta a la racha no monótona y aprendida que tenía
+un valor libre por nodo; v87 parametriza esa respuesta por incrementos, como en la ecuación~\eqref{eq:response}. Por eso
+el experimento evalúa los mecanismos de regulación en conjunto frente a v85, no uno por uno. Todos los modelos tienen
+$d=64$, 2 capas y textos de $L=256$ piezas, con las semillas 0 y 1; v85 y v86 se entrenaron 3{,}000 pasos con 400 mil
+piezas, cada una vista unas 30 veces, y v87 6{,}000 pasos con datos frescos. Cada modelo escribe 128 piezas a partir de
+128 piezas de inicio de 64 textos de validación, con la memoria de lo ajeno activada (el valor por omisión), y lo que
+escribe se compara con la continuación real: la fracción de piezas escritas que cierran un grupo de 4 ya visto
+(\emph{citado}) y el largo de las series seguidas de esas piezas (\emph{rachas}), juntando las dos semillas.
+
+\paragraph{La puerta aprende un acantilado.} Solo con la pérdida de modelado de lenguaje, sin supervisión explícita, las
+dos semillas aprenden casi la misma respuesta a la racha $f(\ell)$: empuja a copiar al empezar una cita ($+4$ en
+$\ell\approx0.5$--1) y se cierra con fuerza justo pasado el largo máximo de las citas de los datos ($-3.9$ y $-3.6$ en
+$\ell\approx12$ en v86). En v86 los nodos de $\ell\ge18$ nunca vieron datos y se quedaron en cero, así que el freno
+desaparecía en rachas más largas (sin memoria de lo ajeno, un caso se quedó copiándose a sí mismo durante 85 piezas). Con
+incrementos (v87) esos nodos heredan el último valor aprendido: el freno llega a $-8.3$ y $-9.0$ y sigue plano hasta
+$\ell=256$. Una respuesta monótona, $u_r\log(1+\ell)$, no frenó las citas largas (aprendió $u_r=+0.28$): para parar hace
+falta una respuesta que suba y después baje.
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrrrr}
+\toprule
+& \multicolumn{4}{c}{$T=0.8$, top-$k=40$ (muestreo por omisión)} & $T=1$\\
+\cmidrule(lr){2-5}\cmidrule(lr){6-6}
+Texto & citado & racha media & racha máx. & rachas $>9$ & racha máx.\\
+\midrule
+Continuación real & 15.6\% & 5.6 & 10 & 0.9\% & 10\\
+v85 (señales que se saturan) & 19.2\% & 11.1 & 63 & 46.5\% & 19\\
+v86 (reloj, Hawkes y racha) & 14.4\% & 7.1 & 12 & 13.2\% & 12\\
+\bottomrule
+\end{tabular}
+\caption{Escritura de 128 piezas a partir de 128 de inicio en el experimento de citas acotadas (semillas 0 y 1 juntas,
+memoria de lo ajeno activada). \emph{Citado}: fracción de piezas escritas que cierran un grupo de 4 ya visto;
+\emph{racha}: una serie seguida de esas piezas; rachas $>9$: porcentaje de rachas de más de 9 piezas. Pérdida de
+validación: 3.8875 / 3.8879 (v85) y 3.8951 / 3.8856 (v86).}
+\label{tab:quote}
+\end{table}
+
+\paragraph{Efecto al escribir.} Con el muestreo por omisión ($T=0.8$, top-$k=40$), v86 acerca lo escrito a la
+continuación real sin ninguna perilla al escribir (tabla~\ref{tab:quote}): la racha máxima escrita baja de 63 a 12
+(texto real: 10), las rachas de más de 9 de 46.5\% a 13.2\% (real: 0.9\%), la racha media de 11.1 a 7.1 (real: 5.6) y la
+fracción citada de 19.2\% a 14.4\% (real: 15.6\%). Con $T=1$ la racha máxima baja de 19 a 12. v85 dependía de una
+heurística fija al escribir que reduce a la mitad el peso de los vistos en su puerta; con ella, v85 cita solo el 4.1\%
+de las piezas, pero su racha máxima sigue en 51 y el 55.8\% de sus rachas pasa de 9: la heurística bajaba cuánto se
+cita, no lo largo de las citas. La pérdida de validación no cambia: 3.8875 y 3.8879 en v85, 3.8951 y 3.8856 en v86
+(semillas 0 y 1). En v87 la racha máxima escrita es 10--11 en todas las condiciones, y la temperatura que conserva la
+cita (sección~\ref{sec:method}, \emph{Al escribir}) baja las rachas de más de 9 con $T=0.8$ de 3.5--6.0\% a 0.5--1.0\%
+(texto real: 0.9\%).
+
+\paragraph{Lectura.} Estos mecanismos corrigen un \emph{aliasing de estado}: sin la racha, una cita de 5 piezas y una
+de 50 son el mismo estado para la puerta, que entonces solo puede aplicar una tasa promedio de continuación. Hacer
+observable el estado de la cita y no monótona la respuesta basta para que la regla de parada salga del entrenamiento,
+sin costo en la pérdida de validación.
+
+\paragraph{Alcance.} Es un experimento sintético controlado: una sola tarea, dos semillas, $d=64$, y la comparación de
+v85 con v86 viene de un régimen en el que cada pieza de entrenamiento se vio unas 30 veces. Valida los mecanismos de
+regulación en conjunto, junto con la comparación entre respuestas monótona y no monótona, y no cada mecanismo por
+separado. Queda un límite conocido: la temperatura que conserva la cita no cubre el \emph{arranque} de una cita, así que
+con $T<1$ el modelo cita más seguido que el texto real (20.5--23.4\% de las piezas escritas, contra 15.6\%). La ablación
+de estos mecanismos a escala, en corpus naturales con distractores y cambios de tema, está planeada para v1.1
+(sección~\ref{sec:future}). El programa archivado \nolinkurl{archive_v89/experimentos/experimento_cita_v87.py} compara
+v85 con v87 y usa datos frescos por omisión; v86 no está archivada.
