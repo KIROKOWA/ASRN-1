@@ -14,7 +14,7 @@
 """Las secciones del banco que solo tienen sentido en una GPU (banco_a100.ipynb). Cada una agrega su parte a `res`
 (el diccionario que se guarda en resultados.json):
 
-  estabilidad_gpu  lo de docs/ESTABILIDAD_Y_BANCO.md, ahora en la GPU de verdad: el reloj con cumsum de CUDA en 32
+  estabilidad_gpu  lo del informe de estabilidad (ASRN_Technical_Report.md, seccion 4), ahora en la GPU de verdad: el reloj con cumsum de CUDA en 32
                    bits, el kernel ESTABLE contra PyTorch (fp32 y bf16), la fuga causal y el reloj corrido con el
                    kernel compilado, y una capa con 1 M de piezas
   capa_gpu         una capa de mezcla sola (d = 512, lote 1): tiempo de ida y vuelta y memoria pico segun el largo,
@@ -32,8 +32,8 @@ import time
 import torch
 import torch.nn.functional as F
 
-import asrn_v89 as asrn
-import asrn_estable as estable
+import asrn.nucleo as asrn
+import asrn.estable as estable
 import banco_asrn as banco
 import banco_modelos as bm
 import modelos_oficiales as mo

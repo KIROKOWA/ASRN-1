@@ -13,7 +13,7 @@
 # limitations under the License.
 """Prepara FineWeb para entrenar ASRN: baja los archivos parquet de Hugging Face, los tokeniza con el tokenizador de
 GPT-2 (tiktoken, 50 257 piezas; al final de cada documento va la pieza <|endoftext|>) y escribe las piezas en
-archivos .bin (uint16, el formato que lee asrn_v89.leer_piezas).
+archivos .bin (uint16, el formato que lee asrn.leer_piezas).
 
     python entrenar_100m/preparar_fineweb.py --salida DIR [--piezas 2000000000] [--val 10000000] [--fuente fineweb]
 

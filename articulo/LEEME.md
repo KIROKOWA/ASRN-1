@@ -11,7 +11,7 @@ describiste ASRN en esa fecha.
 | `ASRN_Calvario_2026_en.tex`, `ASRN_Calvario_2026_es.tex`, `seccion_citas_*.tex`, `referencias.bib` | Las fuentes en LaTeX |
 | `figuras/en/`, `figuras/es/` | Las figuras (PDF), en inglés y en español |
 | `datos/experimento_citas.json` | Los números del experimento sintético de citas (sección 3.5 del artículo) |
-| `hacer_figuras.py` | Dibuja las figuras con los mismos números de `resultados/` |
+| `hacer_figuras.py` | Dibuja las figuras con los mismos números de `archive_v89/resultados/` (las corridas de v89) |
 | `zenodo.json` | Los datos para llenar el formulario de Zenodo (título, resumen, palabras clave, licencia) |
 
 ## Qué dice el artículo

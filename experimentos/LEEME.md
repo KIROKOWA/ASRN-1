@@ -1,37 +1,38 @@
-# Experimentos
+# Experimentos / Benchmarks
 
-Los cuadernos de Google Colab y los programas que miden a ASRN. Los resultados de cada corrida van a
-[`resultados/`](../resultados/LEEME.md).
+El banco de pruebas de ASRN 1.0 y los cuadernos de Google Colab que lo corren. Los resultados están en
+[`resultados/`](../resultados/LEEME.md); el análisis, en [`ASRN_Technical_Report.md`](../ASRN_Technical_Report.md).
 
 | Archivo | Qué hace |
 |---|---|
-| `pruebas_gpu_a100.ipynb` | El cuaderno grande (A100): pruebas automáticas, comprobaciones en GPU, una capa sola contra la atención, Mamba-2 y RWKV-7, el modelo de 50 millones, la copia desde lejos y WikiText-103 con 3 semillas. Unas dos horas y media. Al final descarga `resultados_gpu.zip` |
-| `medir_velocidad_a100.ipynb` | La velocidad de cada versión de ASRN contra el Transformer en una misma sesión, compilada y sin compilar (unos 10 minutos, más 5–10 para instalar PyTorch 2.14, que hace falta para compilar; el cuaderno lo instala solo) |
-| `medir_velocidad_v89.py` | Lo que corre el cuaderno de velocidad; también se puede correr solo |
-| `rivales_lineales.py` | Mamba-2 y RWKV-7 con los kernels Triton de flash-linear-attention: los rivales de costo lineal |
-| `experimento_cita_v87.py` | El experimento sintético de citas del reporte técnico (v85 contra v87) |
-| `fuentes/` | Los programas que arman los tres cuadernos (incluido el de `entrenar_100m/`) |
+| `banco_a100.ipynb` | **El banco completo en una A100** contra los rivales en su mejor versión disponible: estabilidad numérica en la GPU, una capa sola, un modelo de ~50 M, escritura, copia, MQAR, WikiText-103 y la ablación. Guarda cada resultado en Drive y retoma si Colab se desconecta |
+| `banco_asrn.py` | El banco en sí: costo exacto (FLOPs y bytes guardados), latencia, escritura, calidad (copia, MQAR, texto) y ablación; perfiles `cpu` y `a100` |
+| `banco_gpu.py` | Lo que solo se mide en GPU: estabilidad (reloj de 32 bits con `cumsum` de CUDA, kernel `ESTABLE`, fuga causal, reloj corrido, TF32), capa sola, modelo de ~50 M, escritura y las gráficas |
+| `banco_modelos.py` | ASRN y sus variantes de ablación, y las capas de referencia para el costo exacto |
+| `modelos_oficiales.py` | Los rivales: Transformer++ (receta de Llama con FlashAttention-2), Mamba-2 (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`), con escritura paso a paso |
+| `rivales_lineales.py` | Reimplementaciones de Mamba-2 y RWKV-7 (con los kernels de flash-linear-attention): se usan si el original no se puede instalar |
+| `pruebas_gpu_a100.ipynb` | El cuaderno de verificación en GPU de v89 (pruebas, comprobaciones en GPU, velocidad, copia y WikiText contra las reimplementaciones); produjo las corridas de `archive_v89/resultados/` |
+| `fuentes/` | Los programas que arman los cuadernos (incluido el de `entrenar_100m/`) |
 
-**Perillas del cuaderno grande** (primera celda de código):
+**Correr el banco en CPU** (el costo exacto y la calidad a escala chica):
 
-| Perilla | Qué hace |
-|---|---|
-| `RAPIDO = True` | Versión corta (unos 40 minutos) para comprobar que todo funciona |
-| `HACER_TEXTO_REAL = False` | Se salta WikiText-103, la parte más larga |
-| `SEMILLAS` | Cuántas semillas para la mejor tasa (3 por omisión) |
-| `PROBAR_LINEALES = False` | Sin Mamba-2 ni RWKV-7 |
-| `BLOQUES = True` | Solo compara variantes del bloque local de ASRN (`VARIANTES_BLOQUE`; unos 40 minutos) |
+```bash
+python experimentos/banco_asrn.py costo latencia escritura      # ~5 min
+TRITON_INTERPRET=1 python experimentos/banco_asrn.py costo_kernel
+python experimentos/banco_asrn.py calidad ablacion --tareas copia,mqar
+python experimentos/banco_asrn.py resumir                       # tablas en resultados/banco_cpu/RESUMEN.md
+```
 
-**Gráficas:** al final, el cuaderno grande hace las gráficas de esa corrida con el estilo del repositorio
-(`graficas.html` y `graficas/` dentro de `resultados_gpu.zip`). Para que las del README usen una corrida nueva,
-descomprime el zip en `resultados/corrida_N/` y corre `python resultados/hacer_graficas.py --corrida
-resultados/corrida_N` (sin `--corrida`, usa `corrida_5`).
+La tarea de texto en CPU lee la documentación de Vim 9.1 de `/usr/share/vim/vim91/doc` (paquete `vim-runtime`).
 
 **Cambiar un cuaderno:** no edites el `.ipynb` a mano. Cambia su fuente en `fuentes/` y vuelve a generarlo desde la
 carpeta principal del repositorio:
 
 ```bash
+python experimentos/fuentes/construir_banco_a100.py experimentos/banco_a100.ipynb
 python experimentos/fuentes/construir_pruebas_gpu.py experimentos/pruebas_gpu_a100.ipynb
-python experimentos/fuentes/construir_medir_velocidad.py experimentos/medir_velocidad_a100.ipynb
 python experimentos/fuentes/construir_entrenar_100m.py entrenar_100m/entrenar_asrn_100m.ipynb
 ```
+
+Lo que se usó para desarrollar v89 (el experimento de citas, la medición de velocidad por versión, las sondas
+numéricas) está en [`archive_v89/`](../archive_v89/README.md).

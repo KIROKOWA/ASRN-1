@@ -21,8 +21,9 @@ Modelo de lenguaje con la capa ASRN y lo necesario para entrenarlo y hacerlo esc
     guardado del mejor, reanudar exacto, Ctrl+C guarda; en una GPU o repartido entre varias (FSDP). evaluar()
   - escribir(): escritura rapida con "memoria de lo ajeno"; top_k, top_p, frenos opcionales
   - guardar() / cargar(): guardado atomico, carga segura; carga modelos de v83/v84/v85/v86/v87 (dan los mismos numeros)
-  - linea de comandos: python asrn_v89.py --datos piezas.pt --V 8000 --guardar modelo.pt
-                       torchrun --nproc_per_node=8 asrn_v89.py --fsdp --talla 1b ...   (varias GPUs)
+  - linea de comandos: python -m asrn --datos piezas.pt --V 8000 --guardar modelo.pt
+                       torchrun --nproc_per_node=8 -m asrn --fsdp --talla 1b ...   (varias GPUs)
+                       (python -m asrn usa la capa estable; python -m asrn.nucleo, la capa sin protecciones)
 
 Lo de v86/v87 (todo arranca neutro: con los pesos de v85, v89 calcula lo mismo):
   - reloj de tiempo propio por pieza (beta >= 0) y nucleo continuo alfa_s exp(-gamma (B_t - B_s)) en la busqueda
@@ -52,7 +53,7 @@ Lo nuevo de v88 / ASRN 1.0 (mismas cuentas que v87: los modelos de v87 cargan y 
   - linea de comandos: --talla, --checkpoint {no,asrn,todo}, --fsdp
 
 Uso:
-    import asrn_v89 as asrn
+    import asrn.nucleo as asrn       # el nucleo; el paquete `asrn` da lo mismo con la capa estable por omision
     modelo = asrn.crear_modelo(V=8000, d=64, n_capas=2)          # modelo de lenguaje con ASRN
     cfg = asrn.TALLAS['125m'].con(V=8000); print(cfg.contar_parametros())
     modelo = asrn.crear_desde_config(cfg, semilla=0)            # el mismo modelo desde una configuracion
@@ -270,7 +271,7 @@ if triton is not None:
         """Puntajes del bloque j (C preguntas) de la fila r = b*T + tabla contra sus 2C llaves (el bloque anterior
         y el actual en el orden por casillero), con todo lo que hace _acumular: phi, confirmacion, sufijo, nucleo
         de tiempo y mascara (mismo casillero, entre las C anteriores, llave real).
-        ESTABLE (asrn_estable.py): el reloj llega en dos partes de 32 bits, BT_ (alta) y BLO (baja), de un reloj de 64
+        ESTABLE (asrn/estable.py): el reloj llega en dos partes de 32 bits, BT_ (alta) y BLO (baja), de un reloj de 64
         bits, y el nucleo de tiempo usa la diferencia B_k - B_q tomada ANTES de multiplicar por la tasa (sin
         cancelar dos numeros grandes). Sin ESTABLE, BLO no se lee y todo es como siempre."""
         b = r // T
@@ -451,7 +452,7 @@ class _CasillerosTriton(torch.autograd.Function):
     @staticmethod
     def forward(ctx, phi, V, Qc, Kc, Bt, log_alfa, w, gamma, Pf, orden, ids_o, T, C, escala_phi, escala_c,
                 Bt_bajo=None):
-        """Bt_bajo (opcional, asrn_estable.py): la parte baja (B, L) de un reloj de 64 bits cuya parte alta es Bt.
+        """Bt_bajo (opcional, asrn/estable.py): la parte baja (B, L) de un reloj de 64 bits cuya parte alta es Bt.
         Con ella los kernels corren en modo ESTABLE (ver _cas_puntajes y _cas_softmax); sin ella, como siempre."""
         B, L, P = phi.shape
         D, CF, K = V.shape[-1], Qc.shape[-1], Pf.shape[-1]
@@ -921,7 +922,7 @@ _MEZCLAS = ('conv', 'memoria')
 class BloqueLocal(nn.Module):
     """Contexto local causal: convolucion sobre las k-1 palabras anteriores y la actual, mas una capa densa.
 
-    Variantes (las de por omision son la receta final; las otras se estan midiendo, docs/RENDIMIENTO.md):
+    Variantes (las de por omision son la receta final; las otras se midieron en archive_v89/docs/RENDIMIENTO.md):
       mezcla='conv'     convolucion densa (d x d x k): la mitad de los parametros del bloque, para ver k piezas
       mezcla='memoria'  convolucion por canal (d x k, casi gratis: el presupuesto liberado va a la capa densa) mas una
                         memoria con olvido por canal: m_t = f_t m_{t-1} + (1 - f_t) u_t, con u y f
@@ -930,7 +931,7 @@ class BloqueLocal(nn.Module):
                         estado se ve igual con cualquier largo de texto. Cada canal arranca con su propia escala de
                         tiempo, de 1 a memoria_max piezas en un espectro geometrico (como las tasas de Hawkes de la
                         capa ASRN). Usa el mismo escaneo que la capa ASRN.
-    (Se probaron y se quitaron, resultados/bloques_1: la convolucion por canal sin memoria, que da lo mismo que la
+    (Se probaron y se quitaron, archive_v89/resultados/bloques_1: la convolucion por canal sin memoria, que da lo mismo que la
     receta, y la capa densa con puerta, que empeora.)"""
 
     def __init__(self, d, k=4, ff=128, dropout=0.0, mezcla='conv', memoria_max=1024):
@@ -2119,7 +2120,7 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
     rapido en GPU, necesita PyTorch >= 2.14) o True (el modelo entero; deja de usar los kernels Triton). Un paso con
     perdida NaN/inf se salta (mas de
     `max_saltos` seguidos detiene todo). recorte: norma maxima del gradiente (0/None: sin recorte) o un objeto que se
-    llama sin argumentos despues de cada backward, recorta y devuelve la norma (asrn_estable.RecorteDinamico).
+    llama sin argumentos despues de cada backward, recorta y devuelve la norma (asrn.estable.RecorteDinamico).
     validacion: tensor 1D aparte, evaluado cada `evaluar_cada` pasos.
     guardar_en='modelo.pt': guarda cada `guardar_cada` pasos y al final (archivo que carga cargar() y que sirve para
     reanudar=), y el mejor en validacion en 'modelo.mejor.pt'. Ctrl+C guarda y termina. Devuelve el historial.
@@ -2235,7 +2236,7 @@ def entrenar(modelo, datos, validacion=None, largo=512, lote=16, pasos=10000, lr
             norma = float('nan')
             if math.isfinite(perdida):
                 escalador.unscale_(opt)
-                if callable(recorte):                   # recorte propio, p. ej. asrn_estable.RecorteDinamico(modelo)
+                if callable(recorte):                   # recorte propio, p. ej. asrn.RecorteDinamico(modelo)
                     norma = recorte()
                 else:
                     norma = torch.nn.utils.clip_grad_norm_(base.parameters(), recorte if recorte else float('inf'))
@@ -2310,10 +2311,10 @@ def leer_piezas(archivo):
     return torch.from_file(archivo, shared=False, size=n, dtype=tipo).to(torch.int32)
 
 
-def _principal(args=None):
+def _principal(args=None, preparar=None):
     import argparse
     a = argparse.ArgumentParser(description="Entrenar un modelo ASRN 1.0 (v89) con numeros de pieza ya tokenizados. "
-                                "Varias GPUs: torchrun --nproc_per_node=N asrn_v89.py --fsdp ...")
+                                "Varias GPUs: torchrun --nproc_per_node=N -m asrn --fsdp ...")
     a.add_argument('--datos', required=True, help='piezas de entrenamiento (.pt, .bin uint16, .i32)')
     a.add_argument('--validacion', help='piezas de validacion; si no se da, se aparta --fraccion_val del final')
     a.add_argument('--fraccion_val', type=float, default=0.01)
@@ -2357,7 +2358,7 @@ def _principal(args=None):
         a.error(f"hay {n_env} procesos (torchrun) pero falta --fsdp: sin eso cada proceso entrenaria su propia copia "
                 "del modelo y todos escribirian el mismo archivo")
     if o.fsdp and 'RANK' not in os.environ and not dist.is_initialized():
-        a.error("--fsdp se usa lanzando con torchrun: torchrun --nproc_per_node=N asrn_v89.py --fsdp ...")
+        a.error("--fsdp se usa lanzando con torchrun: torchrun --nproc_per_node=N -m asrn --fsdp ...")
 
     def aviso(texto):                                   # con torchrun, solo el proceso 0 escribe
         if rango_env == 0:
@@ -2415,10 +2416,12 @@ def _principal(args=None):
                       f"una ventana de --largo {o.largo}: se entrena sin validacion")
             val = None
     if o.fsdp:
-        modelo = repartir_fsdp(crear_desde_config(cfg, dispositivo='meta'))
+        modelo = crear_desde_config(cfg, dispositivo='meta')
+        modelo = repartir_fsdp(preparar(modelo) if preparar else modelo)
         materializar(modelo, disp, o.semilla)          # nunca existe entero en un solo proceso
     else:
-        modelo = crear_desde_config(cfg, semilla=o.semilla).to(disp)
+        modelo = crear_desde_config(cfg, semilla=o.semilla)
+        modelo = (preparar(modelo) if preparar else modelo).to(disp)
     try:
         return entrenar(modelo, datos, validacion=val, largo=o.largo, lote=o.lote, pasos=o.pasos, lr=o.lr,
                         calentamiento=o.calentamiento, decaimiento=o.decaimiento, acumular=o.acumular,

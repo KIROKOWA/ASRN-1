@@ -1,301 +1,429 @@
 # ASRN — Adaptive Sparse Recurrence Network
 
-**A copy layer for language models that finds earlier occurrences of the current context with learned hash tables and copies what came next — with memory linear in sequence length.**
+**Exact long-range copying for language models, with bounded work per token: learned hash tables find where the
+current context appeared before, and a gated layer copies what came next.**
 
-[Versión en español](README.es.md) · [How it works](docs/ARQUITECTURA.md) · [Technical report](docs/ASRN_v89_Whitepaper.md) · [Results](resultados/LEEME.md) · License: Apache 2.0
-
-> Code identifiers and comments are in Spanish (the author's language). The math and the API are documented in the technical report.
+[Versión en español](README.es.md) · [Architecture](ARCHITECTURE.md) · [Technical report](ASRN_Technical_Report.md) ·
+[Release notes](RELEASE_NOTES.md) · [Results](resultados/LEEME.md) · Version 1.0.0 · Apache License 2.0
 
 ---
 
-## What it is
+**ASRN** is a sequence-mixing layer for language models, shipped as a PyTorch package that builds, trains, saves and
+runs complete models. It is specialized in one job: finding where the current context occurred earlier in the text and
+copying the token that followed. Attention compares every token with every earlier token, so its work per token grows
+with the context; fixed-state models such as Mamba-2 and RWKV-7 have constant cost per token but compress the past into
+a state of fixed size, which limits exact recall and copying. ASRN keeps exact access to earlier occurrences without
+the growing comparison. Learned sign hashes (8 tables of 14 bits) put every position in a bucket, and each position
+scores only its 32 most recent bucket mates per table. The score combines hash similarity, a learned confirmation term,
+exact suffix matches of up to 4 tokens, and a learned, data-dependent *proper-time clock*. The layer copies the
+embedding of the token that followed each match. A gate decides how much to copy. It reads Hawkes intensities over
+repeated n-grams (1 to 4 tokens) and a repetition streak, the streak through a learned non-monotone response. All
+recurrences run as a parallel associative scan, with fused Triton kernels on GPU. Activation memory is O(N), and in
+training each token scores at most 8 × 32 candidates per layer whatever the sequence length (the bucket and n-gram sorts
+are radix sorts on GPU); step-by-step generation is still O(t) per token in 1.0.
 
-Transformers compare every token with every previous token: O(N²) time and memory. ASRN takes a different route for one specific job — **finding and reusing what already appeared in the text** — and does it sparsely:
+The full model stacks causal local blocks (a short convolution and an MLP) and places one ASRN layer after every
+second block. It has no positional table. The [architecture document](ARCHITECTURE.md) has the diagrams, and the
+[technical report](ASRN_Technical_Report.md) has every formula.
 
-1. **Learned hash tables.** Each of T tables assigns every position to a bucket (n_bits sign bits of a learned projection). A query only looks at its C most recent bucket-mates, so the cost per token is constant.
-2. **Exact suffix confirmation.** Candidates that share an exact suffix (up to 4 tokens) with the current position get a learned bonus.
-3. **Data-dependent proper time.** Each token advances a learned clock β_t ≥ 0. Memory decays with a continuous kernel α_s·e^(−κ(B_t − B_s)) measured in that proper time, not in raw token count.
-4. **Hawkes intensity and repetition streak.** A per-n-gram Hawkes intensity and a repetition-streak counter tell the copy gate *how long* the current quotation has been running, and a learned non-monotonic response lets the gate learn when to stop copying.
-5. **Associative parallel scan.** All the recurrences above run as an even–odd parallel prefix scan: O(N) work, O(log N) depth, O(N) saved activations, stable in fp32 and bf16.
+> Code identifiers and docstrings are in Spanish, the author's language. A short glossary: *pieza* = token,
+> *casillero* = bucket, *reloj* = clock, *racha* = repetition streak, *puerta* = gate, *entrenar* = train,
+> *escribir* = generate, *guardar*/*cargar* = save/load, *largo* = sequence length, *lote* = batch.
 
-The full model stacks causal local blocks (short convolution + MLP) and places **one ASRN layer every two blocks**
-(`largo_cada=2`, the default). There is no positional table.
+### What 1.0 contains
 
-![Inside an ASRN layer: where to copy (green) and whether to copy (orange)](docs/arquitectura_capa.svg)
+- **An installable package** (`pip install .`). `import asrn` builds models whose ASRN layers are the
+  *stable layer* (`CapaASRNEstable`), with numerical protection group A switched on. It has the same parameters as
+  the v89 core layer and computes the same function up to rounding (1.3·10⁻⁷ in the logits). Checkpoints load in
+  either layer, and `asrn.cargar` reads models saved by v83 through v89.
+- **A training command line**: `python -m asrn` (also installed as `asrn-train`), with FSDP for several processes.
+- **A benchmark on an NVIDIA A100** against the official Mamba-2 (`mamba_ssm`) and RWKV-7
+  (`flash-linear-attention`) and against our Transformer++. The benchmark records what favours ASRN and what does not.
+- **The development history** of v85–v89 in [`archive_v89/`](archive_v89/README.md). It is not part of the release.
 
-**[How it works, with every formula →](docs/ARQUITECTURA.md)** (in Spanish; the diagrams and math read in any language).
+See the [release notes](RELEASE_NOTES.md) for the full list of changes.
 
-**Complexity, stated precisely:** activation memory is **O(N)**; time is **O(N log N)** because of the bucket sorts. Both are far below the O(N²) of full attention.
+---
 
-## Results on an A100 GPU
+## Key results (A100 benchmark)
 
-ASRN against a Transformer with FlashAttention and against **Mamba-2** and **RWKV-7**, the other linear-time layers.
-Same data and same size for every model, the best of two learning rates and 3 seeds each. Every number is in
-[`resultados/`](resultados/LEEME.md); **the interactive charts** (hover shows each value, the legend toggles models)
-are in [`resultados/graficas.html`](resultados/graficas.html): download it and open it in a browser. Plot labels are
-in Spanish.
+The models were trained and timed on one NVIDIA A100-SXM4-80GB in Colab on October 9 and 11, 2026, in bf16. For the
+quality rows, each model used the better of two learning rates (10⁻³, 3·10⁻³), and the figures are the mean ± standard
+deviation of 3 seeds. ASRN is the 1.0 stable layer (group A). Every number in the table is in
+[`resultados/banco_a100/`](resultados/banco_a100/RESUMEN.md). The p-value in footnote ³ is computed from its per-seed
+values in [the stability and benchmark report](archive_v89/docs/ESTABILIDAD_Y_BANCO.md) §5.6, and the earlier
+development run it cites is in [`archive_v89/resultados/`](archive_v89/resultados/LEEME.md).
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="resultados/graficas/capa_tiempo_oscuro.svg">
-  <img alt="Time of a single layer vs sequence length: ASRN barely grows; at 262k tokens it takes 60 ms and FlashAttention 1,485 ms" src="resultados/graficas/capa_tiempo_claro.svg">
-</picture>
+| Measurement | ASRN 1.0 | Transformer++ | Mamba-2 | RWKV-7 |
+|---|---|---|---|---|
+| One layer, forward + backward, 1,024 tokens (ms) | 12.2 | 3.2 | 7.7 | 11.2 |
+| One layer, forward + backward, 262,144 tokens (ms) | **66.2** | 1,488.9 | 180.9 | 519.7 |
+| One layer, peak memory at 262,144 tokens (GB) | 10.9 | 5.5 | 8.5 | 21.1 |
+| ~50M model, training throughput at 1,024 tokens/sequence (tokens/s) | 173,346 | 182,654 | 116,745 | 49,431 |
+| ~50M model, training throughput at 32,768 tokens/sequence (tokens/s) | **170,460** | 78,378 | 113,211 | 45,143 |
+| ~50M model, generation with a 65,536-token context (ms/token) | 41.0 | **14.3** | 25.4 | 35.5 |
+| Copy, accuracy at 4× the training length (%) | **99.9 ± 0.2** | 0.2 ± 0.0 | 0.2 ± 0.0 ¹ | 0.3 ± 0.0 ¹ |
+| MQAR, accuracy with 4× the training pairs (%) | **98.5 ± 1.8** | 0.2 ± 0.2 ² | 54.4 ± 5.9 | 30.0 ± 0.3 |
+| WikiText-103 perplexity, 1,024-token context (~45M params) | 67.78 ± 0.88 | 93.70 ± 1.19 | 74.17 ± 1.03 | 72.35 ± 4.03 ³ |
+| WikiText-103 perplexity, 4,096-token context | 63.00 ± 0.86 | 125.56 ± 3.83 | 72.98 ± 1.03 | 70.24 ± 4.05 |
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="resultados/graficas/modelo_velocidad_oscuro.svg">
-  <img alt="Training tokens per second of a 50M model: ASRN stays at ~200k at any length; the Transformer drops from 232k to 96k" src="resultados/graficas/modelo_velocidad_claro.svg">
-</picture>
+¹ Mamba-2 did not learn the copy task even at the training length (0.2%). RWKV-7 had not finished learning it within
+the budget (30.5% ± 25.7 at the training length). Neither row is therefore a test of length extrapolation.
+² Transformer++ did not learn MQAR with either learning rate in this budget. That reflects the budget or learning rate
+of this protocol, not a limit of attention.
+³ ASRN is ahead of RWKV-7 in each seed, but the difference is not significant (paired p = 0.15, n = 3). In an earlier
+development run with another protocol and a reimplemented RWKV-7, RWKV-7 was the best on text (47.87 vs 57.02 for
+ASRN).
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="resultados/graficas/texto_perplejidad_oscuro.svg">
-  <img alt="WikiText-103 perplexity: RWKV-7 47.9, ASRN 57.0, Mamba-2 59.5, Transformer 64.3; on 4x longer inputs the Transformer rises to 123" src="resultados/graficas/texto_perplejidad_claro.svg">
-</picture>
+**Caveats that change the reading.** Nothing was compiled: the benchmark ran on PyTorch 2.11, and `torch.compile` of this
+model needs 2.14. Transformer++ is our own Llama-recipe implementation, with FlashAttention-2 through SDPA and with
+RMSNorm, RoPE and SwiGLU unfused. Mamba-2 ran without `causal-conv1d`, so its speed is pessimistic and the
+ASRN-vs-Mamba-2 speedups are upper bounds. The single-layer rows compare different units: Mamba-2's whole block has
+2.6× the parameters of the ASRN layer. At 262,144 tokens the layer ratio is 2.7×, but the ratio between whole ~50M
+models is 1.5×. Quality was measured at small scale: 2.5–46M parameters, and WikiText-103 training saw 20M
+positions (≈0.44 per parameter), far from convergence. The protocol used two learning rates, three seeds and one text
+corpus that rewards copying. ASRN also has exact token-id matching built in, an inductive bias aligned with copy and
+MQAR. The [technical report](ASRN_Technical_Report.md) analyses every figure, with its caveats.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="resultados/graficas/copia_oscuro.svg">
-  <img alt="Long-range copy accuracy: only ASRN learns it and keeps doing it on inputs 4 and 16 times longer" src="resultados/graficas/copia_claro.svg">
-</picture>
+<p align="center">
+  <img src="resultados/banco_a100/capa_tiempo.png" width="49%" alt="Time of one layer (forward and backward) against sequence length, 1,024 to 262,144 tokens: ASRN stays near 12 ms up to 16k tokens and reaches 66 ms at 262k; Transformer++ reaches 1,489 ms, Mamba-2 181 ms and RWKV-7 520 ms">
+  <img src="resultados/banco_a100/modelo_velocidad.png" width="49%" alt="Training throughput of ~50M models against sequence length: ASRN flat at 170-173k tokens/s; Transformer++ falls from 183k to 78k; Mamba-2 about 115k; RWKV-7 45-49k">
+</p>
+<p align="center">
+  <img src="resultados/banco_a100/calidad_copia.png" width="49%" alt="Copy accuracy against evaluation length, trained at 1,024 tokens: ASRN 100% and 99.9% at 4x, 67.6% at 16x with a wide range across seeds; Transformer++ falls to chance beyond its training length; Mamba-2 at chance; RWKV-7 30% at the training length">
+  <img src="resultados/banco_a100/calidad_wikitext.png" width="49%" alt="WikiText-103 perplexity at 1,024 and 4,096 tokens of context: ASRN 67.8 and 63.0, RWKV-7 72.4 and 70.2, Mamba-2 74.2 and 73.0, Transformer++ 93.7 and 125.6">
+</p>
 
-In short:
+*Chart labels are in Spanish: largo = sequence length, piezas por segundo = tokens per second, exactitud = accuracy,
+perplejidad = perplexity, semillas = seeds. The same folder also has charts for MQAR, layer memory, generation and the
+ablation.*
 
-- **Long inputs, fast.** One ASRN layer takes 60 ms at 262k tokens: 25× less than FlashAttention, 3.6× less than
-  Mamba-2 and 9.2× less than RWKV-7. On short inputs FlashAttention and Mamba-2 are faster.
-- **Training does not slow down.** A 50M model trains at ~200k tokens/s with sequences of 1k or 32k tokens. The
-  Transformer is 1.16× faster at 1,024 tokens, ties at 4,096 and is 1.45× and 2.1× slower at 16k and 32k. Compiling
-  both (PyTorch 2.14): ASRN 214k tokens/s, Transformer 272k at 1,024 tokens and 104k at 32k.
-- **Copying that generalizes.** Only ASRN learns to copy from far back: 99.97% on sequences like the training ones and
-  99.3% on sequences 4× longer (at 16×, 77% ± 23: it varies across seeds). Transformer, Mamba-2 and RWKV-7 are at
-  chance on longer sequences.
-- **Where it loses.** RWKV-7 models text better: perplexity 47.9 vs 57.0 for ASRN (Mamba-2 59.5, Transformer 64.3).
-  On 4× longer sequences ASRN improves to 53.1 and the Transformer breaks down (122.6).
+### Where ASRN leads and where it does not
 
-How it was sped up (from 45k to 214k tokens/s) and why the Transformer is still ahead on short inputs (in Spanish):
-[`docs/RENDIMIENTO.md`](docs/RENDIMIENTO.md).
+**Leads, in this benchmark:**
 
-## Status (October 2026)
+- **Training throughput is nearly flat with sequence length** (−1.7% from 1,024 to 32,768 tokens). A ~50M model
+  trains at 170–173k tokens/s from 1,024 to 32,768 tokens per sequence. ASRN overtakes Transformer++ between 1k and 4k
+  tokens (~2.3k interpolated) and is 2.17× faster at 32k. It is 1.5× faster than the unfused Mamba-2 at every length
+  and 3.5–3.8× faster than RWKV-7.
+- **Single layers on very long inputs.** From ~19k tokens the ASRN layer is the fastest layer measured. At 262,144
+  tokens it is 22.5× faster than attention, 2.7× faster than a Mamba-2 block and 7.8× faster than RWKV-7. In exchange
+  it uses 2.0× the memory of attention and 1.3× that of Mamba-2, and about half that of RWKV-7.
+- **Exact retrieval beyond the training length.** ASRN copies at 4× the training length (≥ 99.67% in every seed),
+  where Transformer++ falls to chance. With 2× and 4× the MQAR pairs it scores 99.6% and 98.5%, against 83.4% and
+  54.4% for Mamba-2 and 59.2% and 30.0% for RWKV-7. These are the tasks that match ASRN's built-in exact matching.
+- **WikiText-103 perplexity at this small budget**, with all the caveats above.
 
-This is research code. We separate what has been measured from what has not.
+**Does not lead:**
 
-**Confirmed by automated tests (62 tests, CPU):**
-- Same function as previous versions: models saved by v85 and v87 load and produce the same outputs (up to 32-bit
-  rounding, ~1e-7).
-- Gradient checkpointing (`'asrn'` / `'todo'` levels): identical loss and gradients; saved activation memory 631 MB → 175 MB → 94 MB on a d=256, 8-layer test model at L=1024.
-- Meta-device construction + `materializar()`: bit-identical to normal construction with the same seed, without ever holding the full model in one process.
-- FSDP2 with 2 processes (CPU, gloo): forward, gradient norm and AdamW step match a single process; training, saving and resuming work in both directions (1 process ↔ several).
-- `torch.compile` produces a single graph with the same results (CPU, PyTorch 2.14).
-- Causality: changing future tokens never changes earlier outputs; edge cases (length 1, batch 1, vocabulary of 2) run; bad options and files fail with clear messages.
+- **Short inputs at batch 1.** Up to 16k tokens one ASRN layer takes about 12 ms regardless of length, against
+  3.2–9.9 ms for attention and 7.7–11.1 ms for Mamba-2. The floor is probably the cost of launching many small kernels
+  without compilation (it was not profiled in this run). In development, CUDA Graphs brought one layer at 1,024 tokens
+  from 11.4 to 1.6 ms. In the ~50M model at 1,024 tokens, Transformer++ is 5% faster.
+- **Memory per layer.** One ASRN layer needs about 40 KB of peak training memory per token, against 20 KB for
+  attention and 31 KB for a Mamba-2 block (RWKV-7: 79 KB).
+- **Generation.** It is the slowest of the four at batch 1 (41 ms/token). The GPU time is flat with context, probably
+  because kernel launches dominate (not profiled). The algorithm is still O(t) per new token: on CPU, with a small model,
+  it takes 3.8 ms/token at 512 tokens of context and 14.6 ms/token at 32,768.
+- **Learning speed within the training length.** Transformer++ learns the copy task in ≤ 200 steps, and ASRN in
+  1,000–1,200 steps at the same learning rate. No comparison was made at equal compute.
 
-**Confirmed in experiments (see the technical report):**
-- Synthetic quotation task: the copy gate learns by itself to stop at the maximum quotation length in the data; the longest copied run drops from 63 to 10–11 tokens with default sampling and no inference-time knobs.
-- −44% saved activation memory per ASRN layer versus v85, same math.
+### What the ablation shows
 
-**Measured on A100 GPUs** (five full notebook runs; [`resultados/`](resultados/LEEME.md), in Spanish):
-- GPU output matches CPU, causality holds, bf16 training works, and FSDP with NCCL matches the unsharded model.
-- One ASRN layer every two blocks (`largo_cada=2`) has almost the same parameter count, learns the same (WikiText 57.0
-  vs 56.5, within seed variation; copying holds) and trains 13–18% faster. That is why it became the default in
-  October 2026; `largo_cada=1` gives the previous shape.
-- Local blocks: replacing the convolution with a fading memory (`mezcla='memoria'`) lowers perplexity by 5.7% but
-  breaks copying on longer sequences (35% at 4×). The convolution stays the default.
+On the A100, each component of the ASRN layer was removed in turn on copy and MQAR, with 3 seeds. Only two findings are
+conclusive:
 
-**Stability review (October 2026, CPU and A100; [report in Spanish](docs/ESTABILIDAD_Y_BANCO.md)):** two numerical defects found
-in `asrn_v89.py` and fixed in [`asrn_estable.py`](asrn_estable.py), which keeps the same weights and gives the same
-outputs in normal use (to rounding, 1e-7): (1) the bucket mask is a score of −1e9, not −∞, so with an extreme time
-kernel the softmax moves its mass to invalid keys, including the query itself and later tokens (a causality leak,
-reproduced in PyTorch and in the Triton kernel); (2) the proper-time clock is a 32-bit running sum, which loses 2% of
-precision between neighbouring tokens at 1M tokens, 10% at 4M, and stops advancing from 16M (CUDA's `cumsum` on an
-A100 gives the same: 2.2%, 8.6%, and stopped on 16% of the steps at 16M). The stable layer uses an exact mask and a
-64-bit clock (two 32-bit parts in the kernel; on GPU its projection avoids TF32), plus bounds on β, log α and the gate
-signals, and an optional per-group dynamic gradient clipping (`RecorteDinamico`). On an A100 it closes the leak
-exactly and costs +3% time and +4–5% memory at 262k tokens.
+1. **The ASRN layer is what solves copy and MQAR.** Without it (`solo_local`) the loss stays at chance in all seeds.
+   This holds by construction, since the local blocks see only the last 13 tokens.
+2. **Mixing the tables by log-sum-exp** (`mezcla_lse`, a candidate that is *not* adopted in 1.0) leaves the copy plateau
+   600–800 steps earlier. It does not generalize better, and it is about 3× slower per run (for now it exists only in
+   PyTorch).
 
-**Against the rivals on an A100 (October 2026):** with our Transformer++ (Llama recipe with FlashAttention-2; its
-norms, RoPE and SwiGLU are not fused), the official Mamba-2 (`mamba_ssm`, without `causal-conv1d`) and the official
-RWKV-7 (`flash-linear-attention`), nothing compiled. A ~50M ASRN model trains at 170–173k tokens/s from 1k to 32k
-tokens per sequence; Transformer++ drops from 183k to 78k (ASRN is 2.17× faster at 32k, 5% slower at 1k), Mamba-2
-stays at ~115k and RWKV-7 at 45–49k. One layer alone is among the slowest below 16k tokens (a ~12 ms launch floor) and
-the fastest from ~19k (at 262k: 22.5× attention, 2.7× a whole Mamba-2 block and 7.8× RWKV-7, with 2.0×, 1.3× and 0.5×
-their memory). Generation is the slowest (41 ms per token; Transformer++ 14, Mamba-2 25, RWKV-7 35). Quality at small
-scale (3 seeds, two learning rates): copy at 4× the training length 99.9% (Transformer++ at chance; Mamba-2 did not learn it and RWKV-7
-had not finished learning it within the budget), MQAR with 4× the pairs 98.5% vs 54.4% for Mamba-2 and 30.0% for RWKV-7
-(Transformer++ did not learn MQAR in this budget), and WikiText-103 perplexity (45M parameters, 20M training
-positions) 67.8 vs 72.4 (RWKV-7, high seed variance, not significant), 74.2 (Mamba-2) and 93.7 (Transformer++).
-Caveats in the report: an earlier run with another protocol and a reimplemented RWKV-7 had RWKV-7 best on text,
-learning rates at the grid edges (at 1e-3 Mamba-2 beats ASRN), one corpus, far from convergence.
+Removing the gate, the gate signals, the clock, the Hawkes intensity and streak, the exact suffix or the confirmation
+made **no measurable difference** with 3 seeds. Copy and MQAR evaluate only positions where copying is correct, so
+these tasks do not exercise the parts that decide when *not* to copy. With only two tables, copy was learned in 1 of 3
+seeds, which is suggestive but not conclusive. Protection group B showed no measurable cost or effect. The evidence for
+the Hawkes intensity, the streak and the non-monotone gate comes from an earlier **synthetic quotation experiment**.
+There, the gate learned by itself to stop quotations at the maximum length present in the data, and the longest
+quoted run with default sampling dropped from 63 tokens (v85) to 12. A version with a monotone response did not brake
+long quotations. That is one synthetic task with two seeds, so these components remain unproven on natural text. Each
+of the following experiments would settle part of the question: a task with distractors or bounded quotations, a task
+with topic shifts (for the clock), a short WikiText ablation of the gate, and five or more seeds. Section 7 of the
+[technical report](ASRN_Technical_Report.md) audits each component.
 
-**Not yet tested:** multi-GPU training, large models (the [kit to train a 100M one](entrenar_100m/LEEME.md) is ready
-but has not been run), compute-matched comparisons, Long Range Arena, and scaling curves. In the five runs above, Mamba-2 and RWKV-7
-are reimplementations (not the official trained models), and their training speed there does not represent their
-optimized versions; the October 2026 benchmark uses the official Mamba-2 code and RWKV-7 code instead.
+### Numerical stability (new in 1.0)
 
-## Train a 100M ASRN
+A review of the v89 core layer reproduced the following failures. The stable layer closes each one.
 
-[`entrenar_100m/`](entrenar_100m/LEEME.md) has everything to train a **103.5M-parameter** ASRN from scratch (12 layers
-of width 768, like GPT-2 small) on Google Colab with **FineWeb** from Hugging Face: it downloads and tokenizes the
-data, trains on ~2B tokens, saves to Google Drive every 100 steps and resumes by itself if Colab disconnects, and at the
-end plots the curves, measures perplexity and writes sample text. About 5–7 hours on an A100 (instructions in Spanish).
+| Failure of the core layer | Measured (A100 unless noted) | Stable layer |
+|---|---|---|
+| The causal mask is a score of −10⁹, not −∞. With an extreme time kernel, the softmax moves its mass to invalid keys, including future tokens | The future changes the past by 0.016 with γ = 10⁹ (Triton kernel) | 0 exactly (`mascara_exacta`) |
+| The 32-bit clock B_t = Σβ, computed with CUDA `cumsum` | The error of B_t − B_{t−1} is 2.2% at 2²⁰ tokens, 8.6% at 2²² and 50% at 2²⁴. The clock stops advancing on 1.1% of steps at ~4M tokens and on 16% at ~16M | 64-bit clock, split into two 32-bit halves in the kernel (`reloj_64`) |
+| The score cancels large clock values | With the clock offset by 10⁶, 1.6·10⁷ and 10⁹, the output drifts by 9.4·10⁻⁵, 2.8·10⁻³ and 8.8·10⁻² | 5.5·10⁻⁸, the same at every offset (TF32 off) |
+| TF32 in the clock projection | B_t moves 2.0 units over 65,536 tokens | 1.2·10⁻¹⁰ (`_ProyeccionIEEE`) |
+| β has no upper bound | B overflows and the layer outputs NaN (reproduced in a CPU test) | β ≤ 10⁴ (`beta_max`) |
 
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/entrenar_100m/entrenar_asrn_100m.ipynb)
+Group A also includes two preventive bounds, `log_alfa_min` and `mejor_max`. The failures they guard against were
+deduced from the code and were not measured. On the A100, group A as a whole costs +3% time at 262,144 tokens and
++4–5% memory at every length (measured before `_ProyeccionIEEE` was added). The protection is advisable from ~1M tokens
+per sequence and necessary from ~16M. Group B (`tope_puerta`, `kappa_min`) changes the function, so it is off by
+default and intended for training from scratch on long inputs. `RecorteDinamico` clips the gradient per parameter group
+(clock, gate, rest) with an adaptive threshold.
 
-## Any model size
+---
 
-Ask for the number of parameters you want; the code builds the configuration:
-
-```python
-import asrn_v89 as asrn
-
-cfg = asrn.ConfigASRN.para_parametros('50m', V=32000)       # also '3k', '1.5b', 7e9 ...
-print(cfg.d, cfg.n_capas, cfg.contar_parametros())          # 600 9 48623832 (exact count, no memory used)
-
-cfg = asrn.ConfigASRN.para_parametros('50m', V=32000, n_capas=12)   # fix anything you want; the rest adapts
-```
-
-From the command line: `--parametros 50m --V 32000`. The search uses an exact closed-form parameter count, so it checks
-thousands of shapes in under 4 seconds and lands within 3% of the target, from a few thousand parameters (with a reduced
-ASRN layer) to tens of billions. Among shapes within 3%, it picks a width/depth ratio close to 64. That is a reasonable
-shape rule, not a measured optimum. If the target cannot be reached (for example, a vocabulary so large that the
-embedding table alone exceeds it, or fixed values that leave nothing to adjust), it warns, or raises an error that says
-why when the closest shape is more than 50% off.
-
-You can also set every field by hand with `asrn.ConfigASRN(V=..., d=..., n_capas=..., ...)`, and `asrn.TALLAS` holds a
-few example configurations.
-
-That the code can *build and shard* a model of any size says nothing about how well it *learns*. Models above ~300M
-parameters have never been trained.
-
-## Install
+## Installation
 
 ```bash
-pip install -r requirements.txt      # torch>=2.9 and numpy
+git clone https://github.com/KIROKOWA/ASRN-1.git
+cd ASRN-1
+pip install .                  # Python >= 3.11, PyTorch >= 2.9, NumPy
+pip install ".[bench]"         # optional, for the benchmark: flash-linear-attention, datasets, tiktoken, einops, matplotlib
 ```
 
-Needs PyTorch 2.9 or newer and NumPy (saving a sharded FSDP run uses it). All tests pass with PyTorch 2.14 and with
-2.9 (where the `torch.compile` test is skipped); with 2.6–2.8 the FSDP tests fail. `torch.compile` is optional and
-needs PyTorch 2.14 (2.6–2.13 fail or crash with this model). Fastest on GPU is compiling by parts
-(`compilar='partes'`, `--compilar`, or `asrn.compilar_partes(model)`): the local blocks and the small parts of each
-layer, keeping the layer's Triton kernels; on an A100 it raises training speed by ~25%. `compilar=True`
-(`--compilar todo`) compiles the whole model and stops using the Triton kernels.
+`requirements.txt` lists the same runtime dependencies (`torch>=2.9`, `numpy`) for running from the clone without
+installing. `mamba-ssm` is not part of the `bench` extra and is installed separately (the A100 notebook installs it).
+
+- **GPU and Triton.** On CUDA, the bucket attention and the associative scan run as Triton kernels when Triton is
+  importable. Triton is optional: without it, or on CPU, every kernel has a PyTorch path that computes the same values
+  up to rounding. `ASRN_TRITON=0` disables the kernels, and `TRITON_INTERPRET=1` runs them in the Triton interpreter on
+  CPU, which checks the arithmetic but not the speed.
+- **Precision.** Keep the weights in float32 and get bf16 speed through autocast (`entrenar(..., precision='bf16')`, or
+  `torch.autocast` at inference). The layer mixes 32- and 64-bit arithmetic, so converting a model with
+  `.to(torch.bfloat16)` or `.half()` is rejected with an explicit error.
+- **Compilation.** `torch.compile` of this model requires PyTorch ≥ 2.14. Compiling by parts (`compilar='partes'`,
+  `--compilar` or `asrn.compilar_partes(model)`) compiles the local blocks and the small parts of each ASRN layer and
+  keeps the Triton kernels. During development it was the fastest GPU setting for the core model (+26% training
+  throughput on an A100). It has not been benchmarked with the stable layer, and the 1.0 benchmark ran uncompiled.
+- **Colab.** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) runs the full A100 benchmark, and
+  [`entrenar_100m/`](entrenar_100m/LEEME.md) is a Colab kit to train a 103.5M-parameter model on FineWeb (prepared,
+  not yet run).
+
+[![Open the benchmark in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/banco_a100.ipynb)
 
 ## Quick start
 
+`tokens` is a 1-D tensor of token ids from any tokenizer.
+
 ```python
-import asrn_v89 as asrn
+import asrn
 
-cfg = asrn.ConfigASRN.para_parametros('125m', V=32000)   # any size you want
-print(cfg.contar_parametros())                  # exact count, no memory used
-
+# Build a model. ConfigASRN.para_parametros finds a shape for any target size (exact count, no memory used).
+cfg = asrn.ConfigASRN.para_parametros('50m', V=32000)
+print(cfg.d, cfg.n_capas, cfg.contar_parametros())      # 600 9 48623832
 modelo = asrn.crear_desde_config(cfg, semilla=0).to('cuda')
-asrn.entrenar(modelo, tokens, validacion=tokens_val, largo=1024, lote=16, pasos=20000,
-              guardar_en='modelo.pt')           # bf16, warmup + cosine, resume, Ctrl+C saves
-texto, _ = asrn.escribir(modelo, prompt_tokens, n_nuevos=200)
+# or by hand: modelo = asrn.crear_modelo(V=32000, d=512, n_capas=12, semilla=0)
+
+# Train: AdamW, warmup + cosine, bf16 autocast on GPU, NaN steps skipped, Ctrl+C saves.
+# Writes modelo.pt (weights, optimizer and step, for resuming) and modelo.mejor.pt (best validation, weights only).
+historial = asrn.entrenar(modelo, tokens, validacion=tokens_val, largo=1024, lote=16, pasos=20000, lr=1e-3,
+                          guardar_en='modelo.pt',
+                          recorte=asrn.RecorteDinamico(modelo))   # optional; the default is a global clip at 1.0
+# Resume later with asrn.entrenar(modelo, tokens, ..., reanudar='modelo.pt').
+
+# Load, evaluate and generate.
+modelo = asrn.cargar('modelo.mejor.pt', dispositivo='cuda')
+print(asrn.evaluar(modelo, tokens_val, largo=1024))       # {'perdida': ..., 'perplejidad': ..., 'piezas': ...}
+secuencias, logits = asrn.escribir(modelo, prompt, n_nuevos=200, temperatura=0.8, top_k=40)
+# prompt: (length,) or (batch, length). escribir returns (prompt + new tokens, per-step logits) on the CPU;
+# pass devolver_logits=False to get (sequences, None). asrn.guardar(modelo, 'archivo.pt') saves config + weights.
 ```
 
-`tokens` is a 1-D tensor of token ids from any tokenizer.
+**Training from scratch on long inputs.** Add protection group B, which bounds the gate logit and sets a floor on the
+Hawkes and streak decay rates so that intensities stay in the range seen in training:
+
+```python
+proteccion = asrn.Protecciones.textos_largos(largo_entrenamiento=4096)
+modelo = asrn.crear_modelo(V=32000, d=512, n_capas=12, semilla=0, protecciones=proteccion)
+```
+
+**The unprotected core.** `asrn.nucleo` is the v89 code with the original `CapaASRN`, and
+`Protecciones.ninguna()` reproduces it bit for bit. `asrn.convertir` swaps the ASRN layers of a model for stable ones in
+place, keeping the weights:
+
+```python
+import asrn.nucleo
+nucleo = asrn.nucleo.crear_modelo(V=32000, d=512, n_capas=12, semilla=0)   # CapaASRN, no protections
+asrn.convertir(nucleo)                                                      # now CapaASRNEstable, group A, same weights
+```
+
+**Choosing a size.** `ConfigASRN.para_parametros(target, V, **fixed)` takes a number or a string ('3k', '50m', '1.5b',
+7e9). It searches width and depth with an exact closed-form parameter count, and keeps any field you fix (for example
+`d=512` or `n_capas=12`). Among the shapes within 3% of the target, it picks the one whose width-to-depth ratio is
+closest to 64. That is a reasonable shape rule, not a measured optimum. If no shape comes within 50%, it raises an error
+that explains why. `asrn.TALLAS` holds example configurations from `'nano-3k'` to `'27b'`. Being able to build and
+shard a model of a given size says nothing about how well it learns. With the 1.0 recipe, the largest model trained
+for quality has ~45M parameters (WikiText-103; the ~51M models of the speed benchmark were only timed). Earlier
+versions, with a different shape, trained one of ~300M. The `'1b'` configurations and larger have never
+been trained.
+
+Other entry points: `checkpoint='asrn'` or `'todo'` recomputes layers in the backward pass to save memory.
+`crear_desde_config(cfg, dispositivo='meta')`, followed by `repartir_fsdp` and `materializar`, builds a sharded model
+that never exists whole in one process. `PasoGrafado` records a whole training step as a CUDA Graph. The layer alone is
+`asrn.CapaASRNEstable(d)`, called as `h = capa(E, h, piezas)`.
 
 ## Command line
 
-```bash
-# one GPU
-python asrn_v89.py --datos tokens.bin --parametros 125m --V 32000 --checkpoint todo --guardar modelo.pt
-
-# several GPUs (FSDP); use --ancho instead of --d with torchrun
-torchrun --nproc_per_node=8 asrn_v89.py --fsdp --parametros 1b --V 32000 --datos tokens.bin --guardar modelo.pt
-
-# resume (also from 1 GPU to several, or back); pass the same --pasos as the original run
-python asrn_v89.py --datos tokens.bin --reanudar modelo.pt --guardar modelo.pt
-```
-
-Data formats: `.pt` (1-D tensor), `.bin` or `.u16` (raw uint16), `.i32` or `.u32` (raw int32).
-
-Resume from the file given to `--guardar` (it holds the optimizer state and the step). The `.mejor.pt` file (best
-validation loss) holds only the weights: load it with `cargar()`. `--largo_cada 1` puts one ASRN layer in every block
-(the previous shape) and `--mezcla memoria` replaces the local blocks' convolution with the fading memory.
-
-## Tests
+`python -m asrn` (or `asrn-train` after `pip install .`) trains a model with the stable layer.
+`python -m asrn.nucleo` takes the same flags and trains the unprotected core. (For this form Python prints a
+`RuntimeWarning` from `runpy`, because the package has already imported `asrn.nucleo`; training runs normally.)
 
 ```bash
-python pruebas/test_asrn_v89.py            # all 62 (2 to 4 minutes on CPU)
-python pruebas/test_asrn_v89.py fsdp       # only tests whose name contains "fsdp"
-python pruebas/test_asrn_estable.py        # 15 tests of the protected layer (asrn_estable.py)
-python pruebas/verificar_gpu_v89.py        # 7 GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile,
-                                           #   GPU = CPU, causality, step-by-step generation
+# one GPU: choose a size with --parametros (needs --V), or take an example with --talla
+python -m asrn --datos tokens.bin --V 32000 --parametros 125m --guardar modelo.pt
+asrn-train --datos tokens.bin --talla 125m --largo 1024 --lote 16 --pasos 20000 --checkpoint todo --guardar modelo.pt
+
+# several GPUs with FSDP (launch with torchrun; use --ancho rather than --d)
+torchrun --nproc_per_node=8 -m asrn --fsdp --parametros 1b --V 32000 --datos tokens.bin --guardar modelo.pt
+
+# resume from the --guardar file (it holds the optimizer state and the step); pass the original --pasos
+python -m asrn --datos tokens.bin --reanudar modelo.pt --guardar modelo.pt --pasos 20000
 ```
 
-**On a GPU (Google Colab, A100):** open [`experimentos/pruebas_gpu_a100.ipynb`](experimentos/pruebas_gpu_a100.ipynb)
-in Colab and choose *Runtime → Run all*. It runs the tests and the GPU checks, measures memory and time against
-attention (FlashAttention and the naive N×N version), Mamba-2 and RWKV-7, trains every model at the same size on a
-long-range copy task and on WikiText-103 (two learning rates per model; the best one repeated with 3 seeds, reported
-as mean ± standard deviation), and saves every number and plot in `resultados_gpu.zip`, including that run's
-interactive page `graficas.html`. To make the repository charts use a new run, unzip it into `resultados/corrida_N/`
-and run `python resultados/hacer_graficas.py --corrida resultados/corrida_N`.
+| Flag | Meaning |
+|---|---|
+| `--datos`, `--validacion` | Token ids: `.pt` (1-D tensor), `.bin` / `.u16` (raw uint16), `.i32` / `.u32` (raw int32). Without `--validacion`, the last `--fraccion_val` of the data (default 0.01) is held out |
+| `--V`, `--parametros`, `--talla` | Vocabulary size; target parameter count (`3k`, `50m`, `1.5b`); or an example from `TALLAS` |
+| `--ancho` / `--d`, `--capas`, `--largo_cada` | Width, number of local blocks, one ASRN layer every *n* blocks (default 2) |
+| `--mezcla`, `--memoria_max`, `--dropout` | Local block: `conv` (the release recipe) or `memoria` (experimental); with `memoria`, tokens it remembers (1024); dropout (0) |
+| `--largo`, `--lote`, `--acumular`, `--pasos` | Tokens per sequence (512), sequences per batch (16), accumulated batches (1), steps (20000) |
+| `--lr`, `--calentamiento`, `--decaimiento` | Learning rate (1e-3), warmup steps (default 2% of the steps, at most 2,000), weight decay (0.1) |
+| `--precision` | `auto` (bf16 on GPUs that support it), `fp32`, `bf16`, `fp16` |
+| `--checkpoint [asrn\|todo]` | Recompute the ASRN layers, or everything, in the backward pass |
+| `--compilar [partes\|todo]` | `torch.compile` by parts (no value; PyTorch ≥ 2.14) or the whole model |
+| `--fsdp` | Shard the model across the torchrun processes |
+| `--evaluar_cada`, `--guardar`, `--guardar_cada`, `--reanudar`, `--semilla` | Validation interval (500), output file (`modelo.pt`), save interval (1000), resume file, seed (0) |
 
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/pruebas_gpu_a100.ipynb)
+`python -m asrn --help` lists every flag. The `.mejor.pt` file holds only the weights, so load it with `asrn.cargar()`.
 
-**Everything against the rivals:** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) runs the
-benchmark of [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md) on an A100 against Transformer++ (our Llama
-recipe with FlashAttention-2), the official Mamba-2 (`mamba_ssm`) and RWKV-7 (`flash-linear-attention`): stability
-checks on the real GPU, per-layer cost, training and generation speed, copy, MQAR, WikiText-103 and the ablation
-(~3 h 20 min, saved to Google Drive after every run and resumed automatically; results of the first run in
-[`resultados/banco_a100/`](resultados/banco_a100/RESUMEN.md)).
+## Running the tests
 
-**Speed:** [`experimentos/medir_velocidad_a100.ipynb`](experimentos/medir_velocidad_a100.ipynb) (about 10 minutes on an
-A100) compares the current layer against the previous version in the same session and shows where the time goes.
-
-## Repository layout
-
-```
-asrn_v89.py           all of ASRN in one file: the layer, the model, configuration, training, generation, FSDP, CLI
-asrn_estable.py       the ASRN layer with numerical protections for very long inputs (same weights as asrn_v89)
-requirements.txt      torch and numpy
-docs/                 how it works (ARQUITECTURA.md), the technical report, speed (RENDIMIENTO.md) and the diagrams
-resultados/           the A100 runs (resultados.json), the charts (SVG and the interactive page) and their summary
-entrenar_100m/        everything to train a 103M ASRN on FineWeb in Colab
-experimentos/         the Colab notebooks (GPU tests, speed), Mamba-2 and RWKV-7 (rivales_lineales.py), the
-  fuentes/            benchmark suite (banco_asrn.py) and the quotation experiment; in fuentes/, the notebook builders
-pruebas/              the automated tests and the GPU check
-  versiones_anteriores/   v85 and v87, kept only so the tests and the quotation experiment can compare against them
+```bash
+python pruebas/test_nucleo.py          # 62 tests of the core, incl. loading v85/v87 checkpoints (a few minutes on CPU)
+python pruebas/test_nucleo.py fsdp     # only the tests whose name contains "fsdp"
+python pruebas/test_estable.py         # 17 tests of the stable layer and the package API
+python pruebas/verificar_gpu.py        # 7 GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile,
+                                       #   GPU = CPU, causality, step-by-step generation = full sequence
 ```
 
-## Known limitations
+The core tests cover equality with v85 and v87, gradient checkpointing, meta-device construction, FSDP2 with two CPU
+processes, causality and edge cases. The compatibility tests load `archive_v89/versiones_anteriores/`. On CPU, the
+Triton kernels run in the interpreter.
 
-- ASRN's advantage comes from finding and reusing repetitions. On tokens that never repeat, earlier experiments found it slightly worse than a local-only baseline.
-- In `asrn_v89.CapaASRN` the proper-time clock is 32-bit: beyond ~1M tokens per sequence use `asrn_estable` (64-bit
-  clock and exact mask).
-- Generation (`escribir`) scores the new token against the whole memory before keeping the C most recent per bucket:
-  O(t) per new token (3.8 ms at 512 tokens of context, 14.6 ms at 32k on CPU). On an A100 it is flat at ~41 ms per
-  token up to 64k of context (launch-bound) and 2.8× slower than Transformer++. An O(1) design is described in
-  [docs/ESTABILIDAD_Y_BANCO.md](docs/ESTABILIDAD_Y_BANCO.md), section 2.4.
-- fp16 with FSDP is rejected on purpose; use bf16.
-- Keep the weights in float32 and get bf16/fp16 speed through autocast (`entrenar(..., precision='bf16')`, or
-  `torch.autocast` when you run the model). Converting the model with `.to(torch.bfloat16)` or `.half()` is rejected
-  with a clear error: the layer mixes 32- and 64-bit arithmetic (clock, signatures, n-gram keys).
-- Saving while sharded (FSDP) gathers the full weights and the AdamW state in the RAM of process 0 (about 12 bytes per
-  parameter: ~84 GB for 7B). When resuming, the processes of one machine share a single memory-mapped copy of the file.
+## Reproducing the benchmark
 
-## How ASRN was made
+**On CPU**, to get the exact cost per layer (FLOPs and bytes saved for the backward pass), latency, generation and
+small-scale quality:
 
-ASRN was conceived and directed by **Alexis Calvario**. The idea of a copy layer that finds earlier occurrences of the
-current context, and the direction of each version (what to try next, which results to keep and which to discard)
-came from Alexis.
+```bash
+python experimentos/banco_asrn.py costo latencia escritura            # ~5 min
+TRITON_INTERPRET=1 python experimentos/banco_asrn.py costo_kernel     # saved bytes with the Triton kernel
+python experimentos/banco_asrn.py calidad ablacion --tareas copia,mqar   # hours on CPU
+python experimentos/banco_asrn.py resumir                             # tables in resultados/banco_cpu/RESUMEN.md
+```
 
-The code, the tests, the bug fixes and the optimizations were written with AI assistance (Claude, by Anthropic),
-working under Alexis's direction across every version of ASRN. Alexis does not write code; the role was the research
-one: proposing the ideas, deciding the experiments, and judging the results.
+These commands write to `resultados/banco_cpu/` and replace the shipped results; add `--salida /tmp/banco_cpu` to each
+command to keep them.
 
-Because of that, every claim in this repository is backed by something you can run: the automated tests
-(`python pruebas/test_asrn_v89.py`), the quotation experiment (`experimentos/experimento_cita_v87.py`), the GPU check
-(`pruebas/verificar_gpu_v89.py`) and the Colab notebooks. What has not been measured is marked as untested. If you find something that does not hold,
-please open an issue.
+The CPU text task reads the Vim 9.1 documentation from `/usr/share/vim/vim91/doc` (package `vim-runtime`).
+
+**On an A100**, open [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) in Colab with an A100 runtime and
+choose *Run all*. The notebook installs the official rivals. If an original rival does not train on that GPU, it falls
+back to the reimplementation in `rivales_lineales.py` and records this in the `implementacion` column. It saves every
+section to Google Drive as soon as the section finishes and resumes after a disconnection. A full run was estimated at
+~3 h 20 min (~43 Colab compute units), and a quick mode takes ~1 h 20 min. Three items have not been run yet:
+`mezcla_lse` on MQAR with its fix, Transformer++ generation without a memory artifact, and extra Transformer++
+learning rates on WikiText. The development probes and the synthetic quotation experiment are still runnable from
+`archive_v89/` (`python archive_v89/sondas/reloj.py`,
+`python archive_v89/experimentos/experimento_cita_v87.py`).
+
+## Repository structure
+
+```text
+asrn/                     the package (pip install .)
+├── __init__.py           public API: crear_modelo, crear_desde_config, cargar (stable layer, group A), entrenar,
+│                         evaluar, escribir, guardar, ConfigASRN, TALLAS, Protecciones, RecorteDinamico, convertir, ...
+├── __main__.py           python -m asrn / asrn-train: the training command line with the stable layer
+├── estable.py            CapaASRNEstable, Protecciones, convertir(), RecorteDinamico
+└── nucleo.py             the v89 core: CapaASRN and its Triton kernels (incl. the ESTABLE mode), BloqueLocal,
+                          ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir, guardar/cargar, FSDP, CLI
+pruebas/                  test_nucleo.py (62 tests), test_estable.py (17 tests), verificar_gpu.py (7 GPU checks)
+experimentos/             the benchmark: banco_a100.ipynb (Colab A100), banco_asrn.py (CPU and A100 profiles),
+                          banco_gpu.py, banco_modelos.py, modelos_oficiales.py (Transformer++, Mamba-2, RWKV-7),
+                          rivales_lineales.py (reimplementations), pruebas_gpu_a100.ipynb, fuentes/ (notebook builders)
+resultados/               banco_a100/ (A100 runs, Oct 9 and 11, 2026: JSON, summary, charts), banco_cpu/ (CPU)
+entrenar_100m/            Colab kit to train a 103.5M-parameter ASRN on FineWeb (prepared, not yet run)
+articulo/                 LaTeX preprint drafts (English and Spanish), bibliography, Zenodo metadata
+archive_v89/              development history of v85-v89; not part of the release
+ARCHITECTURE(_es).md      how 1.0 is built: package layout, data flow, diagrams, design invariants
+ASRN_Technical_Report(_es).md
+                          method, mathematics, stability analysis, benchmark, ablation, limitations
+RELEASE_NOTES(_es).md     what changed in 1.0
+pyproject.toml            package metadata; requirements.txt, LICENSE
+```
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) · [español](ARCHITECTURE_es.md) | Package layout, model and layer data flow (Mermaid diagrams), the clock pipeline, training and generation paths |
+| [ASRN_Technical_Report.md](ASRN_Technical_Report.md) · [español](ASRN_Technical_Report_es.md) | Full method and equations, numerical stability, every benchmark figure with its caveats, the ablation and a per-component evidence audit |
+| [RELEASE_NOTES.md](RELEASE_NOTES.md) · [español](RELEASE_NOTES_es.md) | Changes in 1.0 and compatibility |
+| [resultados/LEEME.md](resultados/LEEME.md) | Index of the raw results |
+| [experimentos/LEEME.md](experimentos/LEEME.md) · [entrenar_100m/LEEME.md](entrenar_100m/LEEME.md) | The benchmark files and the 100M training kit (both in Spanish) |
+| [archive_v89/README.md](archive_v89/README.md) | Development history, with a map from pre-1.0 paths to the 1.0 layout |
+| [articulo/](articulo/LEEME.md) | Preprint drafts in LaTeX (English and Spanish) and their bibliography |
+
+## Limitations
+
+- **Scale.** Quality was measured with 2.5–46M parameters and speed with ~50M. WikiText-103 training was far from
+  convergence. The 100M kit has not been run, and scaling behaviour is unknown.
+- **Protocol.** The study used two learning rates, three seeds and one text corpus, and the learning rates were chosen
+  on the same evaluation that is reported. With the same learning rate of 10⁻³ (one seed), Mamba-2 was ahead of ASRN on
+  WikiText (86.0 vs 88.6). No comparison was made at equal compute.
+- **Text quality against RWKV-7 is unresolved.** In this benchmark ASRN scored 67.8 and RWKV-7 72.4 (not significant).
+  In an earlier run, with another protocol and a reimplemented RWKV-7, RWKV-7 was better (47.87 vs 57.02).
+- **Inductive bias.** ASRN receives token ids and has exact matching built in. The MQAR variant used here is at
+  ceiling for ASRN.
+- **Robustness of copy learning.** Generalization to 16× the training length ranges from 43% to 97% depending on the
+  seed. 3 of 24 light ablation runs did not leave the initial plateau within 2,000 steps. One core test
+  (`test_entrenar_aprende_a_copiar_y_reanuda`) fails on the A100 with PyTorch 2.11 since development run 5, although it
+  passes on CPU with PyTorch 2.14. The cause is not yet understood.
+- **Speed and memory.** There is a ~12 ms floor per layer on short inputs. The layer uses about twice attention's memory
+  per token. Generation is the slowest of the four models and O(t) per token; an O(1)-time design is described in the
+  report but not implemented.
+- **Unproven components.** The gate and its signals, the clock, the suffix and the confirmation showed no measurable
+  effect on the tasks run. Hawkes and the streak are supported by one synthetic experiment only.
+- **Engineering.** FSDP has been tested with two CPU processes and with one GPU process (NCCL), but not yet across
+  several GPUs. `RecorteDinamico` is untested with FSDP and re-warms after a resume. fp16 with FSDP is rejected (use
+  bf16). Saving a sharded model gathers the full weights and AdamW state in the RAM of process 0, about 12 bytes per
+  parameter. `log_alfa_min` and `mejor_max` have no dedicated tests.
 
 ## Citation
 
+If you use ASRN, please cite the software:
+
 ```bibtex
-@misc{asrn2026,
-  title  = {ASRN: Adaptive Sparse Recurrence Network},
-  author = {Alexis Calvario},
-  year   = {2026},
-  note   = {https://github.com/KIROKOWA/ASRN-1}
+@software{calvario2026asrn,
+  author  = {Calvario, Alexis},
+  title   = {{ASRN}: Adaptive Sparse Recurrence Network},
+  version = {1.0.0},
+  year    = {2026},
+  url     = {https://github.com/KIROKOWA/ASRN-1}
 }
 ```
 
+The accompanying preprint, *ASRN: Adaptive Sparse Recurrence Networks — Linear-memory long-range copying with a learned
+proper-time clock and a Hawkes-gated copy gate* (Alexis Calvario, 2026), is prepared for Zenodo in
+[`articulo/`](articulo/LEEME.md), with its metadata in `articulo/zenodo.json`. Once the preprint is published, please
+cite its DOI as well.
+
 ## License
 
-Apache License 2.0. You may use, modify and distribute this code, including commercially, as long as you keep the license and copyright notices.
+The code is released under the [Apache License 2.0](LICENSE). The preprint metadata in `articulo/zenodo.json` specifies
+CC BY 4.0 for the paper.
+
+ASRN was conceived and directed by **Alexis Calvario**. The ideas and the research direction are his. The code, tests,
+optimizations and parts of the documentation were written with the assistance of an AI system under his direction.
+Every measured figure in this repository is traceable to runnable code or to the published results; what was deduced
+rather than measured is marked as such. If something does not hold, please open an issue.

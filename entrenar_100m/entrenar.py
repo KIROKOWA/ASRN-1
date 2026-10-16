@@ -35,11 +35,11 @@ import sys
 import time
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(_AQUI), _AQUI]          # asrn_v89 (en la raiz del repositorio) y preparar_fineweb
+sys.path[:0] = [os.path.dirname(_AQUI), _AQUI]          # el paquete asrn (en la raiz del repositorio) y preparar_fineweb
 
 import torch                                            # noqa: E402
 
-import asrn_v89 as asrn                                 # noqa: E402
+import asrn                                               # noqa: E402  (capa estable por omision)
 from preparar_fineweb import V_GPT2, leer_datos         # noqa: E402
 
 
@@ -96,7 +96,7 @@ def main(argv=None):
 
     reanudar = punto if os.path.exists(punto) else None
     if reanudar:
-        cfg = asrn.ConfigASRN.desde_config_guardada(asrn._leer(punto, mmap=True)['config'])
+        cfg = asrn.ConfigASRN.desde_config_guardada(asrn.nucleo._leer(punto, mmap=True)['config'])
         registro(f'reanudando desde {punto}')
     else:
         cfg = configuracion(o.ancho, o.capas)
@@ -134,7 +134,7 @@ def main(argv=None):
                   guardar_cada=o.guardar_cada, reanudar=reanudar, semilla=o.semilla, registrar_cada=10,
                   registro=registro_con_tiempo)
     final = os.path.join(o.salida, 'asrn_100m.pt')
-    estado = asrn._leer(punto, mmap=True)
+    estado = asrn.nucleo._leer(punto, mmap=True)
     if estado['paso'] >= pasos:
         asrn.guardar(modelo, final)
         registro(f'listo: modelo final en {final}; el mejor en validacion, en {punto[:-3]}.mejor.pt')

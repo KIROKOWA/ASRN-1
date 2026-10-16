@@ -13,7 +13,7 @@
 # limitations under the License.
 """Los modelos que compara banco_asrn.py, todos con el mismo esqueleto (vocabulario atado a la salida, pre-norma):
 
-  - ASRN (asrn_v89, receta: una capa ASRN cada dos bloques) y sus variantes de ablacion
+  - ASRN (asrn.nucleo, receta: una capa ASRN cada dos bloques) y sus variantes de ablacion
   - Transformer: GPT con RoPE y F.scaled_dot_product_attention (el mismo de pruebas_gpu_a100.ipynb)
   - Mamba-2 y RWKV-7: los de rivales_lineales.py. Sin GPU, Mamba-2 usa aqui el algoritmo SSD por bloques
     (nucleo_ssd_bloques: la misma recurrencia que el paso a paso, en bloques de 64 con productos de matrices) en vez
@@ -28,8 +28,8 @@ import torch.nn.functional as F
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [p for p in (os.path.dirname(_AQUI), _AQUI) if p not in sys.path]
-import asrn_v89 as asrn
-import asrn_estable as estable
+import asrn.nucleo as asrn
+import asrn.estable as estable
 import rivales_lineales as rivales
 
 
@@ -193,7 +193,7 @@ class PuertaSinSenales(estable.CapaASRNEstable):
 
 
 class MezclaLSE(estable.CapaASRNEstable):
-    """Propuesta (docs/ESTABILIDAD_Y_BANCO.md, 1.1 y 2.2 #7): en vez del promedio uniforme de las tablas con candidatos,
+    """Propuesta (ASRN_Technical_Report.md; archive_v89/docs/ESTABILIDAD_Y_BANCO.md, 1.1 y 2.2 #7): en vez del promedio uniforme de las tablas con candidatos,
     pesar cada tabla por su normalizador Z_tau = sum_s exp(puntaje): es un solo softmax sobre la union de candidatos
     de todas las tablas (como las rondas de Reformer). Solo PyTorch (para medir la calidad en CPU)."""
 

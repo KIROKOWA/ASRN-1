@@ -39,7 +39,7 @@ kernels Triton de flash-linear-attention). ASRN usa la receta recomendada: una c
 
 **Modo `BLOQUES = True`** (unos 40 minutos): en vez de comparar contra otros modelos, compara variantes del bloque
 local de ASRN con los mismos parámetros (la receta y la memoria con olvido con tope de 1 024, 128 y 32 piezas; ver
-`BloqueLocal` en `asrn_v89.py`): velocidad, copia (una semilla) y WikiText (una semilla, tasa 3e-3).
+`BloqueLocal` en `asrn/nucleo.py`): velocidad, copia (una semilla) y WikiText (una semilla, tasa 3e-3).
 
 En total, unas dos horas y media en una A100: `PROBAR_LINEALES` agrega dos modelos a cada sección (sin ellos, una
 hora y media).
@@ -102,7 +102,7 @@ EN_COLAB = 'google.colab' in sys.modules
 CARPETA = '/content/asrn' if EN_COLAB else os.path.abspath('asrn_codigo')
 
 def _tiene_codigo(carpeta):
-    return os.path.exists(os.path.join(carpeta, 'asrn_v89.py'))
+    return os.path.exists(os.path.join(carpeta, 'asrn', 'nucleo.py'))
 
 if not _tiene_codigo(CARPETA):
     shutil.rmtree(CARPETA, ignore_errors=True)
@@ -122,13 +122,13 @@ if not _tiene_codigo(CARPETA):
             shutil.rmtree('/content/zip_asrn', ignore_errors=True)
             with zipfile.ZipFile(next(iter(subido))) as z:
                 z.extractall('/content/zip_asrn')
-            raices = sorted(glob.glob('/content/zip_asrn/**/asrn_v89.py', recursive=True), key=len)
+            raices = sorted(glob.glob('/content/zip_asrn/**/asrn/nucleo.py', recursive=True), key=len)
             if not raices:
-                raise RuntimeError('Ese ZIP no tiene asrn_v89.py: descarga el ZIP del repositorio ASRN-1')
-            shutil.copytree(os.path.dirname(raices[0]), CARPETA)
+                raise RuntimeError('Ese ZIP no tiene asrn/nucleo.py: descarga el ZIP del repositorio ASRN-1')
+            shutil.copytree(os.path.dirname(os.path.dirname(raices[0])), CARPETA)   # raices[0] = <raiz>/asrn/...py
 
 os.chdir(CARPETA)
-sys.path[:0] = [CARPETA, os.path.join(CARPETA, 'experimentos')]     # asrn_v89 y rivales_lineales
+sys.path[:0] = [CARPETA, os.path.join(CARPETA, 'experimentos')]     # el paquete asrn y rivales_lineales
 subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '-r', 'requirements.txt'], check=True)
 if PROBAR_LINEALES and not BLOQUES:     # kernels Triton de Mamba-2 y RWKV-7 (no cambia la versión de PyTorch)
     r = subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'flash-linear-attention'], capture_output=True,
@@ -139,8 +139,8 @@ if os.path.isdir('.git'):
     VERSION_CODIGO = 'commit ' + subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], capture_output=True,
                                                 text=True).stdout.strip()
 else:
-    with open('asrn_v89.py', 'rb') as f:
-        VERSION_CODIGO = 'asrn_v89.py sha256 ' + hashlib.sha256(f.read()).hexdigest()[:12]
+    with open(os.path.join('asrn', 'nucleo.py'), 'rb') as f:
+        VERSION_CODIGO = 'asrn/nucleo.py sha256 ' + hashlib.sha256(f.read()).hexdigest()[:12]
 print('Código listo en', CARPETA, '|', VERSION_CODIGO)
 ''')
 
@@ -151,12 +151,12 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import matplotlib.pyplot as plt
-import asrn_v89 as asrn
+import asrn.nucleo as asrn
 import rivales_lineales as rivales
 RIVALES = {'Mamba-2': 'mamba2', 'RWKV-7': 'rwkv7'} if PROBAR_LINEALES and not BLOQUES else {}
 # BLOQUES: variantes del bloque local de ASRN, cada una con los mismos parámetros que la receta (cambia el ancho de la
 # capa densa): ConfigASRN.con_mismos_parametros
-# (la primera medición, resultados/bloques_1/, comparó también 'canal' y la capa densa con puerta: no ayudaron)
+# (la primera medición, archive_v89/resultados/bloques_1/, comparó también 'canal' y la capa densa con puerta: no ayudaron)
 VARIANTES_BLOQUE = {'ASRN': {}, 'ASRN memoria 1024': dict(mezcla='memoria', memoria_max=1024),
                     'ASRN memoria 128': dict(mezcla='memoria', memoria_max=128),
                     'ASRN memoria 32': dict(mezcla='memoria', memoria_max=32)}
@@ -508,7 +508,7 @@ print('Herramientas listas')
 md(r'''
 ## 2. Pruebas automáticas
 
-Las 62 pruebas del repositorio (`pruebas/test_asrn_v89.py`): igualdad con las versiones anteriores, causalidad, guardar y
+Las 62 pruebas del repositorio (`pruebas/test_nucleo.py`): igualdad con las versiones anteriores, causalidad, guardar y
 reanudar, FSDP con dos procesos, línea de comandos, etc. Corren en la CPU de esta máquina, igual que en cualquier
 computadora: lo que se comprueba aquí es que el entorno de Colab da el mismo resultado.
 ''')
@@ -517,7 +517,7 @@ code(r'''
 import re
 
 def seccion_pruebas():
-    r = subprocess.run([sys.executable, 'pruebas/test_asrn_v89.py'], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, 'pruebas/test_nucleo.py'], capture_output=True, text=True)
     print('\n'.join(l for l in r.stdout.splitlines() if l.strip()))
     if r.returncode != 0 and r.stderr:
         print(r.stderr[-3000:])
@@ -544,7 +544,7 @@ correr_seccion('2. Pruebas automáticas', seccion_pruebas)
 md(r'''
 ## 3. Verificación en GPU
 
-`pruebas/verificar_gpu_v89.py` hace siete comprobaciones que solo tienen sentido en una GPU:
+`pruebas/verificar_gpu.py` hace siete comprobaciones que solo tienen sentido en una GPU:
 
 1. entrenar un modelo de 30 millones de parámetros en bf16 sin errores numéricos;
 2. los tres niveles de *checkpoint* (recalcular en vez de guardar) dan la misma pérdida con menos memoria;
@@ -560,12 +560,12 @@ def seccion_verificacion():
     archivo = os.path.join(SALIDA, 'verificacion_gpu.json')
     if os.path.exists(archivo):
         os.remove(archivo)
-    args = [sys.executable, 'pruebas/verificar_gpu_v89.py', '--json', archivo] + (['--rapido'] if RAPIDO or MINIMO else [])
+    args = [sys.executable, 'pruebas/verificar_gpu.py', '--json', archivo] + (['--rapido'] if RAPIDO or MINIMO else [])
     r = subprocess.run(args, capture_output=True, text=True)
     print(r.stdout.split('=== RESUMEN ===')[0][-6000:])
     if not os.path.exists(archivo):
         print(r.stderr[-3000:])
-        raise RuntimeError('verificar_gpu_v89.py no terminó')
+        raise RuntimeError('verificar_gpu.py no terminó')
     with open(archivo) as f:
         filas = json.load(f)
     RESULTADOS['verificacion_gpu'] = filas
@@ -1090,7 +1090,7 @@ md(r'''
 ## 8. Resumen y descarga
 
 Arma `RESUMEN.md` con todas las tablas, lo guarda junto a `resultados.json` y las gráficas, hace las gráficas
-interactivas de esta corrida (`graficas.html`, con `resultados/hacer_graficas.py`; ábrelo en el navegador) y descarga
+interactivas de esta corrida (`graficas.html`, con `archive_v89/resultados/hacer_graficas.py`; ábrelo en el navegador) y descarga
 todo en `resultados_gpu.zip`.
 ''')
 
@@ -1193,7 +1193,7 @@ resumen = escribir_resumen()
 from IPython.display import Markdown, display
 display(Markdown('\n'.join(l for l in resumen.splitlines() if not l.startswith('!['))))   # gráficas: arriba
 if not BLOQUES:     # las gráficas del repositorio (SVG claras y oscuras y graficas.html) con los números de esta corrida
-    r = subprocess.run([sys.executable, 'resultados/hacer_graficas.py', '--corrida', SALIDA, '--salida', SALIDA],
+    r = subprocess.run([sys.executable, 'archive_v89/resultados/hacer_graficas.py', '--corrida', SALIDA, '--salida', SALIDA],
                        capture_output=True, text=True)
     if r.returncode == 0:
         print(r.stdout.strip())

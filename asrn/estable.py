@@ -11,11 +11,11 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""ASRN estable: la capa de v89 con protecciones numericas para textos muy largos.
+"""ASRN estable: la capa ASRN con protecciones numericas para textos muy largos (la de omision de `asrn`).
 
-La capa calcula lo mismo que CapaASRN de asrn_v89 (mismos parametros y mismos nombres: los modelos guardados cargan
+La capa calcula lo mismo que CapaASRN de asrn.nucleo (mismos parametros y mismos nombres: los modelos guardados cargan
 tal cual), reescrita parte por parte con la forma de cada tensor y con estas protecciones
-(docs/ESTABILIDAD_Y_BANCO.md explica cada una y lo que se midio):
+(ASRN_Technical_Report.md, seccion del reloj, explica cada una y lo que se midio):
 
   Grupo A, sin efecto en el regimen normal (mismas cuentas que v89 salvo el redondeo), encendidas por omision:
     mascara_exacta  las llaves no validas pesan 0 exacto. En v89 la mascara es un puntaje de -1e9: si todos los
@@ -36,12 +36,13 @@ tal cual), reescrita parte por parte con la forma de cada tensor y con estas pro
 Ademas:
   - convertir(modelo): cambia las capas ASRN de un ModeloASRN por capas estables con los mismos pesos
   - RecorteDinamico: recorte del gradiente por grupos (reloj, puerta, resto) con umbral adaptativo; se pasa como
-    recorte= a asrn_v89.entrenar()
+    recorte= a asrn.entrenar()
 
-Uso:
-    import asrn_v89 as asrn, asrn_estable as estable
-    modelo = estable.convertir(asrn.crear_modelo(V=8000, d=256, n_capas=8))
-    asrn.entrenar(modelo, datos, recorte=estable.RecorteDinamico(modelo))
+Uso (asrn.crear_modelo y asrn.cargar ya devuelven capas estables con el grupo A):
+    import asrn
+    modelo = asrn.crear_modelo(V=8000, d=256, n_capas=8)
+    asrn.entrenar(modelo, datos, recorte=asrn.RecorteDinamico(modelo))
+    modelo_v89 = asrn.convertir(asrn.nucleo.crear_modelo(V=8000))     # convertir un modelo de la capa sin protecciones
 """
 import dataclasses
 import math
@@ -49,8 +50,8 @@ import math
 import torch
 import torch.nn.functional as F
 
-import asrn_v89 as v89
-from asrn_v89 import _PROHIBIDO, _DesordenarSumar, _a_autocast, _anteriores, _largo_seguido, _prohibido
+from . import nucleo as v89
+from .nucleo import _PROHIBIDO, _DesordenarSumar, _a_autocast, _anteriores, _largo_seguido, _prohibido
 
 
 @dataclasses.dataclass(frozen=True)

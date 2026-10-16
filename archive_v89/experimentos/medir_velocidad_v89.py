@@ -39,8 +39,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(_AQUI), _AQUI]             # asrn_v89 (en la raiz) y rivales_lineales (aqui)
-import asrn_v89 as asrn
+_RAIZ = os.path.dirname(os.path.dirname(_AQUI))             # archive_v89/experimentos -> la raiz del repositorio
+sys.path[:0] = [_RAIZ, os.path.join(_RAIZ, 'experimentos')]  # el paquete asrn y rivales_lineales
+import asrn.nucleo as asrn
 import rivales_lineales as rivales
 
 RAPIDO = '--rapido' in sys.argv

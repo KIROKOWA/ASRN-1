@@ -2,7 +2,7 @@
 no deberia cambiar la salida. Se mide cuanto cambia segun la constante, en v89 y en la capa estable."""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
-import torch, asrn_v89 as v89, asrn_estable as est
+import torch, asrn.nucleo as v89, asrn.estable as est
 torch.manual_seed(0)
 d, L = 64, 256
 x = torch.randint(0, 20, (2, L)); x[:, 128:192] = x[:, :64]
