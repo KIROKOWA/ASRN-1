@@ -34,7 +34,8 @@ Uso:
     python benchmarks/experimento_citas.py --semillas 0 1 2              # una corrida por semilla -> semilla_<s>.json
     python benchmarks/experimento_citas.py --resumir                     # junta las semillas -> resultados.json y
                                                                          # RESUMEN.md
-Cada semilla tarda del orden de una hora en CPU con un hilo; las semillas se pueden correr en procesos separados."""
+Cada modelo tarda ~35 min en CPU con un hilo (6 000 pasos); las semillas se pueden correr en procesos separados. Si
+una corrida se corta, volver a lanzarla retoma desde el ultimo modelo terminado de cada semilla."""
 import argparse
 import datetime
 import glob
@@ -143,7 +144,16 @@ def correr_semilla(semilla, pasos, salida):
            'receta': {'V': V, 'largo': LARGO, 'd': D, 'capas': CAPAS, 'lote': LOTE, 'lr': LR, 'inicio': L0,
                       'n_nuevos': LARGO - L0, 'textos': 64, 'citas': '6-12 piezas, p = 0.04, de las ultimas 200'},
            'texto_real': {'fraccion': frac_real, 'rachas': dict(Counter(rachas_real))}, 'modelos': {}}
+    archivo = os.path.join(salida, f'semilla_{semilla}.json')
+    if os.path.exists(archivo):                             # retomar: los modelos ya terminados no se repiten
+        previo = json.load(open(archivo))
+        if previo.get('pasos') == pasos:
+            res['modelos'] = previo['modelos']
+            res['entorno_previo'] = previo.get('entorno_previo', []) + [previo['entorno']]
     for nombre, variante in VARIANTES:
+        if nombre in res['modelos']:
+            print(f"semilla {semilla} | {nombre}: ya estaba", flush=True)
+            continue
         m = banco_modelos.asrn_variante(variante, V, D, CAPAS, semilla, largo=LARGO)
         t0 = time.time()
         nucleo.entrenar(m, datos, largo=LARGO, lote=LOTE, pasos=pasos, lr=LR, semilla=semilla,
@@ -166,8 +176,9 @@ def correr_semilla(semilla, pasos, salida):
         res['modelos'][nombre] = entrada
         print(f"semilla {semilla} | {nombre}: {seg:.0f} s, perdida de validacion {ev['perdida']:.4f}", flush=True)
         os.makedirs(salida, exist_ok=True)
-        with open(os.path.join(salida, f'semilla_{semilla}.json'), 'w') as f:      # se guarda despues de cada modelo
+        with open(archivo + '.tmp', 'w') as f:              # se guarda despues de cada modelo
             json.dump(res, f, indent=1, ensure_ascii=False)
+        os.replace(archivo + '.tmp', archivo)
     return res
 
 
