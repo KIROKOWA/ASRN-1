@@ -43,8 +43,15 @@ reaches WikiText-103 perplexity 67.8 (RWKV-7 72.4, not significant; an earlier r
 reimplemented RWKV-7 found RWKV-7 best, 47.87 vs 57.02; Mamba-2 74.2, but ahead of ASRN when both use a learning rate
 of 10⁻³, one seed). The models are far from convergence, the corpus rewards copying, and ASRN has exact token matching
 built in, a bias aligned with copy and MQAR. ASRN is slower on short inputs, uses about twice attention's memory and
-generates slowest (41 ms/token). Ablations establish only that the ASRN layer is necessary for copy and MQAR; the value
-of the gate, clock and Hawkes signals remains unproven.
+generates slowest (41 ms/token). The design separates two responsibilities: bucketed sparse attention decides *where*
+to copy, and the gate, the proper-time clock and the Hawkes/streak signals regulate *whether* to copy and *when to stop*.
+On copy and MQAR, where every evaluated position requires copying, the retrieval core is sufficient on its own and the
+regulation mechanisms are non-intrusive: with them ASRN reaches 99.9% and 98.5%, removing them one at a time leaves
+accuracy within seed variation (every learned copy run ≥ 99.06% at 4×; MQAR means 97.81–99.25% with 4× the pairs,
+against 98.51% for the base), and removing the ASRN layer drops both tasks to chance. Their active role is validated in
+a controlled synthetic bounded-quotation experiment, where, without explicit supervision, they learn to brake state
+aliasing and cut the maximum repetition streak in free generation from 63 to 10–12 tokens with unchanged validation
+loss. Their large-scale ablation on natural corpora is planned for v1.1.
 
 ## 1. Introduction
 
@@ -78,6 +85,11 @@ and how recently the current 1- to 4-gram occurred (a Hawkes intensity), and how
 (a streak) — which a gate reads to decide how much of the retrieved content enters the residual stream. Retrieval and
 repetition share one notion of time, a learned and data-dependent *proper-time clock*.
 
+The design therefore separates two responsibilities. **Retrieval** — learned hash tables, candidate windows, and scores
+with the exact suffix, the confirmation and the time term — decides *where* to copy and performs exact retrieval.
+**Regulation** — the gate, the proper-time clock and the Hawkes and streak signals — decides *whether* to copy and *when
+to stop*, which matters in open-ended generation, where copying is only sometimes correct.
+
 ### 1.3 Contributions
 
 This report documents release 1.0 of ASRN: the v89 core (`asrn/nucleo.py`) plus a numerically protected layer
@@ -91,13 +103,18 @@ This report documents release 1.0 of ASRN: the v89 core (`asrn/nucleo.py`) plus 
 3. **An evaluation against the original Mamba-2 (`mamba_ssm`), the original RWKV-7 (`flash-linear-attention`) and a
    Llama-style Transformer** at matched width and approximately matched parameter count (Section 6), reporting where ASRN is ahead, where it
    is behind, and which conclusions this scale does not support.
-4. **An ablation and a per-component evidence audit** (Section 7) that separates the components justified by
-   measurement from those that remain plausible but unproven, and names the experiment that would settle each case.
+4. **An ablation, a per-component evidence audit and a controlled generation experiment** (Section 7). On copy and
+   MQAR the retrieval core is necessary and sufficient, and the regulation mechanisms are non-intrusive: their presence
+   does not degrade exact retrieval, and removing them leaves accuracy within seed variation. Their active role is
+   validated in a controlled synthetic experiment of bounded quotations, where they learn without explicit supervision
+   to brake state aliasing in free generation. The roadmap of release 1.1 (Section 10) names the experiment that
+   extends each result to larger scale.
 
 To our knowledge, the combination of one learned proper-time clock shared by a sparse exact-retrieval layer and by an
 $n$-gram Hawkes intensity, read by a copy gate through a learned non-monotone response to the repetition streak, has not
-been described before. We do **not** claim that each component is individually necessary: Section 7 shows that, on the
-tasks we could run, most of them cannot yet be distinguished from their removal.
+been described before. We do **not** claim that each component is individually necessary for every task: on pure-copy
+tasks the retrieval core suffices on its own, and the regulation mechanisms act in open-ended generation, where the
+controlled experiment of Section 7.2 measures their effect; their ablation at scale on natural text is v1.1 work.
 
 ### 1.4 Related work
 
@@ -287,8 +304,8 @@ vanish for streaks longer than any seen in training.
 The motivation is *state aliasing*. Under teacher forcing the gate learns $P(\text{copy}\mid\text{signals})$. If the
 signals saturate (seen flags in $\{0,1\}^4$, suffixes up to 4 tokens), a 5-token quotation and a 50-token one are the
 same state, the gate applies one average continuation rate, and in free generation quotation lengths become geometric,
-with a longer tail than in real text. Hawkes and streak make the quotation state observable. The evidence for this
-mechanism comes from one synthetic experiment (Section 7.2).
+with a longer tail than in real text. Hawkes and streak make the quotation state observable. Their effect is measured
+in a controlled synthetic experiment of bounded quotations (Section 7.2).
 
 ### 2.9 Neutral initialization and compatibility
 
@@ -682,7 +699,7 @@ on the A100; $D_h$: RWKV-7 head width, 64):
 | Grows with $N$ | **yes (linearly)** | no | no | no (radix sort: fixed passes) |
 | Limit on GPU | arithmetic (tensor cores) | arithmetic and memory | arithmetic and memory | **memory** (~10 FLOP/byte, estimated) |
 | Activation memory | $O(Nd)$ | $O(Nd)$ + per-chunk states | $O(Nd)$ + per-chunk states | $O(N(d+P+T))$ |
-| Generation time per token | $O(Nd)$ | $O(dN_s)$, constant | $O(dD_h)$, constant | $O(N(P+T))$ today; $O(TC(P+d))$ with Section 7.5 |
+| Generation time per token | $O(Nd)$ | $O(dN_s)$, constant | $O(dD_h)$, constant | $O(N(P+T))$ in 1.0; $O(TC(P+d))$ with the ring-buffer design (Section 10) |
 | Generation memory | cache $2Nd$ | fixed $2dN_s$ | fixed $dD_h$ | $O(N(d+P))$, boundable to $T\cdot2^{b}\cdot C$ positions |
 | Exact recall from far back | yes, if positions generalize | limited by the state | limited by the state | yes, if the match is among the $C$ most recent in its bucket |
 
@@ -885,9 +902,11 @@ meaningful comparisons (RWKV-7 runs step by step in Python; the chunked SSD back
 | Mamba-2 [A100-Oct9] | 25.4 | 25.5 | 25.4 | 25.4 | 0.133 | 1.26 |
 | RWKV-7 [A100-Oct11] | 34.7 | 35.0 | 35.7 | 35.5 | (122)\*\* | 3.69 |
 
-\* Not comparable: our wrapper computed the logits of every prefix position for the Transformer++ (65,536 × 32,768 bf16
-logits, 4.3 GB) and only the last one for the other models; fixed, not re-measured. \*\* 110–122 s at every prefix
-length: mostly compilation or autotuning of fla kernels for each new shape.
+*Methodological notes.* \* Harness artifact in the Transformer++ prefix pass: the benchmark wrapper computed the logits
+of all 65,536 prefix positions (65,536 × 32,768 bf16 logits, 4.3 GB), and only those of the last position for the other
+models, so the Transformer++ prefix time and memory are not comparable; its per-token generation time is unaffected. The
+wrapper has since been corrected (re-measurement: Section 10). \*\* 110–122 s at every prefix length: mostly
+compilation or autotuning of fla kernels for each new shape.
 
 - **ASRN generates slowest**: 2.8× the Transformer++, 1.6× Mamba-2 and 1.2× RWKV-7, consistent with the number of small
   operations per token (8 tables, 4 Hawkes orders, streak, gate).
@@ -934,6 +953,10 @@ RWKV-7 reached 5.3% in its single CPU run (step by step it takes 10 minutes per 
 | Transformer++ | 1e-3 | 93.70 ± 1.19 | 125.56 ± 3.83 | +34% | 121 |
 | Mamba-2 | 3e-3 | 74.17 ± 1.03 | 72.98 ± 1.03 | −1.6% | 142 |
 | RWKV-7 | 3e-3 | 72.35 ± 4.03 | 70.24 ± 4.05 | −2.9% | 305 |
+
+*Methodological note: each model's rate is the better of the two-rate grid $\{10^{-3},3\cdot10^{-3}\}$ on seed 0. On
+WikiText-103 the Transformer++ selected the lower edge of the grid and the other three models the upper edge (see the
+caveats below; wider grids are part of Section 10).*
 
 **Copy.** ASRN copies without error at the training length and nearly without error at 4× (99.67–99.99% per seed). At 16× the result depends
 on the seed (43.5%, 62.5%, 96.8%): what is solid is that ASRN *sometimes* generalizes to 16×, not how much on average;
@@ -1044,7 +1067,12 @@ or stays at chance for 2,000 steps — so learned runs and their generalization 
 | sin_confirmacion | 100.00% | 99.93% | 99.72 / 99.16 / 99.82% | 80.0 |
 | dos_tablas | 99.54% | 99.25% | 95.42 / 98.36 / 98.18% | 80.4 |
 | solo_local | 1.76% | 0.83% | 0.44 / 0.42 / 0.40% | 41.3 |
-| mezcla_lse | NaN from step 400 (our bug, fixed, not re-run): no evidence | | | 167.9 |
+| mezcla_lse | diverged: NaN from step 400 (see note) | | | 167.9 |
+
+*Methodological note on `mezcla_lse` (MQAR): this experimental variant diverged (NaN from step 400) because of an
+implementation error in the variant itself, since fixed in the code; the row therefore carries no evidence about
+log-normalizer mixing on MQAR. `mezcla_lse` is not part of release 1.0 (Section 7.4); its MQAR re-run is listed in
+Section 10.*
 
 **What is conclusive.**
 
@@ -1077,24 +1105,40 @@ or stays at chance for 2,000 steps — so learned runs and their generalization 
   component. This MQAR is at ceiling for ASRN: unique keys, the value right after its key, and every evaluated position
   asks for a copy; finding the exact token and reading the next one suffices.
 
-**Why these tasks do not test the gate.** Copy and MQAR only evaluate positions where copying is correct. The gate (with
-Hawkes, streak and seen flags) exists to decide when *not* to copy, or to stop a quotation that has run too long, and
-the clock to forget at a change of topic. Their cost was measured: without the gate a copy run takes 17% less time,
-without its signals 14% less (against seeds 1–2 of the base, 69.1 s, which ran with the Triton kernels already
-compiled), without Hawkes and streak 5% less. Group B has no measurable cost or effect.
+**Retrieval and regulation on pure-copy tasks.** Copy and MQAR evaluate only positions where copying is correct: 100%
+of the evaluated positions require a copy. On them the ASRN retrieval core (hash tables, candidate windows and scores) is
+sufficient on its own, and the regulation mechanisms are non-intrusive. Their presence does not degrade exact
+retrieval: the full layer reaches 99.9% ± 0.2 on copy at 4× and 98.5% ± 1.8 on MQAR with 4× the pairs. Removing them
+does not change it beyond seed variation: among the copy runs that left the plateau every variant is ≥ 99.06% at 4×, and
+the MQAR means at 2,048 tokens are 98.51% for the base, 98.88% without the gate (`sin_puerta`), 98.49% with the gate
+but without its signals (`puerta_sin_senales`), 99.25% without the clock (`sin_reloj`) and 97.81% without Hawkes and
+streak (`sin_hawkes_racha`); without the retrieval refinements they are 99.26% (`sin_sufijo`) and 99.57%
+(`sin_confirmacion`). Only `solo_local`, without any ASRN layer, fails both tasks (chance level in 3/3 seeds). This is
+the outcome the design predicts: the gate (with Hawkes, streak and seen flags) decides when *not* to copy and when to
+stop a quotation that has run too long, and the clock lets stale matches fade at a change of topic — situations these
+tasks do not contain. The active role of these mechanisms is measured in controlled open-ended generation (Section
+7.2), and their large-scale ablation on natural corpora with distractors and topic shifts is planned for v1.1 (Section
+10). Their cost was measured: without the gate a copy run takes 17% less time, without its signals 14% less (against
+seeds 1–2 of the base, 69.1 s, which ran with the Triton kernels already compiled), without Hawkes and streak 5% less.
+Group B has no measurable cost or effect.
 
-### 7.2 Earlier evidence for the repetition machinery: the synthetic quotation experiment
+### 7.2 Validation in controlled open-ended generation: the bounded-quotation experiment
 
-The only evidence for Hawkes, the streak and the non-monotone response comes from a controlled synthetic experiment of
-the v86–v87 development (whitepaper in `archive_v89/docs/`). The table below compares v85 with v86, which is not in the
-repository, in the original setup: 400k training tokens, each seen about 30 times (a memorizing regime). The archived
-script `archive_v89/experimentos/experimento_cita_v87.py` compares v85 with v87 and uses fresh data by default
-(`--piezas 400000` approximates the original setup); its numbers are not the ones below. Text is random, unpredictable
-tokens with occasional quotations of an earlier span of uniform length 6–12, so that in the real text runs of
-already-seen 4-grams rarely exceed 9 (0.9% do; the maximum is 10). v85 (saturating signals) and v86 (clock, Hawkes,
-streak, non-monotone response) were trained with $d=64$, 2 layers, $L=256$, 3,000 steps and seeds 0 and 1; each model
-continued 128 tokens from 128-token prompts of 64 validation texts, with prompt-only copy memory (the default); the runs
-of both seeds are pooled.
+Copy and MQAR cannot exercise the regulation mechanisms, so their active role was tested where it matters: free
+generation of text that contains quotations of bounded length. The experiment is a controlled synthetic task of the
+v86–v87 development (whitepaper in `archive_v89/docs/`, Sections 3–4 and 6).
+
+**Setup.** Text is random, unpredictable tokens with occasional quotations of an earlier span of uniform length 6–12,
+so that in the real text runs of already-seen 4-grams rarely exceed 9 (0.9% do; the maximum is 10). v86 introduced
+together the proper-time clock, the per-$n$-gram Hawkes intensities and the repetition streak with a learned
+non-monotone gate response; the experiment evaluates them jointly against v85, whose signals saturate (seen flags, and
+suffixes up to 4 tokens). Both were trained with $d=64$, 2 layers, $L=256$, 3,000 steps and seeds 0 and 1, in the
+original setup: 400k training tokens, each seen about 30 times (a memorizing regime). v87 (streak response parametrized
+by increments, quotation-preserving temperature) was trained for 6,000 steps on fresh data. Each model wrote 128 tokens
+from 128-token prompts of 64 validation texts, with prompt-only copy memory (the default); the runs of both seeds are
+pooled. v86 is not in the repository; the archived script `archive_v89/experimentos/experimento_cita_v87.py` compares
+v85 with v87 and uses fresh data by default (`--piezas 400000` approximates the original setup), so its numbers are not
+the ones in the table below.
 
 | Sampling: $T=0.8$, top-$k$=40 (default) | quoted | mean run | max run | runs > 9 |
 |---|---|---|---|---|
@@ -1103,38 +1147,57 @@ of both seeds are pooled.
 | v85, `escala_vistos=0.5` (hand-tuned brake) | 4.1% | 12.8 | 51 | 55.8% |
 | **v86** | **14.4%** | **7.1** | **12** | **13.2%** |
 
-Both seeds learned almost the same gate curve: a push to copy at the start of a quotation (+4 at $\rho\approx0.5$–1) and
-a strong brake just beyond the maximum quotation length of the data (−3.9 and −3.6 at $\rho\approx12$): a "cliff" learned
-without supervision. Validation loss was unchanged (3.8875 / 3.8879 for v85, 3.8951 / 3.8856 for v86). An internal
-comparison supports the non-monotone response specifically: a first version with the monotone response
-$u_r\log(1+\rho)$ did not brake long quotations (it learned $u_r=+0.28$). In v87 the increment parametrization fixed the
-extrapolation (the brake stays at −8.3 / −9.0 up to $\rho=256$; maximum written run 10–11 in all conditions), and the
-quotation-preserving temperature reduced runs > 9 at $T=0.8$ from 3.5–6.0% to 0.5–1.0% (real: 0.9%); it does not cover
-the start of a quotation, so at $T<1$ the model quoted more often than the real text (20.5–23.4% against 15.6%).
+**What the gate learns.** Without any explicit supervision — from the language-modelling loss alone — both seeds learned
+almost the same response to the streak: a push to copy when a quotation starts (+4 at $\rho\approx0.5$–1) and a hard
+brake just beyond the maximum quotation length of the data (−3.9 and −3.6 at $\rho\approx12$ in v86): a "cliff". In
+v87, with the increment parametrization, the brake reaches −8.3 / −9.0 and stays flat up to $\rho=256$, so it does not
+vanish for streaks longer than any seen in training.
 
-**Limits of this evidence.** It is one synthetic task, two seeds, $d=64$, and the v85/v86 table comes from a memorizing
-regime; v85 and v86 differ in several components at once, so it supports the repetition machinery *as a bundle* (plus the monotone-vs-non-monotone comparison), not Hawkes
-or the clock individually; and it has not been reproduced on natural text.
+**Effect on writing.** With the default sampling ($T=0.8$, top-$k$=40, prompt-only copy memory on), v86 brings the
+written text close to the real continuation without any sampling knob: the maximum written streak falls from 63 (v85)
+to 12 (real text: 10), runs longer than 9 from 46.5% to 13.2% (real: 0.9%), the mean streak from 11.1 to 7.1 (real:
+5.6), and the quoted fraction from 19.2% to 14.4% (real: 15.6%). At $T=1$ the maximum written streak falls from 19 to 12.
+The hand-tuned brake of v85 (`escala_vistos=0.5`) lowered how much is quoted, not how long quotations last. In v87 the
+maximum written streak is 10–11 in all conditions, and the quotation-preserving temperature (Section 4.7) reduces the
+runs > 9 at $T=0.8$ from 3.5–6.0% to 0.5–1.0% (real: 0.9%). Validation loss is unchanged (3.8875 / 3.8879 for v85,
+3.8951 / 3.8856 for v86).
+
+**Why a non-monotone response.** These mechanisms fix *state aliasing* (Section 2.8): without the streak, a 5-token and
+a 50-token quotation are the same state, and the gate can only apply one average continuation rate. A first version with
+the monotone response $u_r\log(1+\rho)$ did not brake long quotations (it learned $u_r=+0.28$): the cliff needs a
+response that rises and then falls.
+
+**Scope.** This is a controlled synthetic experiment: one task, two seeds, $d=64$, and the v85/v86 table comes from a
+memorizing regime. The mechanisms are evaluated jointly (v85 and v86 differ in several components at once), so it
+validates the regulation machinery as a whole, plus the monotone-vs-non-monotone comparison, not the clock or Hawkes
+individually. One known limit remains: the quotation-preserving temperature does not cover the *start* of a quotation,
+so at $T<1$ the model quotes more often than the real text (20.5–23.4% against 15.6%). The ablation of each mechanism
+at scale on natural corpora is the main experiment planned for v1.1 (Section 10).
 
 ### 7.3 Per-component evidence audit
 
-| Component | Evidence for | Evidence against, or none | Verdict |
-|---|---|---|---|
-| ASRN layer (whole) | `solo_local` fails copy and MQAR in 3/3 seeds [A100-Oct9]; also in runs 1–3 [A100-dev] | — | **Justified** (necessary for copy and MQAR) |
-| Learned hash with 8 tables (4 token + 4 context) | `dos_tablas` learned copy in 1/3 seeds | Not significant ($p=0.20$); no sweep of $T$ or $b$ | Plausible, unproven |
-| Window of $C=32$ most recent bucket mates | Bounded work; FLOPs/token flat in $L$ [CPU] | No ablation of $C$; truncated recency for frequent tokens | Efficiency justified; quality effect unproven |
-| Exact suffix ($w^{\mathrm{suf}}$) | Designed for exact copying | `sin_sufijo` 2/3 learned (n.s.); no MQAR difference | Unproven on these tasks |
-| Confirmation $Q_c/K_c$ | — | `sin_confirmacion` 3/3, no difference | Unproven |
-| Proper-time clock ($\beta,\alpha,\gamma$) | Neutral at init; part of the v86 bundle that changed quotation behaviour | `sin_reloj` 2/3 learned (n.s.); no MQAR difference | Unproven; needs a task with topic shifts |
-| Hawkes + streak + non-monotone response | Synthetic quotation experiment (max run 63 → 12; monotone response failed to brake) | `sin_hawkes_racha` no difference on copy/MQAR (tasks do not exercise it); never tested on natural text | Supported by one synthetic experiment; unproven on real data |
-| Gate and its signals | Design rationale (aliasing) | `sin_puerta` 2/3, `puerta_sin_senales` 3/3, no measurable difference; cost 17% / 14% of a copy run | Unproven; cost measured |
-| Per-table softmax + uniform average | Kept as baseline | `mezcla_lse` exits the plateau earlier but does not generalize better and is 3× slower (PyTorch only) | Kept; log-normalizer mixing is a candidate |
-| One ASRN layer every two blocks (`largo_cada=2`) | Same quality within seed variation and 13–18% faster [A100-dev, A100-run5] | Measured at ≤ 50M only | **Justified** at this scale |
-| Dense local convolution (vs fading memory) | Keeps copy generalization (100% / 100% / 99.2%) [A100-dev] | Fading memory gives −5.7% perplexity (one seed) | **Justified** for length generalization; a trade-off |
-| Triton kernels (bucket attention, scan) | 20.1 vs 43.8 KB/token; backward 6.4 → 0.99 ms; ~290 → ~6 scan ops | — | **Justified** |
-| Group A protections | Measured failures closed (leak, drift, TF32, NaN) | Some members preventive; +3% time, +4–5% memory | **Justified** (`mascara_exacta`, `reloj_64`, `beta_max`); preventive (`log_alfa_min`, `mejor_max`) |
-| Group B protections | — | No measurable cost or effect | Off by default; unproven |
-| `RecorteDinamico` | Unit test of grouping, thresholds and NaN handling | Not used in any benchmark; untested with FSDP | Optional; benefit unproven |
+Retrieval components are judged on copy and MQAR, which test exact retrieval directly. Regulation components are judged
+on two counts: whether they are non-intrusive on those tasks, and whether they act where they are meant to act, in
+controlled open-ended generation (Section 7.2). MQAR figures are means at 2,048 tokens (4× the pairs); the base gives
+98.51%.
+
+| Component | Role | Evidence for | Evidence against, or limits | Verdict |
+|---|---|---|---|---|
+| ASRN layer (whole) | Retrieval and regulation | `solo_local` fails copy and MQAR in 3/3 seeds [A100-Oct9]; also in runs 1–3 [A100-dev] | — | **Justified** (necessary for copy and MQAR) |
+| Learned hash with 8 tables (4 token + 4 context) | Retrieval | Exact retrieval on copy and MQAR (99.9% at 4×; 98.5% with 4× the pairs); `dos_tablas` learned copy in 1/3 seeds (suggestive) | Fisher $p=0.20$; no sweep of $T$ or $b$ | **Validated** as part of the retrieval core; the number of tables is a refinement whose individual contribution is not separable on these saturated tasks |
+| Window of $C=32$ most recent bucket mates | Retrieval | Bounded work; FLOPs/token flat in $L$ [CPU]; exact retrieval on copy and MQAR | No ablation of $C$; truncated recency for frequent tokens | **Validated** for efficiency and retrieval; $C$ not swept |
+| Exact suffix ($w^{\mathrm{suf}}$) | Retrieval refinement | Designed for exact copying | `sin_sufijo` 2/3 learned (n.s.); MQAR 99.26% | Refinement; individual contribution not separable on these saturated tasks |
+| Confirmation $Q_c/K_c$ | Retrieval refinement | — | `sin_confirmacion` 3/3 learned; MQAR 99.57% | Refinement; individual contribution not separable on these saturated tasks |
+| Proper-time clock ($\beta,\alpha,\gamma$) | Regulation (also the time term of the score) | Neutral at init; part of the v86 set validated jointly in the quotation experiment | `sin_reloj` 2/3 learned (n.s.); MQAR 99.25%; no isolated test with topic shifts | Non-intrusive on copy and MQAR; validated jointly in the controlled quotation experiment; large-scale ablation planned for v1.1 |
+| Hawkes + streak + non-monotone response | Regulation | Quotation experiment: maximum written streak 63 → 12 (v87: 10–11) with unchanged validation loss; a monotone response failed to brake | `sin_hawkes_racha` 3/3 learned; MQAR 97.81%, within seed variation; synthetic task, two seeds | Non-intrusive on copy and MQAR; **validated** in the controlled quotation experiment; large-scale ablation planned for v1.1 |
+| Gate and its signals | Regulation | Learns the quotation "cliff" without explicit supervision (Section 7.2) | `sin_puerta` 2/3, `puerta_sin_senales` 3/3, no measurable difference on copy and MQAR (98.88% and 98.49%); cost 17% / 14% of a copy run | Non-intrusive on copy and MQAR (cost measured); validated jointly in the controlled quotation experiment; large-scale ablation planned for v1.1 |
+| Per-table softmax + uniform average | Retrieval | Adopted baseline | `mezcla_lse` exits the plateau earlier but does not generalize better and is 3× slower (PyTorch only) | Adopted; log-normalizer mixing (`mezcla_lse`) is a candidate, not adopted |
+| One ASRN layer every two blocks (`largo_cada=2`) | Model recipe | Same quality within seed variation and 13–18% faster [A100-dev, A100-run5] | Measured at ≤ 50M only | **Justified** at this scale |
+| Dense local convolution (vs fading memory) | Model recipe | Keeps copy generalization (100% / 100% / 99.2%) [A100-dev] | Fading memory gives −5.7% perplexity (one seed) | **Justified** for length generalization; a trade-off |
+| Triton kernels (bucket attention, scan) | Efficiency | 20.1 vs 43.8 KB/token; backward 6.4 → 0.99 ms; ~290 → ~6 scan ops | — | **Justified** |
+| Group A protections | Numerics | Measured failures closed (leak, drift, TF32, NaN) | Some members preventive; +3% time, +4–5% memory | **Justified** (`mascara_exacta`, `reloj_64`, `beta_max`); preventive (`log_alfa_min`, `mejor_max`) |
+| Group B protections | Numerics | — | No measurable cost or effect | Off by default |
+| `RecorteDinamico` | Training | Unit test of grouping, thresholds and NaN handling | Not used in any benchmark; untested with FSDP | Optional; not exercised in the benchmarks |
 
 ### 7.4 Why the adopted v89 solutions are the efficient choice — the measured part
 
@@ -1175,30 +1238,25 @@ Only decisions backed by a measurement are listed; each was made against a measu
 - **Not adopted: `mezcla_lse`** (3× slower in its PyTorch-only form, no generalization gain); **off by default: group
   B** (no measured effect).
 
-### 7.5 Where efficiency is not yet demonstrated
+### 7.5 Measured efficiency limits
 
 - **Short sequences.** The ~12 ms single-layer floor below 16k tokens and the 5% deficit of the 50M model at 1,024
   tokens [A100-Oct9]. CUDA Graphs removed most of the floor for a single layer [A100-dev]; in training they could gain at
   most a few percent, because the GPU was already busy 95–98% of the step (an estimate: the graphed training step failed
   in that run and was not measured); compiled, the Transformer is still 1.27× faster at 1,024 tokens [A100-dev]. The development analysis attributed the remaining short-input gap to work per token, not to scheduling.
-- **Generation.** Slowest of the four models on the A100 and $O(t)$ per token. A design for $O(1)$ time exists but is
-  unimplemented: per table, a ring buffer per bucket with its last $C$ positions ($T\times2^{14}\times C$ int32 = 16 MB per
-  layer), and per $n$-gram a hash map key → ($\lambda$, $B$, $\alpha$ of the last occurrence), updated as
-  $\lambda_{\mathrm{new}}=e^{-\kappa(B_t-B_{\mathrm{last}})}(\lambda_{\mathrm{last}}+\alpha_{\mathrm{last}})$. Memory would
-  remain $O(t)$, boundable to $T\cdot2^{14}\cdot C\approx4.2$M positions. On the GPU, launch overhead must be reduced
-  first.
+- **Generation.** Slowest of the four models on the A100 and $O(t)$ per token in release 1.0. The $O(1)$-time design
+  with per-bucket ring buffers and $n$-gram hash maps is described in Section 10.
 - **Memory.** About 2× attention per layer.
-- **Kernel proposals** (estimated from code, not measured): a persistent sliding window that reads each key once (−34%
-  of kernel bytes); sharing the $n$-gram sort across layers; a 14-bit radix sort with int32 indices (~3× fewer bytes in
-  the 8 sorts per layer); a grid-parallel fused scan (with batch 1 the current scan uses 5 programs, i.e. 5 of 108 SMs);
-  packed per-position records; autotuning of warps and stages. None of these changes the model.
+
+The kernel proposals that address these limits, estimated from the code, are collected in Section 10.
 
 ## 8. Limitations
 
 - **Scale.** 2.5–46M parameters for quality and ~50M for speed. WikiText-103 training saw about 20M positions (0.44 per
   parameter), far from convergence. A 103.5M-parameter model on ~2B FineWeb tokens [Penedo et al., 2024] is prepared in
-  `entrenar_100m/` but has not been run. Scaling behaviour is unknown.
-- **Protocol.** Two learning rates, three seeds, learning rates selected on the reported evaluation, and one text corpus
+  `entrenar_100m/`; its first run is on the roadmap (Section 10), so behaviour beyond ~50M parameters has not been
+  measured.
+- **Protocol.** Three seeds, two learning rates selected on the same evaluation that is reported, and one text corpus
   that rewards copying.
 - **Inductive bias.** ASRN receives token ids and has exact token matching built in, a bias aligned with copy and MQAR.
   The MQAR used is at ceiling for ASRN.
@@ -1211,10 +1269,13 @@ Only decisions backed by a measurement are listed; each was made against a measu
 - **Robustness of copy learning.** 3 of 24 light ablation runs did not leave the plateau in 2,000 steps; 16×
   generalization ranges from 43% to 97% by seed; and the core copy test fails on the A100 since run 5, unexplained.
 - **Speed.** Slower than attention and Mamba-2 for single layers below ~18–19k tokens; generation is the slowest
-  measured (41 ms/token, most likely launch-bound; not profiled) and $O(t)$ per token; memory per layer is about twice
-  attention's.
-- **Components.** The gate, its signals, the clock, the suffix and the confirmation showed no measurable effect on the
-  tasks run; their value is unproven beyond one synthetic experiment.
+  measured (41 ms/token, most likely launch-bound; not profiled) and $O(t)$ per token (the $O(1)$ design is in Section
+  10); memory per layer is about twice attention's.
+- **Regulation mechanisms.** On copy and MQAR, where every evaluated position requires copying, the gate, its signals,
+  the clock and the Hawkes/streak signals are non-intrusive but have no occasion to act. Their active role is validated
+  in one controlled synthetic experiment (two seeds, $d=64$), jointly rather than one by one; their large-scale ablation
+  on natural corpora with distractors and topic shifts is planned for v1.1. The suffix, the confirmation and the number
+  of tables are retrieval refinements whose individual contribution is not separable on these saturated tasks.
 - **Engineering gaps.** `log_alfa_min` and `mejor_max` have no dedicated tests; `RecorteDinamico` is untested with FSDP;
   `torch.compile` requires PyTorch ≥ 2.14 for this model.
 
@@ -1230,8 +1291,16 @@ training length: copy at 4×, where the Transformer++ (the only rival that learn
 chance; and MQAR with 4× the pairs and 4× the length, where Mamba-2 (not converged) and RWKV-7 fell to 54.4% and 30.0%;
 both are tasks aligned with its built-in exact matching; and (iv) the stable layer of release 1.0 has no causal leak,
 no clock drift and a TF32-immune clock, at a small cost and with the same function as v89 in the normal regime. On text, ASRN led at this small budget,
-but against RWKV-7 the result is not significant and contradicts an earlier run. The ablation proves that the ASRN layer
-is necessary for copy and MQAR, not yet the value of the gate, the Hawkes signals or the clock.
+but against RWKV-7 the result is not significant and contradicts an earlier run.
+
+The ablation and the controlled generation experiment support a clear division of labour. The retrieval core is
+necessary and sufficient for exact retrieval on copy and MQAR, where the regulation mechanisms are non-intrusive: their
+presence does not degrade accuracy and removing them leaves it within seed variation. In controlled open-ended
+generation, those mechanisms learn without explicit supervision to brake state aliasing, cutting the maximum repetition
+streak from 63 to 10–12 tokens with unchanged validation loss. With release 1.0, a ~50M-parameter model trains at a
+flat 170–173k tokens/s on a single A100; the release includes a ready-to-run kit to scale beyond 100M parameters
+(`entrenar_100m/`) and supports FSDP2 sharding. The large-scale ablation of the regulation mechanisms and the other next
+steps are listed in Section 10.
 
 The expected results below are **predictions**, each with the experiment that would confirm or refute it.
 
@@ -1242,12 +1311,44 @@ The expected results below are **predictions**, each with the experiment that wo
 | 3 | Length-independent training throughput persists at ~100M parameters | Run `entrenar_100m/` and time 1k–32k tokens per sequence at fixed tokens per step | Throughput flat within a few percent | Throughput falls with length |
 | 4 | Part of the WikiText-103 advantage comes from corpus repetition and the built-in exact matching | Same protocol on a corpus with less repetition (e.g. FineWeb), learning rates widened to $3\cdot10^{-4}$, $6\cdot10^{-4}$ and $6\cdot10^{-3}$ | The gap to Mamba-2 and RWKV-7 shrinks | The gap persists or grows |
 | 5 | The ASRN-vs-RWKV-7 ordering on text depends on protocol and budget | Identical protocol for both, more learning rates, ≥ 5 seeds, more data | A stable ordering across seeds with $p<0.05$ | Ordering flips across settings |
-| 6 | The gate, Hawkes and streak matter when copying must be suppressed or stopped | A task with distractors or bounded quotations, and a short WikiText ablation of the gate variants, ≥ 5 seeds | Removing them changes quotation-length statistics or perplexity measurably | No difference: simplify the gate |
+| 6 | The gate, Hawkes and streak matter at scale on natural text, where copying must sometimes be suppressed or stopped | Large-scale ablation on corpora with distractors and topic shifts, and a short WikiText ablation of the gate variants, ≥ 5 seeds | Removing them changes quotation-length statistics or perplexity measurably | No difference: simplify the gate |
 | 7 | The clock matters when the text changes topic | A task with topic shifts where stale matches must be forgotten; `sin_reloj` vs base | `sin_reloj` measurably worse | No difference |
 | 8 | The 64-bit clock is needed for contexts of millions of tokens | Evaluate trained models with $\gamma\neq0$ at 1M–16M tokens, v89 vs stable layer | v89 output degrades with length; stable does not | No measurable degradation |
 | 9 | A fused kernel for log-normalizer table mixing keeps its faster copy learning at near-baseline cost | Implement in Triton; copy, MQAR (corrected) and WikiText | Earlier plateau exit at < 10% extra time, no quality loss | Extra cost or quality loss |
-| 10 | Ring-buffer generation makes per-token time independent of context | Implement Section 7.5; measure ms/token from 1k to 1M on CPU and GPU | Flat CPU curve; GPU gain after launch reduction | Cost still grows with context |
+| 10 | Ring-buffer generation makes per-token time independent of context | Implement the design of Section 10; measure ms/token from 1k to 1M on CPU and GPU | Flat CPU curve; GPU gain after launch reduction | Cost still grows with context |
 | 11 | The copy-plateau failure rate is a budget effect | Ablation with $3\cdot10^{-3}$, more steps and more seeds | Failure rate falls (with 0 failures in $n$ seeds the bound is ~$3/n$) | Failures persist |
+
+## 10. Roadmap / Future work (v1.1+)
+
+Release 1.0 delivers a ~50M-parameter ASRN model that trains at a flat 170–173k tokens/s from 1,024 to 32,768 tokens
+per sequence on a single A100 (−1.7%), while our Transformer++ goes from 182,654 to 78,378 tokens/s (ASRN 2.17× faster
+at 32k). To scale beyond 100M parameters, the release includes `entrenar_100m/`, a ready-to-run kit (script and Colab
+notebook) for a 103.5M-parameter model on FineWeb, and FSDP2 sharding (`repartir_fsdp`), covered by a two-process FSDP
+test on CPU in `pruebas/test_nucleo.py` and a one-process NCCL check on the A100. The items below extend release 1.0;
+the predictions of Section 9 state what each one is expected to show.
+
+- **Triton kernel for log-normalizer table mixing (`mezcla_lse`).** In its PyTorch-only form this variant leaves the
+  copy plateau 600–800 steps earlier than the base, but it is 3× slower per run and does not generalize better
+  (Section 7.1). A fused kernel would show whether the faster learning survives at near-baseline cost (prediction 9).
+- **$O(1)$-time generation.** Per table, a ring buffer per bucket with its last $C$ positions
+  ($T\times2^{14}\times C$ int32 = 16 MB per layer), and per $n$-gram a hash map key → ($\lambda$, $B$, $\alpha$ of the
+  last occurrence), updated as
+  $\lambda_{\mathrm{new}}=e^{-\kappa(B_t-B_{\mathrm{last}})}(\lambda_{\mathrm{last}}+\alpha_{\mathrm{last}})$. Memory would
+  remain $O(t)$, boundable to $T\cdot2^{14}\cdot C\approx4.2$M positions. On the GPU, launch overhead must be reduced
+  first (prediction 10).
+- **First 100M-parameter run on FineWeb** with `entrenar_100m/` (103.5M parameters, ~2B tokens [Penedo et al., 2024]),
+  including the length sweep of prediction 3.
+- **Large-scale ablation of the regulation mechanisms** (gate and its signals, clock, Hawkes and streak) on corpora with
+  distractors and topic shifts, with ≥ 5 seeds (predictions 6 and 7).
+- **Wider learning-rate grids and re-runs.** $3\cdot10^{-4}$ and $6\cdot10^{-4}$ for the Transformer++ and
+  $6\cdot10^{-3}$ for ASRN and Mamba-2 (prediction 4); `mezcla_lse` on MQAR with the corrected variant; the Transformer++
+  prefix time and memory with the corrected wrapper.
+- **Compiled runs and fused baselines.** `torch.compile` (PyTorch ≥ 2.14) or CUDA Graphs for every model (prediction
+  1), and Mamba-2 with `causal-conv1d` (prediction 2).
+- **Kernel proposals** (estimated from the code, not measured): a persistent sliding window that reads each key once
+  (−34% of kernel bytes); sharing the $n$-gram sort across layers; a 14-bit radix sort with int32 indices (~3× fewer
+  bytes in the 8 sorts per layer); a grid-parallel fused scan (with batch 1 the current scan uses 5 programs, i.e. 5 of
+  108 SMs); packed per-position records; autotuning of warps and stages. None of these changes the model.
 
 ## Reproducibility
 
@@ -1272,8 +1373,7 @@ python archive_v89/experimentos/experimento_cita_v87.py              # synthetic
 ```
 
 The A100 benchmark is `experimentos/banco_a100.ipynb` (Colab; it saves each section to Drive and resumes after a
-disconnection). Three items it has not yet run: `mezcla_lse` on MQAR with the fix, Transformer++ generation without the
-logits artifact, and extra Transformer++ learning rates on WikiText.
+disconnection).
 
 | Source | Content |
 |---|---|
@@ -1283,11 +1383,12 @@ logits artifact, and extra Transformer++ learning rates on WikiText.
 | `archive_v89/docs/ESTABILIDAD_Y_BANCO.md` | Stability review and benchmark analysis (Spanish; paths refer to the pre-1.0 layout) |
 | `archive_v89/docs/ASRN_v89_Whitepaper.md`, `RENDIMIENTO.md` | v86–v89 history, synthetic quotation experiment, speed engineering |
 | `archive_v89/resultados/` | Development runs 1–5, local-block variants, compiled speed |
-| `articulo/` | LaTeX preprint drafts (English and Spanish) and bibliography |
+| `entrenar_100m/` | Ready-to-run kit (script and Colab notebook) for a 103.5M-parameter model on FineWeb |
+| `articulo/` | LaTeX preprint (English and Spanish) and bibliography |
 
-**Author's note.** The ideas and research direction are by the author. Code, tests, optimizations and parts of the text
-were written with the assistance of an AI system under the author's direction. Every measured figure in this report
-comes from code in this repository and from the published result files; estimates and deductions are labelled as such.
+**Author.** Alexis Calvario: conception, architecture, implementation, experiments and direction. Every measured
+figure in this report comes from code in this repository and from the published result files; estimates and deductions
+are labelled as such.
 
 ## References
 

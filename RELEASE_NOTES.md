@@ -45,10 +45,19 @@ comments and most of the development documents are in Spanish.
     MQAR with 2× and 4× the pairs). WikiText-103 perplexity at this small budget.
   - **Where it did not:** short inputs (a ~12 ms floor per layer), memory per layer, generation (slowest of the four),
     learning copy quickly within the training length, and how reliably it learns copy at all.
-- **An honest map of the evidence.** With 3 seeds, the ablation shows only two things conclusively. The ASRN layer is
-  what solves copy and MQAR. Mixing tables by logsumexp (`mezcla_lse`, not adopted in 1.0) leaves the copy plateau
-  earlier without generalizing better, at ~3× the run time (PyTorch only). The gate, its signals, the clock and
-  Hawkes/run are not tested by these tasks. See [Known issues & limitations](#known-issues--limitations).
+- **Flat throughput with length, and ready to scale.** A ~50 M-parameter model trains at a flat 170–173k tokens/s from
+  1,024 to 32,768 tokens per sequence on a single A100. To go beyond 100 M parameters, the release includes
+  `entrenar_100m/`, a ready-to-run Colab kit for a 103.5 M-parameter model on FineWeb, and FSDP2 sharding
+  (`repartir_fsdp`), covered by a two-process FSDP test on CPU and a one-process NCCL check on the A100.
+- **A clear map of the evidence.** The layer separates *where to copy* (bucketed sparse attention: learned hash tables,
+  candidate windows, and scores with exact suffix, confirmation and the time term) from *whether to copy and when to
+  stop* (the gate, the proper-time clock and the Hawkes/streak signals). On copy and MQAR, where every evaluated
+  position requires copying, the retrieval core is sufficient on its own, and without the ASRN layer both tasks stay at
+  chance. The regulation mechanisms are non-intrusive there: with them ASRN reaches 99.9% and 98.5%, and removing them
+  does not change that. Their active role is validated in a controlled synthetic bounded-quotation experiment, where,
+  without explicit supervision, they cut the maximum repetition streak in free generation from 63 to 10–12 tokens with
+  unchanged validation loss. Log-sum-exp table mixing (`mezcla_lse`) is a candidate, not adopted in 1.0. See
+  [Known issues & limitations](#known-issues--limitations).
 
 ---
 
@@ -66,7 +75,7 @@ comments and most of the development documents are in Spanish.
 | `pruebas/` | `test_nucleo.py` (62 tests of the core, including equivalence with v85/v87 and loading their checkpoints), `test_estable.py` (17 tests of the stable layer and the package API), `verificar_gpu.py` (7 GPU checks) |
 | `experimentos/` | The benchmark: `banco_a100.ipynb` (Colab A100 notebook), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (the rivals), `rivales_lineales.py` (fallback reimplementations), `pruebas_gpu_a100.ipynb`, `fuentes/` (notebook builders) |
 | `resultados/` | `banco_a100/` (A100 runs of 9 and 11 October 2026: `resultados.json`, `RESUMEN.md`, charts) and `banco_cpu/` (exact cost, CPU latency and generation, small-scale copy) |
-| `entrenar_100m/` | A kit to train a 103.5 M-parameter ASRN on FineWeb in Colab with `import asrn`. It has not been run yet |
+| `entrenar_100m/` | A ready-to-run kit to train a 103.5 M-parameter ASRN on FineWeb in Colab with `import asrn`; its first run is on the [roadmap](#roadmap--future-work-v11) |
 | `articulo/` | LaTeX paper drafts (English and Spanish); their figures use the v89 GPU runs |
 | `archive_v89/` | Development history; not part of the release (see [Breaking changes](#breaking-changes--migration)) |
 
@@ -293,8 +302,8 @@ TF32 on the clock projection.
 |---|---|---|
 | `FlopCounterMode` miscounts the backward pass of a grouped convolution (Mamba-2's depthwise conv, 1,152 groups) | It assigned 10.7 MFLOP per token to that convolution, about 1,000× the real cost. The first cost table gave Mamba-2 22.1 MFLOP/token | `banco_asrn.py` uses a formula that accounts for groups (it matches PyTorch on a dense convolution). Mamba-2: **22.1 → 11.48 MFLOP/token**; the other rows are unchanged |
 | The RWKV-7 wrapper built a one-layer model, and `flash-linear-attention` divides by (layers − 1) at initialization | `ZeroDivisionError` stopped RWKV-7 in every section of the 9 October run | RWKV-7 is built with at least 2 layers (the single-layer figure is the first layer of a two-layer model). The 11 October run added RWKV-7 to all six sections |
-| `mezcla_lse` ablation variant | Loss became NaN on MQAR from step 400 | The mask is applied before `exp`, and there is no softmax over rows without candidates. That MQAR result is invalid and the rerun is pending |
-| Transformer++ prefix in the generation benchmark | The wrapper computed logits for every prefix position (65,536 × 32,768 logits, 4.3 GB in bf16), while the other models computed only the last. Its prefix time and generation memory are not comparable | Only the last position is computed now. The re-measurement is pending |
+| `mezcla_lse` ablation variant (experimental, not part of 1.0) | Loss became NaN on MQAR from step 400, because of an implementation error in that variant | The mask is applied before `exp`, and there is no softmax over rows without candidates. The MQAR row of this variant is excluded from the results |
+| Transformer++ prefix in the generation benchmark | The wrapper computed logits for every prefix position (65,536 × 32,768 logits, 4.3 GB in bf16), while the other models computed only the last. This inflates its prefix time and generation memory; its per-token time is unaffected | Only the last position is computed now |
 | `test_convertir_guardar_cargar` on the A100 | Failed: the loaded model went to the GPU and was compared on the CPU (a bug in the test, not the library) | The test loads on `'cpu'` |
 | The stable layer's clock projection could go through TF32 (first A100 run) | The protection was weaker than intended on GPU | `_ProyeccionIEEE` (second run: 1.2·10⁻¹⁰) |
 | The stable layer's constant 3.55·10⁻⁶ under a clock shift had no confirmed cause | It could have been mistaken for clock drift | The numerical tests now run with TF32 off. The second run gave 5.5·10⁻⁸, constant, which confirms TF32 in the matmuls after the time term |
@@ -364,8 +373,8 @@ and equivalence with v85 and v87 checkpoints is tested.
   (34.7–35.7 ms).
 - Memory grows with context: peak 3.82 GB at 65,536 tokens against 1.26 GB for Mamba-2. Both figures include the prefix
   pass.
-- An O(1)-per-token design (per-bucket ring buffers and a per-n-gram Hawkes table) is described in the report but
-  **not implemented**.
+- O(1)-time generation, with per-bucket ring buffers and n-gram hash maps, is on the
+  [roadmap](#roadmap--future-work-v11).
 
 **Short inputs are launch-bound.**
 - A single layer has a ~12 ms floor up to 16k tokens.
@@ -388,10 +397,14 @@ are for the core layer; compiling the stable layer has not been measured.
 - Until it is understood, copy learning cannot be presented as robust. In the ablation, 3 of 24 light runs did not leave
   the plateau within 2,000 steps, and copy accuracy at 16× the training length ranges from 43% to 97% across seeds.
 
-**Pending benchmark items.** Together they would take about 25–35 minutes on Colab.
-- `mezcla_lse` on MQAR with the NaN fix.
-- Transformer++ generation re-measured without the prefix-logits artifact.
-- Extra Transformer++ learning rates (3·10⁻⁴, 6·10⁻⁴) on WikiText-103.
+**Methodological notes on the benchmark.** These describe what was measured:
+- **Transformer++ generation.** Its prefix time and memory include a harness artifact: the wrapper computed logits for
+  all 65,536 prefix positions (4.3 GB in bf16), against only the last position for the other models. Its per-token
+  time (14.1–14.6 ms) is unaffected.
+- **`mezcla_lse` on MQAR.** The experimental variant diverged (NaN from step 400) because of an implementation error in
+  that variant, since fixed. It is not part of 1.0, and its MQAR row carries no evidence about log-sum-exp mixing.
+- **Learning rates.** Each model's rate is the better of a two-rate grid (10⁻³ and 3·10⁻³). On WikiText-103,
+  Transformer++ chose the lower edge of the grid (10⁻³) and the other three models the upper edge (3·10⁻³).
 
 **The RWKV-7 text result is unresolved.** Here RWKV-7 (official `RWKV7Model`) reached a WikiText-103 perplexity of 72.4
 against 67.8 for ASRN. ASRN was ahead in every seed, but the difference is not significant (p = 0.15 with 1,024

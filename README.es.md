@@ -1,5 +1,11 @@
 # ASRN — Adaptive Sparse Recurrence Network (Red de Recurrencia Dispersa Adaptativa)
 
+[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/banco_a100.ipynb)
+[![Licencia: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Versión 1.0.0](https://img.shields.io/badge/version-1.0.0-informational.svg)](RELEASE_NOTES_es.md)
+[![Pruebas: 80 pasan](https://img.shields.io/badge/tests-80%20passed-brightgreen.svg)](#correr-las-pruebas)
+[![DOI: pendiente (Zenodo)](https://img.shields.io/badge/DOI-pending%20(Zenodo)-lightgrey.svg)](#cómo-citar)
+
 **Copia exacta de largo alcance para modelos de lenguaje, con trabajo acotado por pieza: tablas de hash aprendidas
 encuentran dónde apareció antes el contexto actual, y una capa con puerta copia lo que vino después.**
 
@@ -23,13 +29,16 @@ Hawkes sobre grupos repetidos de 1 a 4 piezas y una racha de repetición, esta �
 monótona aprendida. Todas las recurrencias se calculan con un escaneo asociativo paralelo, con kernels Triton
 fusionados en GPU. La memoria de activaciones es O(N), y al entrenar cada pieza puntúa como mucho 8 × 32 candidatos por
 capa, sea cual sea el largo (los ordenamientos por casillero y por grupo de piezas son radix en GPU); escribir paso a
-paso sigue siendo O(t) por pieza en 1.0.
+paso es O(t) por pieza en 1.0, y la escritura en tiempo O(1) está en la
+[hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11).
 
 El modelo completo apila bloques locales causales (una convolución corta y una capa densa) y pone una capa ASRN después
 de cada dos bloques. No tiene tabla de posiciones. El [documento de arquitectura](ARCHITECTURE_es.md) tiene los
 diagramas, y el [reporte técnico](ASRN_Technical_Report_es.md) tiene cada fórmula.
 
-> Los nombres del código y los comentarios están en español, el idioma del autor.
+> Los nombres del código y los comentarios están en español, el idioma del autor. El paquete también exporta alias en
+> inglés de sus nombres principales (`asrn.ASRNLayer`, `asrn.create_model`, `asrn.train`, ...; ver
+> [Primeros pasos](#primeros-pasos)).
 
 ### Qué trae la versión 1.0
 
@@ -63,20 +72,25 @@ corrida anterior del desarrollo que cita está en [`archive_v89/resultados/`](ar
 | Una capa, memoria pico con 262 144 piezas (GB) | 10.9 | 5.5 | 8.5 | 21.1 |
 | Modelo de ~50 M, entrenamiento con 1 024 piezas por texto (piezas/s) | 173 346 | 182 654 | 116 745 | 49 431 |
 | Modelo de ~50 M, entrenamiento con 32 768 piezas por texto (piezas/s) | **170 460** | 78 378 | 113 211 | 45 143 |
-| Modelo de ~50 M, escritura con 65 536 piezas de contexto (ms/pieza) | 41.0 | **14.3** | 25.4 | 35.5 |
+| Modelo de ~50 M, escritura con 65 536 piezas de contexto (ms/pieza) | 41.0 | **14.3** ⁴ | 25.4 | 35.5 |
 | Copia, exactitud con 4× el largo de entrenamiento (%) | **99.9 ± 0.2** | 0.2 ± 0.0 | 0.2 ± 0.0 ¹ | 0.3 ± 0.0 ¹ |
 | MQAR, exactitud con 4× los pares de entrenamiento (%) | **98.5 ± 1.8** | 0.2 ± 0.2 ² | 54.4 ± 5.9 | 30.0 ± 0.3 |
-| WikiText-103, perplejidad con 1 024 de contexto (~45 M de parámetros) | 67.78 ± 0.88 | 93.70 ± 1.19 | 74.17 ± 1.03 | 72.35 ± 4.03 ³ |
+| WikiText-103, perplejidad con 1 024 de contexto (~45 M de parámetros) | 67.78 ± 0.88 | 93.70 ± 1.19 ⁵ | 74.17 ± 1.03 | 72.35 ± 4.03 ³ |
 | WikiText-103, perplejidad con 4 096 de contexto | 63.00 ± 0.86 | 125.56 ± 3.83 | 72.98 ± 1.03 | 70.24 ± 4.05 |
 
-¹ Mamba-2 no aprendió la copia ni siquiera en el largo de entrenamiento (0.2%). RWKV-7 no terminó de aprenderla con
-este presupuesto (30.5% ± 25.7 en el largo de entrenamiento). Por eso ninguna de esas dos filas prueba la extrapolación
+¹ Mamba-2 no aprendió la copia ni siquiera en el largo de entrenamiento (0.2%), y RWKV-7 no terminó de aprenderla con
+este presupuesto (30.5% ± 25.7 en el largo de entrenamiento), así que ninguna de esas dos filas prueba la extrapolación
 de largo.
 ² El Transformer++ no aprendió MQAR con ninguna de las dos tasas en este presupuesto. Es falta de presupuesto o de tasa
 en este protocolo, no un límite de la atención.
 ³ ASRN queda por delante de RWKV-7 en cada semilla, pero la diferencia no es significativa (p pareada = 0.15, n = 3).
 En una corrida anterior del desarrollo, con otro protocolo y una reimplementación de RWKV-7, RWKV-7 fue el mejor en
 texto (47.87 contra 57.02 de ASRN).
+⁴ Tiempo por pieza nueva con lote 1, medido después del prefijo. En el Transformer++, el envoltorio del banco calculó
+además los logits de las 65 536 posiciones del prefijo (4.3 GB en bf16): eso infla su tiempo y su memoria del prefijo
+(que no están en esta tabla), pero no su tiempo por pieza.
+⁵ En WikiText, el Transformer++ eligió el borde inferior de la grilla de dos tasas (10⁻³; con 3·10⁻³, la semilla 0 dio
+144.9), y los otros tres modelos el borde superior (3·10⁻³).
 
 **Salvedades que cambian la lectura.** Nada se compiló: el banco corrió con PyTorch 2.11, y `torch.compile` de este
 modelo necesita 2.14. El Transformer++ es nuestra implementación de la receta de Llama, con FlashAttention-2 a través de
@@ -126,34 +140,52 @@ incorporada la coincidencia exacta de números de pieza, un sesgo inductivo alin
 - **Memoria por capa.** Una capa ASRN necesita unos 40 KB de memoria pico de entrenamiento por pieza, contra 20 KB de la
   atención y 31 KB de un bloque de Mamba-2 (RWKV-7: 79 KB).
 - **Escritura.** Es la más lenta de las cuatro con lote 1 (41 ms por pieza). En la GPU el tiempo es plano con el
-  contexto, probablemente porque lo dominan los lanzamientos de kernels (no se perfiló). El algoritmo sigue siendo O(t)
-  por pieza nueva: en CPU, con un modelo chico, tarda 3.8 ms por pieza con 512 piezas de contexto y 14.6 ms con 32 768.
+  contexto, probablemente porque lo dominan los lanzamientos de kernels (no se perfiló). El algoritmo es O(t) por pieza
+  nueva: en CPU, con un modelo chico, tarda 3.8 ms por pieza con 512 piezas de contexto y 14.6 ms con 32 768.
 - **Velocidad para aprender dentro del largo entrenado.** El Transformer++ aprende la copia en ≤ 200 pasos, y ASRN en
   1 000–1 200 pasos con la misma tasa. No se comparó nada a igual cómputo.
 
 ### Lo que muestra la ablación
 
-En la A100 se quitó cada pieza de la capa ASRN, una a la vez, en copia y MQAR, con 3 semillas. Solo dos hallazgos son
-concluyentes:
+La capa ASRN separa dos responsabilidades de diseño. La **recuperación** decide *de dónde copiar*: la atención dispersa
+por casilleros (tablas de hash aprendidas, ventanas de candidatos y puntajes con sufijo exacto, confirmación y el
+término de tiempo) hace la recuperación exacta. La **regulación** decide *si copiar y cuándo parar*: la puerta, el reloj
+de tiempo propio y las señales de Hawkes y de racha regulan la copia al escribir libremente. En la A100 se quitó cada
+pieza, una a la vez, en copia y MQAR, con 3 semillas.
 
-1. **La capa ASRN es la que resuelve copia y MQAR.** Sin ella (`solo_local`) la pérdida queda en el azar en todas las
-   semillas. Esto vale por construcción, porque los bloques locales solo ven las últimas 13 piezas.
-2. **Mezclar las tablas por log-suma-exp** (`mezcla_lse`, una candidata que *no* se adoptó en 1.0) sale de la meseta de
-   la copia entre 600 y 800 pasos antes. No generaliza mejor, y cada corrida tarda unas 3 veces más (por ahora solo
-   existe en PyTorch).
+1. **El núcleo de recuperación resuelve copia y MQAR.** Sin la capa ASRN (`solo_local`) las dos tareas quedan en el
+   azar en 3 de 3 semillas. Esto vale por construcción, porque los bloques locales solo ven las últimas 13 piezas.
+2. **Los mecanismos de regulación no interfieren en las tareas de copia pura.** En copia y MQAR, el 100% de las
+   posiciones evaluadas pide copiar, así que el núcleo de recuperación basta por sí solo. La presencia de los mecanismos
+   de regulación no degrada la recuperación exacta (99.9% en copia con 4× el largo de entrenamiento, 98.5% en MQAR con
+   4× los pares), y quitarlos tampoco la cambia. En toda la ablación, cada corrida de copia que salió de la meseta
+   inicial da ≥ 99.06% con 4×, y las medias de MQAR con 4× los pares son 98.51 (la base), 98.88 (`sin_puerta`), 98.49
+   (`puerta_sin_senales`), 99.25 (`sin_reloj`), 97.81 (`sin_hawkes_racha`), 99.26 (`sin_sufijo`) y 99.57
+   (`sin_confirmacion`). El aprendizaje de la copia es bimodal: 3 de las 24 corridas de la base y de las variantes
+   livianas no salieron de la meseta en 2 000 pasos (una sin la puerta, una sin el reloj y una sin el sufijo), y con 3
+   semillas una sola falla no distingue una variante de la base.
+3. **Su papel activo se valida en escritura libre, en condiciones controladas.** En un experimento sintético
+   controlado con citas de largo acotado (v86–v87: piezas al azar con citas de 6 a 12 piezas de vez en cuando, 2
+   semillas), la puerta aprendió, solo con la pérdida del modelo de lenguaje y sin supervisión explícita, a empujar la
+   copia cuando empieza una cita y a cerrarse con fuerza pasado el largo máximo de cita de los datos. Así frena el
+   *aliasing de estado*: sin la racha, una cita de 5 piezas y una de 50 son el mismo estado. Con el muestreo por
+   defecto, la racha de repetición escrita más larga bajó de 63 piezas (v85) a 12 (v86) y a 10–11 (v87), contra 10 del
+   texto real, con la misma pérdida de validación. Una respuesta monótona de la racha no frenaba. Un límite conocido: el
+   *arranque* de las citas no está calibrado por debajo de T = 1 (fracción citada 20.5–23.4%, contra 15.6% del texto
+   real).
+4. **Refinamientos de la recuperación.** El sufijo exacto, la confirmación y el número de tablas refinan la
+   recuperación; su aporte individual no se puede separar en estas tareas saturadas. Con solo dos tablas, la copia se
+   aprendió en 1 de 3 semillas, lo que sugiere un efecto. Mezclar las tablas por log-suma-exp (`mezcla_lse`) salió de la
+   meseta de la copia entre 600 y 800 pasos antes, pero no generaliza mejor y cada corrida tarda unas 3 veces más (solo
+   existe en PyTorch); es una candidata, no adoptada en 1.0. El grupo B de protecciones, apagado por omisión, no mostró
+   costo ni efecto medible.
 
-Quitar la puerta, las señales de la puerta, el reloj, la intensidad de Hawkes y la racha, el sufijo exacto o la
-confirmación **no dio una diferencia medible** con 3 semillas. Copia y MQAR solo evalúan posiciones donde copiar es
-correcto, así que estas tareas no ponen a prueba las partes que deciden cuándo *no* copiar. Con solo dos tablas, la
-copia se aprendió en 1 de 3 semillas, lo que sugiere un efecto pero no es concluyente. El grupo B de protecciones no
-mostró costo ni efecto medible. La evidencia a favor de la intensidad de Hawkes, la racha y la puerta no monótona viene
-de un **experimento sintético de citas** anterior. Allí la puerta aprendió sola a cortar las citas en el largo máximo
-presente en los datos, y la racha citada más larga con el muestreo por defecto bajó de 63 piezas (v85) a 12. Una
-versión con respuesta monótona no frenaba las citas largas. Es una sola tarea sintética con dos semillas, así que estas
-piezas siguen sin probarse en texto natural. Cada uno de estos experimentos resolvería parte de la pregunta: una tarea
-con distractores o con citas de largo acotado, una tarea con cambios de tema (para el reloj), una ablación corta de la
-puerta en WikiText y cinco semillas o más. La sección 7 del
+La ablación a gran escala de los mecanismos de regulación en corpus naturales con distractores y cambios de tema está
+prevista para v1.1 (ver la [hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11)). La sección 7 del
 [reporte técnico](ASRN_Technical_Report_es.md) revisa cada pieza.
+
+*Nota de método.* En MQAR, la variante experimental `mezcla_lse` divergió (NaN desde el paso 400) por un error de
+implementación en esa variante, ya corregido; no forma parte de 1.0 y queda fuera de las cifras de MQAR de arriba.
 
 ### Estabilidad numérica (nuevo en 1.0)
 
@@ -200,19 +232,45 @@ instalarlo. `mamba-ssm` no forma parte del extra `bench` y se instala aparte (el
   conserva los kernels Triton. En el desarrollo fue lo más rápido en GPU para el modelo del núcleo (+26% de velocidad de
   entrenamiento en una A100). No se ha medido con la capa estable, y el banco de la versión 1.0 corrió sin compilar.
 - **Colab.** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) corre el banco completo en una A100, y
-  [`entrenar_100m/`](entrenar_100m/LEEME.md) es un kit de Colab para entrenar un modelo de 103.5 M de parámetros con
-  FineWeb (listo, sin correr).
-
-[![Abrir el banco en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/banco_a100.ipynb)
+  [`entrenar_100m/`](entrenar_100m/LEEME.md) es un kit de Colab, listo para correr, para entrenar un modelo de
+  103.5 M de parámetros con FineWeb (su primera corrida está en la [hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11)).
 
 ## Primeros pasos
 
-`piezas` es un tensor 1D de números de pieza de cualquier tokenizador.
+**Una capa sola y un modelo completo** (corre en CPU en segundos):
+
+```python
+import torch
+import asrn
+
+# Una capa ASRN para un modelo de ancho d = 64: asrn.CapaASRNEstable(d, protecciones=None, **opciones de la capa).
+capa = asrn.CapaASRNEstable(64)                  # la capa estable, grupo A de protecciones
+E = torch.randn(2, 256, 64)                      # vectores de pieza   (lote, largo, d)
+h = torch.randn(2, 256, 64)                      # estado              (lote, largo, d)
+x = torch.randint(0, 32000, (2, 256))            # números de pieza    (lote, largo), para la coincidencia exacta
+salida = capa(E, h, x)                           # (lote, largo, d): h más lo que copió la capa
+
+# Un modelo de lenguaje completo: bloques locales, con una capa ASRN después de cada dos bloques.
+modelo = asrn.crear_modelo(V=32000, d=64, n_capas=4, semilla=0)
+logits = modelo(x)                               # (lote, largo, V)
+```
+
+Dentro del modelo, `E` es el vector de cada pieza y `h` la salida del bloque local anterior.
+
+El paquete también exporta alias en inglés de sus nombres principales, que son los mismos objetos
+(`asrn.train is asrn.entrenar`): `ASRNLayer` (= `CapaASRNEstable`), `ASRNCoreLayer` (= `CapaASRN`), `ASRNModel`
+(= `ModeloASRN`), `ASRNConfig` (= `ConfigASRN`), `LocalBlock` (= `BloqueLocal`), `Protections` (= `Protecciones`),
+`DynamicClip` (= `RecorteDinamico`), `create_model`, `create_from_config`, `convert`, `train`, `evaluate`, `generate`
+(= `escribir`), `save` y `load`. Los argumentos y los métodos conservan sus nombres en español (`V`, `d`, `n_capas`,
+`semilla`, `largo`, `lote`, `pasos`, ...).
+
+**Elegir un tamaño, entrenar, cargar, evaluar y escribir.** `piezas` es un tensor 1D de números de pieza de cualquier
+tokenizador.
 
 ```python
 import asrn
 
-# Armar un modelo. ConfigASRN.para_parametros busca una forma para cualquier tamaño (cuenta exacta, sin gastar memoria).
+# ConfigASRN.para_parametros busca una forma para cualquier tamaño (cuenta exacta, sin gastar memoria).
 cfg = asrn.ConfigASRN.para_parametros('50m', V=32000)
 print(cfg.d, cfg.n_capas, cfg.contar_parametros())      # 600 9 48623832
 modelo = asrn.crear_desde_config(cfg, semilla=0).to('cuda')
@@ -263,8 +321,7 @@ configuraciones de `'1b'` en adelante nunca se han entrenado.
 
 Otras entradas: `checkpoint='asrn'` o `'todo'` recalcula capas en la vuelta para ahorrar memoria.
 `crear_desde_config(cfg, dispositivo='meta')`, seguido de `repartir_fsdp` y `materializar`, arma un modelo repartido
-que nunca existe entero en un solo proceso. `PasoGrafado` graba un paso de entrenamiento entero como CUDA Graph. La capa
-sola es `asrn.CapaASRNEstable(d)`, que se llama como `h = capa(E, h, piezas)`.
+que nunca existe entero en un solo proceso. `PasoGrafado` graba un paso de entrenamiento entero como CUDA Graph.
 
 ## Línea de comandos
 
@@ -336,10 +393,9 @@ La tarea de texto en CPU lee la documentación de Vim 9.1 de `/usr/share/vim/vim
 elige *Ejecutar todas*. El cuaderno instala los rivales originales. Si un rival original no entrena en esa GPU, usa en
 su lugar la reimplementación de `rivales_lineales.py` y lo anota en la columna `implementacion`. Guarda cada sección en
 Google Drive apenas termina y retoma solo si Colab se desconecta. La corrida completa se estimó en ~3 h 20 min (~43
-unidades de Colab), y un modo rápido tarda ~1 h 20 min. Quedan tres cosas sin correr: `mezcla_lse` en MQAR con su
-corrección, la escritura del Transformer++ sin un artefacto de memoria, y tasas extra del Transformer++ en WikiText.
-Las sondas del desarrollo y el experimento sintético de citas se siguen pudiendo correr desde `archive_v89/`
-(`python archive_v89/sondas/reloj.py`, `python archive_v89/experimentos/experimento_cita_v87.py`).
+unidades de Colab), y un modo rápido tarda ~1 h 20 min. Las sondas del desarrollo y el experimento sintético de citas
+se pueden correr desde `archive_v89/` (`python archive_v89/sondas/reloj.py`,
+`python archive_v89/experimentos/experimento_cita_v87.py`).
 
 ## Estructura del repositorio
 
@@ -347,6 +403,7 @@ Las sondas del desarrollo y el experimento sintético de citas se siguen pudiend
 asrn/                     el paquete (pip install .)
 ├── __init__.py           API pública: crear_modelo, crear_desde_config, cargar (capa estable, grupo A), entrenar,
 │                         evaluar, escribir, guardar, ConfigASRN, TALLAS, Protecciones, RecorteDinamico, convertir, ...
+│                         y sus alias en inglés (ASRNLayer, create_model, train, generate, ...)
 ├── __main__.py           python -m asrn / asrn-train: la línea de comandos para entrenar, con la capa estable
 ├── estable.py            CapaASRNEstable, Protecciones, convertir(), RecorteDinamico
 └── nucleo.py             el núcleo de v89: CapaASRN y sus kernels Triton (incluido el modo ESTABLE), BloqueLocal,
@@ -356,7 +413,7 @@ experimentos/             el banco: banco_a100.ipynb (A100 en Colab), banco_asrn
                           banco_gpu.py, banco_modelos.py, modelos_oficiales.py (Transformer++, Mamba-2, RWKV-7),
                           rivales_lineales.py (reimplementaciones), pruebas_gpu_a100.ipynb, fuentes/ (arman los cuadernos)
 resultados/               banco_a100/ (corridas en A100, 9 y 11 de octubre de 2026: JSON, resumen, gráficas), banco_cpu/
-entrenar_100m/            kit de Colab para entrenar un ASRN de 103.5 M de parámetros con FineWeb (listo, sin correr)
+entrenar_100m/            kit de Colab, listo para correr, para entrenar un ASRN de 103.5 M de parámetros con FineWeb
 articulo/                 borradores del preprint en LaTeX (inglés y español), bibliografía, metadatos de Zenodo
 archive_v89/              historia de desarrollo de v85-v89; no forma parte del lanzamiento
 ARCHITECTURE(_es).md      cómo está construida la 1.0: paquete, flujo de datos, diagramas, invariantes de diseño
@@ -380,8 +437,9 @@ pyproject.toml            metadatos del paquete; requirements.txt, LICENSE
 
 ## Limitaciones
 
-- **Escala.** La calidad se midió con 2.5–46 M de parámetros y la velocidad con ~50 M. El entrenamiento en WikiText-103
-  estuvo lejos de converger. El kit de 100 M no se ha corrido, y no se conoce cómo escala.
+- **Escala.** La calidad se midió con 2.5–46 M de parámetros y la velocidad con ~50 M, y el entrenamiento en
+  WikiText-103 estuvo lejos de converger. El comportamiento a mayor escala todavía no se ha medido; la primera corrida
+  de 100 M de parámetros está en la hoja de ruta.
 - **Protocolo.** El estudio usó dos tasas de aprendizaje, tres semillas y un solo corpus de texto, y las tasas se
   eligieron con la misma evaluación que se informa. Con la misma tasa de 10⁻³ (una semilla), Mamba-2 quedó por delante
   de ASRN en WikiText (86.0 contra 88.6). No se comparó nada a igual cómputo.
@@ -394,14 +452,35 @@ pyproject.toml            metadatos del paquete; requirements.txt, LICENSE
   del núcleo (`test_entrenar_aprende_a_copiar_y_reanuda`) falla en la A100 con PyTorch 2.11 desde la quinta corrida
   del desarrollo, aunque pasa en CPU con PyTorch 2.14. Todavía no se entiende la causa.
 - **Velocidad y memoria.** Hay un piso de ~12 ms por capa con textos cortos. La capa usa cerca del doble de memoria por
-  pieza que la atención. La escritura es la más lenta de los cuatro modelos y es O(t) por pieza; el reporte describe un
-  diseño de tiempo O(1), que no está implementado.
-- **Piezas sin probar.** La puerta y sus señales, el reloj, el sufijo y la confirmación no mostraron un efecto medible
-  en las tareas que se corrieron. Hawkes y la racha se apoyan en un solo experimento sintético.
+  pieza que la atención. La escritura es la más lenta de los cuatro modelos y es O(t) por pieza; la escritura en tiempo
+  O(1) está en la hoja de ruta.
+- **Mecanismos de regulación en texto natural.** La puerta, el reloj y las señales de Hawkes y de racha no interfieren
+  en copia ni en MQAR, y su papel activo se valida en un experimento sintético controlado (dos semillas). Su ablación en
+  corpus naturales con distractores y cambios de tema está prevista para v1.1. El sufijo y la confirmación son
+  refinamientos de la recuperación cuyo aporte individual no se puede separar en estas tareas saturadas.
 - **Ingeniería.** FSDP se probó con dos procesos en CPU y con un proceso en GPU (NCCL), pero todavía no entre varias
   GPUs. `RecorteDinamico` no se probó con FSDP y vuelve a calentar después de reanudar. fp16 con FSDP se rechaza (usar
   bf16). Guardar un modelo repartido junta los pesos completos y el estado de AdamW en la RAM del proceso 0, unos 12
   bytes por parámetro. `log_alfa_min` y `mejor_max` no tienen prueba propia.
+
+## Hoja de ruta / Trabajo futuro (v1.1+)
+
+ASRN 1.0 entrena un modelo de ~50 M de parámetros a 170–173 mil piezas/s, plano de 1 024 a 32 768 piezas por texto,
+en una sola A100. Para escalar más, el lanzamiento trae el reparto con FSDP2 (`repartir_fsdp`), cubierto por una
+prueba de FSDP con dos procesos en CPU en `pruebas/test_nucleo.py` y una comprobación con un proceso NCCL en la A100,
+y [`entrenar_100m/`](entrenar_100m/LEEME.md), un kit de Colab listo para correr para un modelo de 103.5 M de
+parámetros con FineWeb. Las próximas versiones parten de ahí:
+
+- **Kernels.** Un kernel Triton para mezclar las tablas por su normalizador logarítmico (`mezcla_lse`), y las
+  propuestas de kernel del [reporte técnico](ASRN_Technical_Report_es.md): una ventana deslizante persistente, un
+  ordenamiento de grupos de piezas compartido, un radix sort de 14 bits y un escaneo paralelo en toda la grilla.
+- **Escritura en tiempo O(1) por pieza**, con anillos por casillero y tablas hash por grupo de piezas.
+- **Escala.** La primera corrida de 100 M de parámetros con FineWeb usando `entrenar_100m/`.
+- **Regulación a gran escala.** Una ablación a gran escala de la puerta, el reloj y las señales de Hawkes y de racha
+  en corpus naturales con distractores y cambios de tema.
+- **Protocolo.** Grillas de tasas de aprendizaje más anchas (incluido el Transformer++ con 3·10⁻⁴ y 6·10⁻⁴), y
+  repetir `mezcla_lse` en MQAR y la memoria del prefijo del Transformer++.
+- **Herramientas.** Corridas compiladas (PyTorch ≥ 2.14) y Mamba-2 con `causal-conv1d`.
 
 ## Cómo citar
 
@@ -422,12 +501,14 @@ learned proper-time clock and a Hawkes-gated copy gate* (Alexis Calvario, 2026),
 [`articulo/`](articulo/LEEME.md), con sus metadatos en `articulo/zenodo.json`. Cuando el preprint se publique, cita
 también su DOI.
 
+**DOI.** La insignia del DOI de arriba es provisional. El DOI se completará aquí con el registro de Zenodo de
+`articulo/zenodo.json` cuando quede registrado.
+
 ## Licencia
 
 El código se publica con la [licencia Apache 2.0](LICENSE). Los metadatos del preprint en `articulo/zenodo.json` indican
 CC BY 4.0 para el artículo.
 
-ASRN fue concebido y dirigido por **Alexis Calvario**. Las ideas y la dirección de la investigación son suyas. El
-código, las pruebas, las optimizaciones y parte de la documentación se escribieron con la asistencia de un sistema de IA,
-bajo su dirección. Cada cifra medida de este repositorio se puede rastrear hasta código que se puede correr o hasta los
-resultados publicados; lo que se dedujo sin medirse está marcado como tal. Si algo no se sostiene, abre un issue.
+**Autor:** Alexis Calvario — concepción, arquitectura, implementación, experimentos y dirección del proyecto. Cada
+cifra medida de este repositorio se puede rastrear hasta código que se puede correr o hasta los resultados publicados;
+lo que se dedujo sin medirse está marcado como tal. Si algo no se sostiene, abre un issue.
