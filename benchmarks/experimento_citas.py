@@ -24,7 +24,9 @@ Modelos (todos con la capa estable de 1.0, grupo A de protecciones, 2 capas, d =
                        repetido)
   puerta sin senales   la puerta solo ve el estado: sigma(w_g . h + b)
   sin puerta           la puerta fija en 1: siempre suma lo copiado
-Los cuatro se entrenan con la misma semilla, los mismos datos y la misma receta (lr 3e-3, lote 16, largo 256,
+  sin reloj            el reloj de tiempo propio congelado en su valor inicial (beta = 1, alfa = 1, gamma = 0): el
+                       tiempo cuenta piezas
+Los cinco se entrenan con la misma semilla, los mismos datos y la misma receta (lr 3e-3, lote 16, largo 256,
 --pasos pasos con texto fresco). Despues se les da el inicio (128 piezas) de 64 textos de validacion y se compara lo que
 escriben (128 piezas nuevas) con la continuacion real: fraccion de piezas citadas (su grupo de 4 ya salio antes) y largo
 de las rachas de cita. Se escribe con temperatura 1 (sin top_k) y 0.8 (top_k 40), con y sin memoria de lo ajeno (si el
@@ -57,7 +59,7 @@ import banco_modelos
 
 V, LARGO, D, CAPAS, LOTE, LR = 64, 256, 64, 2, 16, 3e-3
 VARIANTES = (('ASRN 1.0', 'estable_A'), ('sin Hawkes ni racha', 'sin_hawkes_racha'),
-             ('puerta sin senales', 'puerta_sin_senales'), ('sin puerta', 'sin_puerta'))
+             ('puerta sin senales', 'puerta_sin_senales'), ('sin puerta', 'sin_puerta'), ('sin reloj', 'sin_reloj'))
 MODOS = [(t, k, ajeno) for t, k in ((1.0, 0), (0.8, 40)) for ajeno in (True, False)]
 SALIDA = os.path.join(_RAIZ, 'results', 'citas')
 
