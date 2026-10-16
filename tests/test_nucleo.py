@@ -20,7 +20,8 @@ en meta, el checkpoint por niveles, la precision mixta, FSDP con 2 procesos en C
 mensajes de error claros al guardar, reanudar y en la linea de comandos. Ademas: escribir paso a paso da lo mismo que el
 modelo entero, la memoria guardada para la vuelta es proporcional al largo (O(N)), y entrenar aprende a copiar.
 
-Con PyTorch anterior a 2.14, la prueba de torch.compile se informa como 'salta' (ver su explicacion), no como 'ok'."""
+Con PyTorch anterior a 2.14, las dos pruebas de torch.compile se informan como 'salta' (ver su explicacion), no como
+'ok'; sin Triton, tambien las de sus kernels."""
 import math
 import os
 import sys
@@ -39,7 +40,8 @@ import asrn.nucleo as v89
 
 
 class Saltada(Exception):
-    """La prueba no se puede correr aqui (falta un archivo opcional): el corredor la cuenta aparte, no como 'ok'."""
+    """La prueba no se puede correr aqui (falta Triton, o la version de PyTorch no la permite): el corredor la cuenta
+    aparte, no como 'ok'."""
 
 TOL = 1e-4
 

@@ -1,9 +1,15 @@
-"""Arma experimentos/pruebas_gpu_a100.ipynb (sin salidas). Cada celda es un texto; asi se puede revisar y ejecutar
+"""Arma benchmarks/pruebas_gpu_a100.ipynb (sin salidas). Cada celda es un texto; asi se puede revisar y ejecutar
 aparte. Correr desde la raiz del repositorio:
-    python experimentos/fuentes/construir_pruebas_gpu.py experimentos/pruebas_gpu_a100.ipynb"""
+    python benchmarks/builders/construir_pruebas_gpu.py benchmarks/pruebas_gpu_a100.ipynb
+(sin argumento escribe ese mismo archivo). history/experiments/builders/construir_medir_velocidad.py toma de aqui las
+celdas de preparacion: si cambian sus primeras lineas, revisar ese programa."""
+import os
 import sys
 
 import nbformat
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # benchmarks/builders -> raiz
+SALIDA_POR_OMISION = os.path.join(RAIZ, 'benchmarks', 'pruebas_gpu_a100.ipynb')
 
 CELDAS = []
 
@@ -22,14 +28,14 @@ md(r'''
 
 Este cuaderno comprueba en una GPU real (pensado para una **A100 de Google Colab**) que ASRN calcula bien, y mide
 cómo se compara con un Transformer estándar y, con `PROBAR_LINEALES`, con **Mamba-2** y **RWKV-7**: dos modelos que,
-como ASRN, cuestan lo mismo por pieza sin importar el largo del texto (`experimentos/rivales_lineales.py`, con los
+como ASRN, cuestan lo mismo por pieza sin importar el largo del texto (`benchmarks/rivales_lineales.py`, con los
 kernels Triton de flash-linear-attention). ASRN usa la receta recomendada: una capa ASRN cada dos bloques
 (`largo_cada=2`). Todo se calcula aquí mismo; nada viene de antes.
 
 | Sección | Qué responde | Tiempo en A100 |
 |---|---|---|
 | 1. Preparación | Descarga el código e instala lo necesario | 2 min |
-| 2. Pruebas automáticas | ¿Pasan las 62 pruebas del repositorio en esta máquina? | 3 min |
+| 2. Pruebas automáticas | ¿Pasan las 55 pruebas del núcleo (`tests/test_nucleo.py`) en esta máquina? | 3 min |
 | 3. Verificación en GPU | ¿La GPU da lo mismo que la CPU? ¿bf16, checkpoint, FSDP y `torch.compile` funcionan? | 6 min |
 | 4. Una capa, textos cada vez más largos | ¿Cómo crecen la memoria y el tiempo de ASRN frente a la atención? | 5 min |
 | 5. Entrenar un modelo de 50 millones | ¿Cuántas piezas por segundo entrena y cuánta memoria usa, frente a un Transformer del mismo tamaño? | 5 min |
@@ -128,7 +134,7 @@ if not _tiene_codigo(CARPETA):
             shutil.copytree(os.path.dirname(os.path.dirname(raices[0])), CARPETA)   # raices[0] = <raiz>/asrn/...py
 
 os.chdir(CARPETA)
-sys.path[:0] = [CARPETA, os.path.join(CARPETA, 'experimentos')]     # el paquete asrn y rivales_lineales
+sys.path[:0] = [CARPETA, os.path.join(CARPETA, 'benchmarks')]       # el paquete asrn y rivales_lineales
 subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', '-r', 'requirements.txt'], check=True)
 if PROBAR_LINEALES and not BLOQUES:     # kernels Triton de Mamba-2 y RWKV-7 (no cambia la versión de PyTorch)
     r = subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'flash-linear-attention'], capture_output=True,
@@ -156,7 +162,7 @@ import rivales_lineales as rivales
 RIVALES = {'Mamba-2': 'mamba2', 'RWKV-7': 'rwkv7'} if PROBAR_LINEALES and not BLOQUES else {}
 # BLOQUES: variantes del bloque local de ASRN, cada una con los mismos parámetros que la receta (cambia el ancho de la
 # capa densa): ConfigASRN.con_mismos_parametros
-# (la primera medición, archive_v89/resultados/bloques_1/, comparó también 'canal' y la capa densa con puerta: no ayudaron)
+# (la primera medición, history/results/bloques_1/, comparó también 'canal' y la capa densa con puerta: no ayudaron)
 VARIANTES_BLOQUE = {'ASRN': {}, 'ASRN memoria 1024': dict(mezcla='memoria', memoria_max=1024),
                     'ASRN memoria 128': dict(mezcla='memoria', memoria_max=128),
                     'ASRN memoria 32': dict(mezcla='memoria', memoria_max=32)}
@@ -508,16 +514,18 @@ print('Herramientas listas')
 md(r'''
 ## 2. Pruebas automáticas
 
-Las 62 pruebas del repositorio (`pruebas/test_nucleo.py`): igualdad con las versiones anteriores, causalidad, guardar y
-reanudar, FSDP con dos procesos, línea de comandos, etc. Corren en la CPU de esta máquina, igual que en cualquier
-computadora: lo que se comprueba aquí es que el entorno de Colab da el mismo resultado.
+Las 55 pruebas del núcleo (`tests/test_nucleo.py`, la capa de v89 en `asrn/nucleo.py`): kernels Triton contra
+PyTorch, causalidad, escribir paso a paso, guardar y reanudar, FSDP con dos procesos, línea de comandos, etc. Corren
+en la CPU de esta máquina, igual que en cualquier computadora: lo que se comprueba aquí es que el entorno de Colab da
+el mismo resultado. Las 18 pruebas de la capa estable (`tests/test_estable.py`) no se corren en este cuaderno; las
+corre `banco_a100.ipynb`.
 ''')
 
 code(r'''
 import re
 
 def seccion_pruebas():
-    r = subprocess.run([sys.executable, 'pruebas/test_nucleo.py'], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, 'tests/test_nucleo.py'], capture_output=True, text=True)
     print('\n'.join(l for l in r.stdout.splitlines() if l.strip()))
     if r.returncode != 0 and r.stderr:
         print(r.stderr[-3000:])
@@ -544,7 +552,7 @@ correr_seccion('2. Pruebas automáticas', seccion_pruebas)
 md(r'''
 ## 3. Verificación en GPU
 
-`pruebas/verificar_gpu.py` hace siete comprobaciones que solo tienen sentido en una GPU:
+`tests/verificar_gpu.py` hace siete comprobaciones que solo tienen sentido en una GPU:
 
 1. entrenar un modelo de 30 millones de parámetros en bf16 sin errores numéricos;
 2. los tres niveles de *checkpoint* (recalcular en vez de guardar) dan la misma pérdida con menos memoria;
@@ -560,7 +568,7 @@ def seccion_verificacion():
     archivo = os.path.join(SALIDA, 'verificacion_gpu.json')
     if os.path.exists(archivo):
         os.remove(archivo)
-    args = [sys.executable, 'pruebas/verificar_gpu.py', '--json', archivo] + (['--rapido'] if RAPIDO or MINIMO else [])
+    args = [sys.executable, 'tests/verificar_gpu.py', '--json', archivo] + (['--rapido'] if RAPIDO or MINIMO else [])
     r = subprocess.run(args, capture_output=True, text=True)
     print(r.stdout.split('=== RESUMEN ===')[0][-6000:])
     if not os.path.exists(archivo):
@@ -1090,8 +1098,8 @@ md(r'''
 ## 8. Resumen y descarga
 
 Arma `RESUMEN.md` con todas las tablas, lo guarda junto a `resultados.json` y las gráficas, hace las gráficas
-interactivas de esta corrida (`graficas.html`, con `archive_v89/resultados/hacer_graficas.py`; ábrelo en el navegador) y descarga
-todo en `resultados_gpu.zip`.
+interactivas de esta corrida (`graficas.html`, con `history/results/hacer_graficas.py`; ábrelo en el navegador) y
+descarga todo en `resultados_gpu.zip`.
 ''')
 
 code(r'''
@@ -1193,7 +1201,7 @@ resumen = escribir_resumen()
 from IPython.display import Markdown, display
 display(Markdown('\n'.join(l for l in resumen.splitlines() if not l.startswith('!['))))   # gráficas: arriba
 if not BLOQUES:     # las gráficas del repositorio (SVG claras y oscuras y graficas.html) con los números de esta corrida
-    r = subprocess.run([sys.executable, 'archive_v89/resultados/hacer_graficas.py', '--corrida', SALIDA, '--salida', SALIDA],
+    r = subprocess.run([sys.executable, 'history/results/hacer_graficas.py', '--corrida', SALIDA, '--salida', SALIDA],
                        capture_output=True, text=True)
     if r.returncode == 0:
         print(r.stdout.strip())
@@ -1223,10 +1231,12 @@ def construir(ruta):
         'kernelspec': {'display_name': 'Python 3', 'name': 'python3'},
         'language_info': {'name': 'python'}}
     nb.cells = [nbformat.v4.new_markdown_cell(t) if k == 'md' else nbformat.v4.new_code_cell(t) for k, t in CELDAS]
+    for i, c in enumerate(nb.cells):        # identificadores fijos: el mismo programa da el mismo archivo, byte a byte
+        c.id = f'pruebas-gpu-{i}'
     nbformat.validate(nb)
     nbformat.write(nb, ruta)
     print(f'{ruta}: {len(nb.cells)} celdas')
 
 
 if __name__ == '__main__':
-    construir(sys.argv[1])
+    construir(sys.argv[1] if len(sys.argv) > 1 else SALIDA_POR_OMISION)

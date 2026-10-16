@@ -1,8 +1,13 @@
-"""Arma entrenar_100m/entrenar_asrn_100m.ipynb (sin salidas). Correr desde la raiz del repositorio:
-    python experimentos/fuentes/construir_entrenar_100m.py entrenar_100m/entrenar_asrn_100m.ipynb"""
+"""Arma examples/train_100m/entrenar_asrn_100m.ipynb (sin salidas). Correr desde la raiz del repositorio:
+    python benchmarks/builders/construir_entrenar_100m.py examples/train_100m/entrenar_asrn_100m.ipynb
+(sin argumento escribe ese mismo archivo)."""
+import os
 import sys
 
 import nbformat
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # benchmarks/builders -> raiz
+SALIDA_POR_OMISION = os.path.join(RAIZ, 'examples', 'train_100m', 'entrenar_asrn_100m.ipynb')
 
 CELDAS = []
 
@@ -87,7 +92,8 @@ md(r'''
 
 Se usa una copia guardada en Drive (`asrn_100m/codigo`) para que todas las sesiones entrenen con el mismo código. Si no
 existe, se baja de GitHub (o del ZIP que subas) y se guarda ahí. Para usar una versión nueva del código, borra esa
-carpeta de Drive.
+carpeta de Drive. Una copia con la organización anterior del repositorio (sin `examples/train_100m/`) se reemplaza
+sola por la nueva.
 ''')
 
 code(r'''
@@ -95,7 +101,8 @@ import glob, shutil, zipfile
 CODIGO = os.path.join(CARPETA_DRIVE, 'codigo')
 
 def _tiene(carpeta):
-    return os.path.exists(os.path.join(carpeta, 'asrn', 'nucleo.py')) and os.path.isdir(os.path.join(carpeta, 'entrenar_100m'))
+    return (os.path.exists(os.path.join(carpeta, 'asrn', 'nucleo.py'))
+            and os.path.isdir(os.path.join(carpeta, 'examples', 'train_100m')))
 
 if not _tiene(CODIGO):
     tmp = '/content/asrn_repo'
@@ -121,11 +128,12 @@ if not _tiene(CODIGO):
                 raise RuntimeError('Ese ZIP no tiene asrn/nucleo.py: descarga el ZIP del repositorio ASRN-1')
             shutil.copytree(os.path.dirname(os.path.dirname(raices[0])), tmp)   # raices[0] = <raiz>/asrn/nucleo.py
     if not _tiene(tmp):
-        raise RuntimeError('Ese código no tiene la carpeta entrenar_100m: descarga la versión más nueva del repositorio')
+        raise RuntimeError('Ese código no tiene la carpeta examples/train_100m: descarga la versión más nueva del '
+                           'repositorio')
     shutil.rmtree(CODIGO, ignore_errors=True)
-    shutil.copytree(tmp, CODIGO, ignore=shutil.ignore_patterns('.git', '__pycache__', 'resultados'))
+    shutil.copytree(tmp, CODIGO, ignore=shutil.ignore_patterns('.git', '__pycache__', 'results'))
 os.chdir(CODIGO)
-sys.path[:0] = [CODIGO, os.path.join(CODIGO, 'entrenar_100m')]
+sys.path[:0] = [CODIGO, os.path.join(CODIGO, 'examples', 'train_100m')]
 print('Código en', CODIGO)
 ''')
 
@@ -206,8 +214,8 @@ def correr(argumentos):
             print(linea, end='', flush=True)
     return p.wait()
 
-codigo = correr(['entrenar_100m/preparar_fineweb.py', '--salida', DATOS, '--piezas', str(PIEZAS), '--val', str(VAL),
-                 '--fuente', FUENTE, '--temporal', '/content/fineweb_tmp'])
+codigo = correr(['examples/train_100m/preparar_fineweb.py', '--salida', DATOS, '--piezas', str(PIEZAS),
+                 '--val', str(VAL), '--fuente', FUENTE, '--temporal', '/content/fineweb_tmp'])
 if codigo != 0:
     raise RuntimeError('La preparación de los datos terminó con un error (arriba está el detalle)')
 ''')
@@ -222,7 +230,7 @@ sigue desde el último punto guardado.
 ''')
 
 code(r'''
-argumentos = ['entrenar_100m/entrenar.py', '--datos', DATOS, '--salida', MODELO, '--ancho', str(ANCHO),
+argumentos = ['examples/train_100m/entrenar.py', '--datos', DATOS, '--salida', MODELO, '--ancho', str(ANCHO),
               '--capas', str(CAPAS), '--largo', str(LARGO), '--lote', str(LOTE), '--acumular', str(ACUMULAR),
               '--piezas', str(PIEZAS), '--lr', str(LR)] + (['--compilar'] if COMPILAR else [])
 if correr(argumentos) != 0:
@@ -370,4 +378,4 @@ def construir(ruta):
 
 
 if __name__ == '__main__':
-    construir(sys.argv[1])
+    construir(sys.argv[1] if len(sys.argv) > 1 else SALIDA_POR_OMISION)

@@ -11,13 +11,17 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Arma experimentos/banco_a100.ipynb (sin salidas). Correr desde la raiz del repositorio:
-    python experimentos/fuentes/construir_banco_a100.py experimentos/banco_a100.ipynb
-Las celdas son delgadas: todo lo que hacen esta en experimentos/banco_asrn.py, banco_gpu.py y modelos_oficiales.py,
-que se prueban en CPU."""
+"""Arma benchmarks/banco_a100.ipynb (sin salidas). Correr desde la raiz del repositorio:
+    python benchmarks/builders/construir_banco_a100.py benchmarks/banco_a100.ipynb
+(sin argumento escribe ese mismo archivo). Las celdas son delgadas: todo lo que hacen esta en benchmarks/banco_asrn.py,
+banco_gpu.py y modelos_oficiales.py, que se prueban en CPU."""
+import os
 import sys
 
 import nbformat
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # benchmarks/builders -> raiz
+SALIDA_POR_OMISION = os.path.join(RAIZ, 'benchmarks', 'banco_a100.ipynb')
 
 CELDAS = []
 
@@ -34,9 +38,11 @@ def code(texto):
 md(r'''
 # ASRN contra los originales en una A100: todas las pruebas
 
-Este cuaderno corre, en una **A100 de Google Colab**, todo el banco de [`ASRN_Technical_Report.md`](../ASRN_Technical_Report.md)
-a escala de GPU: las pruebas del repositorio, las protecciones numéricas en la GPU de verdad, el costo por capa, la
-velocidad de entrenar y de escribir, la calidad en tres tareas y la ablación. **Nada viene de corridas anteriores.**
+Este cuaderno corre, en una **A100 de Google Colab**, todo el banco del informe técnico
+([`docs/TECHNICAL_REPORT_es.md`](../docs/TECHNICAL_REPORT_es.md); en inglés,
+[`docs/TECHNICAL_REPORT.md`](../docs/TECHNICAL_REPORT.md)) a escala de GPU: las pruebas del repositorio, las
+protecciones numéricas en la GPU de verdad, el costo por capa, la velocidad de entrenar y de escribir, la calidad en
+tres tareas y la ablación. **Nada viene de corridas anteriores.**
 
 **Los rivales, en su versión más rápida disponible** (Mamba-2 y RWKV-7 originales; el Transformer++ es nuestro):
 
@@ -47,13 +53,13 @@ velocidad de entrenar y de escribir, la calidad en tres tareas y la ablación. *
 | **Mamba-2** | `mamba_ssm` oficial (Dao y Gu): `MambaLMHeadModel` con capas `Mamba2` y sus valores por omisión | SSD de Triton de los autores; con `causal-conv1d`, el camino fusionado |
 | **RWKV-7** | `flash-linear-attention` (fla), la implementación de referencia en Hugging Face | Triton de fla (por bloques al entrenar, recurrente al escribir) |
 
-Si una librería no se puede instalar, ese modelo usa la reimplementación de `experimentos/rivales_lineales.py` (con
+Si una librería no se puede instalar, ese modelo usa la reimplementación de `benchmarks/rivales_lineales.py` (con
 los kernels de fla) y el resumen lo dice en cada fila (`implementacion`).
 
 | Sección | Qué responde | A100, `completo` | `rapido` |
 |---|---|---|---|
 | 1. Preparación | Código, librerías originales y una prueba de que cada modelo corre y escribe bien | 5–12 min | igual |
-| 2. Pruebas | Las 62 pruebas de v89, las 14 de la capa estable y las 7 comprobaciones en GPU | 10 min | 10 min |
+| 2. Pruebas | Las 55 pruebas del núcleo (v89), las 18 de la capa estable y las 7 comprobaciones en GPU | 10 min | 10 min |
 | 3. Estabilidad en GPU | ¿El reloj de 32 bits de CUDA se degrada? ¿El kernel `ESTABLE` da lo mismo que PyTorch? ¿La fuga y el reloj corrido se ven en la GPU? Una capa con 1 M de piezas | 3 min | 3 min |
 | 4. Una capa | Tiempo y memoria de ida y vuelta de 1 024 a 262 144 piezas | 4 min | 3 min |
 | 5. Entrenar ~50 M | Piezas por segundo y memoria con 1 a 32 mil piezas por texto | 10 min | 6 min |
@@ -74,7 +80,7 @@ los kernels de fla) y el resumen lo dice en cada fila (`implementacion`).
 3. Acepta montar Google Drive: cada resultado se guarda ahí al terminar. **Si Colab se desconecta**, vuelve a
    *Ejecutar todas*: lo que ya terminó no se repite.
 4. Al final se descarga `banco_a100.zip` (resultados, tablas y gráficas). Súbelo al repositorio en
-   `resultados/banco_a100/` para que quede junto a los de CPU.
+   `results/banco_a100/` para que quede junto a los de CPU (`results/banco_cpu/`).
 
 **Protocolo** (el mismo de `banco_asrn.py`): mismo ancho y casi los mismos parámetros para todos; mismos lotes en cada
 semilla; AdamW (decaimiento 0.1, betas 0.9/0.95), calentamiento 2% y coseno hasta lr/10, recorte en 1, bf16. En cada
@@ -99,24 +105,6 @@ REHACER = []                # resultados a borrar antes de correr, para rehacerl
 ''')
 
 md(r'''
-### Completar las corridas del 9 y 11 de octubre (lo que queda)
-
-Las dos corridas en A100 (`resultados/banco_a100/` en el repositorio) dejaron todo hecho, RWKV-7 incluido, salvo tres
-cosas: `mezcla_lse` en MQAR (dio NaN por un error del experimento, ya corregido), la escritura del Transformer++ (su
-prefijo calculaba la salida de todas las posiciones, ya corregido) y las tasas extra del Transformer++ en WikiText. Con
-la **misma carpeta de Drive**, poner **todo** esto en la celda de configuración (sin `REHACER` no se borra nada y la
-sección no tiene nada que hacer):
-
-```python
-SECCIONES = ['escritura', 'wikitext', 'ablacion']
-MAMBA_COMPILADO = False                 # causal-conv1d no tiene rueda para esta versión: ahorra 8 min
-REHACER = ['ablacion/ASRN:mezcla_lse/mqar', 'escritura_gpu/Transformer++']
-TASAS_EXTRA = {'wikitext/Transformer++': (3e-4, 6e-4)}
-SEMILLAS = None
-```
-
-Unos 25–35 minutos (≈ 6–8 unidades), con la preparación.
-
 ## 1. Preparación
 ''')
 
@@ -181,10 +169,10 @@ if not _tiene_codigo(CARPETA):
                 raise RuntimeError('Ese ZIP no tiene asrn/estable.py: descarga el ZIP de la rama ' + RAMA)
             shutil.copytree(os.path.dirname(os.path.dirname(raices[0])), CARPETA)   # raices[0] = <raiz>/asrn/...py
 os.chdir(CARPETA)
-sys.path[:0] = [CARPETA, os.path.join(CARPETA, 'experimentos')]
+sys.path[:0] = [CARPETA, os.path.join(CARPETA, 'benchmarks')]
 import hashlib
 _huella = hashlib.sha256(b''.join(open(f, 'rb').read() for f in sorted(
-    glob.glob('asrn/*.py') + glob.glob('*.py') + glob.glob('experimentos/*.py')))).hexdigest()[:12]   # el codigo exacto, aunque venga de un ZIP
+    glob.glob('asrn/*.py') + glob.glob('*.py') + glob.glob('benchmarks/*.py')))).hexdigest()[:12]   # el codigo exacto, aunque venga de un ZIP
 VERSION_CODIGO = ((subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True).stdout.strip()
                    if os.path.isdir('.git') else 'ZIP') + f' | sha256 {_huella}')
 print('Código listo en', CARPETA, '|', VERSION_CODIGO)
@@ -289,6 +277,9 @@ def guardar():
         json.dump(RES, f, indent=1)
     os.replace(tmp, ARCHIVO)
 
+class FallaPruebas(Exception):
+    """La sección terminó, pero algo de lo que comprueba no pasó (p. ej. una suite de pruebas con fallas)."""
+
 def seccion(nombre, funcion, siempre=False):
     """Corre una sección (si está en SECCIONES), guarda y anota cuánto tardó o el error, sin detener el cuaderno."""
     if nombre not in SECCIONES and not siempre:
@@ -298,6 +289,8 @@ def seccion(nombre, funcion, siempre=False):
     try:
         funcion()
         RES['estado'][nombre] = {'ok': True, 'minutos': round((time.time() - t) / 60, 1)}
+    except FallaPruebas as e:                                   # sin traceback: el detalle ya se imprimio arriba
+        RES['estado'][nombre] = {'ok': False, 'error': str(e), 'minutos': round((time.time() - t) / 60, 1)}
     except Exception as e:                                      # noqa: BLE001
         traceback.print_exc()
         RES['estado'][nombre] = {'ok': False, 'error': f'{type(e).__name__}: {e}', 'minutos': round((time.time() - t) / 60, 1)}
@@ -353,14 +346,16 @@ seccion('originales', prueba_originales, siempre=True)
 md(r'''
 ## 2. Pruebas del repositorio
 
-En CPU (las pruebas del repositorio no necesitan GPU; los kernels Triton se prueban con el intérprete) y, al final,
-las 7 comprobaciones en GPU de `pruebas/verificar_gpu.py`.
+Las 55 pruebas del núcleo (`tests/test_nucleo.py`, la capa de v89) y las 18 de la capa estable
+(`tests/test_estable.py`), en CPU (no necesitan GPU; los kernels Triton se prueban con el intérprete) y, al final, las
+7 comprobaciones en GPU de `tests/verificar_gpu.py`. Si alguna termina con fallas, la sección queda como **FALLÓ** en
+el resumen, con cada archivo que falló (los detalles quedan en `resultados.json`, en `pruebas`).
 ''')
 
 code(r'''
 def pruebas():
-    out = {}
-    for archivo in ('pruebas/test_nucleo.py', 'pruebas/test_estable.py'):
+    out, malas = {}, []
+    for archivo in ('tests/test_nucleo.py', 'tests/test_estable.py'):
         t = time.time()
         r = subprocess.run([sys.executable, archivo], capture_output=True, text=True)
         lineas = r.stdout.strip().splitlines()
@@ -369,13 +364,19 @@ def pruebas():
         print(f"{archivo}: {out[archivo]['resumen']} ({out[archivo]['minutos']} min)")
         for l in out[archivo]['fallas']:
             print('   ', l[:300])
+        if r.returncode != 0:
+            malas.append(f"{archivo} ({' '.join(out[archivo]['resumen'].split())[:200]})")
     if GPU:
         t = time.time()
-        r = subprocess.run([sys.executable, 'pruebas/verificar_gpu.py', '--json', '/tmp/verif.json'],
+        r = subprocess.run([sys.executable, 'tests/verificar_gpu.py', '--json', '/tmp/verif.json'],
                            capture_output=True, text=True)
         print(r.stdout[-2500:])
         out['verificar_gpu'] = json.load(open('/tmp/verif.json')) if os.path.exists('/tmp/verif.json') else r.stderr[-500:]
+        if r.returncode != 0:
+            malas.append(f'tests/verificar_gpu.py (código {r.returncode})')
     RES['pruebas'] = out
+    if malas:                   # lo medido ya quedo en RES['pruebas']; la seccion queda como FALLO en el resumen
+        raise FallaPruebas('; '.join(malas))
 seccion('pruebas', pruebas)
 ''')
 
@@ -497,10 +498,12 @@ def construir(ruta):
         'kernelspec': {'display_name': 'Python 3', 'name': 'python3'},
         'language_info': {'name': 'python'}}
     nb.cells = [nbformat.v4.new_markdown_cell(t) if k == 'md' else nbformat.v4.new_code_cell(t) for k, t in CELDAS]
+    for i, c in enumerate(nb.cells):        # identificadores fijos: el mismo programa da el mismo archivo, byte a byte
+        c.id = f'banco-{i}'
     nbformat.validate(nb)
     nbformat.write(nb, ruta)
     print(f'{ruta}: {len(nb.cells)} celdas')
 
 
 if __name__ == '__main__':
-    construir(sys.argv[1])
+    construir(sys.argv[1] if len(sys.argv) > 1 else SALIDA_POR_OMISION)

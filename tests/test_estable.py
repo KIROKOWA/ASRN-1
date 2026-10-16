@@ -13,7 +13,7 @@
 # limitations under the License.
 """Pruebas de asrn/estable.py (la capa ASRN con protecciones) y de la API del paquete. Correr desde la carpeta del
 repositorio con:
-    python pruebas/test_estable.py [parte_del_nombre ...]
+    python tests/test_estable.py [parte_del_nombre ...]
 
   - sin protecciones, la capa estable es v89 bit a bit; con las del grupo A, igual salvo el redondeo
   - lo que arregla cada proteccion, comprobado contra v89: la fuga causal con un nucleo de tiempo enorme, el reloj
@@ -214,11 +214,14 @@ def test_alias_en_ingles_son_los_mismos_objetos():
 
 
 def test_linea_de_comandos_del_paquete_entrena_con_la_capa_estable():
-    """python -m asrn: la linea de comandos del nucleo con la capa estable (preparar=convertir)."""
+    """python -m asrn (y asrn-train): la linea de comandos del nucleo con la capa estable (preparar=convertir). Se
+    revisa el modelo que la linea de comandos entrena y guarda, no solo que el archivo cargue: si faltara la conversion
+    (capas CapaASRN del nucleo), la prueba falla. El archivo guardado tiene esos mismos pesos y, cargado con
+    asrn.cargar, da capas estables."""
     import contextlib
     import io
+    import asrn
     import asrn.__main__ as principal
-    from asrn import CapaASRN
     with tempfile.TemporaryDirectory() as tmp:
         datos = os.path.join(tmp, 'p.pt')
         torch.save(torch.randint(0, 60, (6000,), dtype=torch.int32), datos)
@@ -233,10 +236,30 @@ def test_linea_de_comandos_del_paquete_entrena_con_la_capa_estable():
                             '--lote', '2', '--pasos', '2', '--guardar', os.path.join(tmp, 'm.pt')], preparar=preparar)
         assert visto == [est.CapaASRNEstable]
         assert os.path.exists(os.path.join(tmp, 'm.pt'))
-        with contextlib.redirect_stdout(io.StringIO()):                 # python -m asrn / asrn-train
-            principal.main(['--datos', datos, '--V', '60', '--ancho', '16', '--capas', '2', '--largo', '32',
-                            '--lote', '2', '--pasos', '1', '--guardar', os.path.join(tmp, 'm2.pt')])
-        assert isinstance(v89.cargar(os.path.join(tmp, 'm2.pt'), dispositivo='cpu').largos[0], CapaASRN)
+
+        entrenados, entrenar_nucleo = [], v89.entrenar
+
+        def entrenar_y_mirar(modelo, *a, **kw):                         # el modelo que se entrena y se guarda
+            entrenados.append(modelo)
+            return entrenar_nucleo(modelo, *a, **kw)
+        archivo = os.path.join(tmp, 'm2.pt')
+        v89.entrenar = entrenar_y_mirar                                 # _principal la llama por su nombre en nucleo
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):             # python -m asrn / asrn-train
+                principal.main(['--datos', datos, '--V', '60', '--ancho', '16', '--capas', '2', '--largo', '32',
+                                '--lote', '2', '--pasos', '1', '--guardar', archivo])
+        finally:
+            v89.entrenar = entrenar_nucleo
+        assert len(entrenados) == 1
+        modelo = entrenados[0]
+        assert modelo.largos and all(type(c) is est.CapaASRNEstable for c in modelo.largos), \
+            [type(c).__name__ for c in modelo.largos]
+        assert all(c.protecciones == est.Protecciones() for c in modelo.largos)   # el grupo A, como asrn.crear_modelo
+        cargado = asrn.cargar(archivo, dispositivo='cpu')
+        assert all(type(c) is est.CapaASRNEstable for c in cargado.largos)
+        guardado, entrenado = cargado.state_dict(), modelo.state_dict()
+        assert list(guardado) == list(entrenado)
+        assert all(torch.equal(guardado[n], entrenado[n].cpu()) for n in guardado)
 
 
 def test_mascara_exacta_cierra_la_fuga_causal():

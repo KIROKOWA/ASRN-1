@@ -1,13 +1,24 @@
-"""Arma experimentos/medir_velocidad_a100.ipynb: preparar (igual que el cuaderno grande), correr
-experimentos/medir_velocidad_v89.py y descargar el resultado. Correr desde la raiz del repositorio:
-    python experimentos/fuentes/construir_medir_velocidad.py experimentos/medir_velocidad_a100.ipynb"""
+"""ARCHIVO (v89): la medicion de velocidad usada al desarrollar v89; mide la capa de v89 (asrn.nucleo), no la capa
+estable de ASRN 1.0, y espera la organizacion actual del repositorio (asrn/, benchmarks/rivales_lineales.py,
+history/experiments/medir_velocidad_v89.py) y una GPU. Las mediciones de ASRN 1.0 son las de
+benchmarks/banco_a100.ipynb.
+
+Arma history/experiments/medir_velocidad_a100.ipynb: preparar (igual que benchmarks/pruebas_gpu_a100.ipynb, de cuyo
+programa toma esas celdas), correr history/experiments/medir_velocidad_v89.py y descargar el resultado. Correr desde
+la raiz del repositorio:
+    python history/experiments/builders/construir_medir_velocidad.py history/experiments/medir_velocidad_a100.ipynb
+(sin argumento escribe ese mismo archivo)."""
 import os
 import re
 import sys
 
 import nbformat
 
-grande = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'construir_pruebas_gpu.py')).read()
+RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # -> raiz
+SALIDA = (sys.argv[1] if len(sys.argv) > 1 else
+          os.path.join(RAIZ, 'history', 'experiments', 'medir_velocidad_a100.ipynb'))
+
+grande = open(os.path.join(RAIZ, 'benchmarks', 'builders', 'construir_pruebas_gpu.py')).read()
 preparar = re.search(r"code\(r'''\n(# Descarga el código de ASRN.*?)'''\)", grande, re.S).group(1).strip('\n')
 # sin los valores por omision de las opciones del cuaderno grande (este cuaderno tiene las suyas)
 preparar = re.sub(r"\n# Si la celda de configuración.*?\n\n", "\n\n", preparar, flags=re.S)
@@ -16,6 +27,11 @@ gpu = re.search(r"code\(r'''\n(import subprocess\ntry:.*?)'''\)", grande, re.S).
 
 celdas = [
     ('md', '''# ASRN: velocidad en GPU
+
+> **Archivo (v89).** La medición de velocidad que se usó al desarrollar v89 (su resultado está en
+> `history/results/velocidad/`): mide la capa de v89 (`asrn.nucleo`), no la capa estable que ASRN 1.0 usa por omisión,
+> y espera la organización actual del repositorio (`asrn/`, `benchmarks/rivales_lineales.py`,
+> `history/experiments/medir_velocidad_v89.py`). Las mediciones de ASRN 1.0 son las de `benchmarks/banco_a100.ipynb`.
 
 Mide en una GPU real (pensado para una **A100 de Google Colab**) qué tan rápido entrena ASRN frente al Transformer,
 Mamba-2 y RWKV-7 del mismo tamaño, en la misma máquina y la misma sesión, y muestra dónde se va el tiempo. Tarda unos
@@ -64,7 +80,7 @@ if TORCH_NUEVO:
 r = subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'flash-linear-attention'], capture_output=True, text=True)
 print('flash-linear-attention:', 'instalada' if r.returncode == 0 else 'NO se pudo instalar: ' + r.stderr[-500:])
 # corre la medicion mostrando su avance en vivo (cada parte imprime su tabla al terminar)
-p = subprocess.Popen([sys.executable, '-u', 'experimentos/medir_velocidad_v89.py', '--json', 'velocidad.json']
+p = subprocess.Popen([sys.executable, '-u', 'history/experiments/medir_velocidad_v89.py', '--json', 'velocidad.json']
                      + (['--rapido'] if RAPIDO else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 for linea in p.stdout:
     if 'Warning' not in linea and 'warnings.warn' not in linea:
@@ -83,5 +99,5 @@ nb.cells = [nbformat.v4.new_markdown_cell(t) if k == 'md' else nbformat.v4.new_c
 for i, c in enumerate(nb.cells):
     c.id = f'velocidad-{i}'
 nbformat.validate(nb)
-nbformat.write(nb, sys.argv[1])
-print(sys.argv[1], len(nb.cells), 'celdas')
+nbformat.write(nb, SALIDA)
+print(SALIDA, len(nb.cells), 'celdas')
