@@ -12,18 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Pruebas del nucleo de ASRN 1.0 (asrn/nucleo.py, el codigo de v89). Correr desde la carpeta del repositorio con:
-    python pruebas/test_nucleo.py [parte_del_nombre ...]
-(usa asrn_v85.py y asrn_v87.py, archivados en archive_v89/versiones_anteriores/, como referencias de compatibilidad,
-y experimentos/rivales_lineales.py)
+    python tests/test_nucleo.py [parte_del_nombre ...]
+(usa benchmarks/rivales_lineales.py para las pruebas de los rivales de costo lineal)
 
-Incluye todas las pruebas de v87 (corridas contra v89), las nuevas de ASRN 1.0 (configuracion, tallas, inicializar
-en meta, checkpoint por niveles y FSDP con 2 procesos en CPU) y las de la revision antes de publicar (casos limite,
-causalidad, mensajes de error claros al guardar, reanudar y en la linea de comandos).
-
-v85 es la linea base estricta: con los parametros nuevos en su valor inicial, v89 calcula lo mismo que v85 (ida, vuelta
-y escritura), y un modelo de v85 carga en v89 y da los mismos numeros. Ademas: escribir paso a paso da lo mismo que el
-modelo entero, la memoria guardada para la vuelta es menor que la de v85 y proporcional al largo (O(N)), y entrenar
-aprende a copiar.
+Cubren la capa y sus kernels Triton (contra el camino de PyTorch), el modelo, la configuracion y las tallas, inicializar
+en meta, el checkpoint por niveles, la precision mixta, FSDP con 2 procesos en CPU, la causalidad, los casos limite y los
+mensajes de error claros al guardar, reanudar y en la linea de comandos. Ademas: escribir paso a paso da lo mismo que el
+modelo entero, la memoria guardada para la vuelta es proporcional al largo (O(N)), y entrenar aprende a copiar.
 
 Con PyTorch anterior a 2.14, la prueba de torch.compile se informa como 'salta' (ver su explicacion), no como 'ok'."""
 import math
@@ -35,12 +30,11 @@ import torch
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
 _RAIZ = os.path.dirname(_AQUI)
-for _ruta in (_RAIZ, os.path.join(_RAIZ, 'archive_v89', 'versiones_anteriores'), os.path.join(_RAIZ, 'experimentos')):
-    # el paquete asrn (en la raiz), las versiones con que se compara y los rivales de costo lineal
+for _ruta in (_RAIZ, os.path.join(_RAIZ, 'benchmarks')):
+    # el paquete asrn (en la raiz) y los rivales de costo lineal
     if _ruta not in sys.path:
         sys.path.insert(0, _ruta)
 
-import asrn_v85 as v85
 import asrn.nucleo as v89
 
 
@@ -60,13 +54,12 @@ def _abrir(capas):
             c.g_conf.weight.normal_(std=0.3)
 
 
-def _par(V=60, d=32, n_capas=3, semilla=1, **kw):
-    """El mismo modelo en v85 y en v89 (mismos pesos; los nuevos de v89 en su valor inicial)."""
-    viejo = v85.crear_modelo(V=V, d=d, n_capas=n_capas, semilla=semilla, **kw)
-    _abrir(viejo.largos)
-    nuevo = v89.ModeloASRN(V, d, n_capas, **{'largo_cada': 1, **kw})    # v85 pone una capa ASRN tras cada bloque
-    v89._cargar_pesos(nuevo, viejo.state_dict())
-    return viejo, nuevo
+def _modelo(V=60, d=32, n_capas=3, semilla=1, **kw):
+    """Un modelo chico con una capa ASRN tras cada bloque, con la confirmacion, el sufijo y los 'vistos' abiertos (los
+    parametros que se agregaron a la capa en v86-v89 quedan en su valor inicial neutro)."""
+    m = v89.crear_modelo(V, d=d, n_capas=n_capas, largo_cada=1, semilla=semilla, **kw)
+    _abrir(m.largos)
+    return m
 
 
 def _mover_lo_nuevo(capas, semilla=0):
@@ -88,66 +81,10 @@ def _texto_con_repeticiones(B, L, V, semilla=0):
     return x
 
 
-def _comparar_gradientes(viejo, nuevo, tol=1e-3):
-    pv, pn = dict(viejo.named_parameters()), dict(nuevo.named_parameters())
-    for n in pv:
-        gv, gn = pv[n].grad, pn[n].grad
-        if gv is None:
-            assert gn is None or gn.abs().max() == 0, n
-            continue
-        err = (gv - gn).abs().max() / (gv.abs().max() + 1e-8)
-        assert err < tol, (n, err)
-
-
-def test_igual_que_v85_ida_y_vuelta():
-    for kw in [dict(), dict(chunk=8, n_bits=3), dict(chunk=16, n_bits=4, n_capas=4, largo_cada=2)]:
-        viejo, nuevo = _par(**kw)
-        for L in (77, 64, 5):                              # 77 y 5: largos que no son multiplo de chunk
-            x = _texto_con_repeticiones(3, L, 60)
-            viejo.zero_grad()
-            nuevo.zero_grad()
-            a, b = viejo(x), nuevo(x)
-            assert (a - b).abs().max() < TOL, (kw, L, (a - b).abs().max())
-            a.square().mean().backward()
-            b.square().mean().backward()
-            _comparar_gradientes(viejo, nuevo)
-
-
-def test_capa_sola_sin_piezas_igual_que_v85():
-    torch.manual_seed(0)
-    cv = v85.CapaASRN(16, chunk=8, n_bits=3)
-    _abrir([cv])
-    cn = v89.CapaASRN(16, chunk=8, n_bits=3)
-    v89._cargar_pesos(cn, cv.state_dict())
-    E, h = torch.randn(2, 50, 16), torch.randn(2, 50, 16)
-    E[:, 30:40] = E[:, 5:15]
-    assert (cv(E, h) - cn(E, h)).abs().max() < TOL
-
-
-def test_vistos_igual_que_v85():
-    torch.manual_seed(0)
-    cv, cn = v85.CapaASRN(16), v89.CapaASRN(16)
-    sig = v89.firmas_de_piezas(_texto_con_repeticiones(3, 90, 7))
-    assert torch.equal(cv._vistos(sig), cn._vistos(sig))
-    mismo = dict(rtol=0, atol=0, equal_nan=True)                      # bit a bit, NaN antes del inicio
-    assert torch.allclose(torch.stack(cv._claves_vistos(sig), -1), cn._claves_vistos(sig), **mismo)
-    assert torch.allclose(cv._firmas_previas(sig), v89._anteriores(sig, 4), **mismo)
-
-
-def test_escribir_igual_que_v85():
-    viejo, nuevo = _par(chunk=8, n_bits=3)
-    x0 = _texto_con_repeticiones(2, 30, 60)
-    for ajeno in (True, False):
-        sv, lv = v85.escribir(viejo, x0, n_nuevos=25, memoria_de_lo_ajeno=ajeno, semilla=3, escala_vistos=1.0)
-        sn, ln = v89.escribir(nuevo, x0, n_nuevos=25, memoria_de_lo_ajeno=ajeno, semilla=3, conservar_cita=False)
-        assert torch.equal(sv, sn), ajeno
-        assert (lv - ln).abs().max() < TOL, (ajeno, (lv - ln).abs().max())
-
-
 def test_sin_perillas_de_escritura():
     """v89 escribe tal como fue entrenado: sin escala_vistos ni ajuste_puerta, y el modelo queda como estaba."""
     import inspect
-    _, m = _par(chunk=8, n_bits=3)
+    m = _modelo(chunk=8, n_bits=3)
     _mover_lo_nuevo(m.largos)
     assert 'escala_vistos' not in inspect.signature(v89.escribir).parameters
     assert 'ajuste_puerta' not in inspect.signature(v89.escribir).parameters
@@ -164,8 +101,8 @@ def test_sin_perillas_de_escritura():
 
 
 def test_escribir_paso_a_paso_igual_que_entero():
-    for mover in (False, True):                       # neutro (= v85) y con todo lo nuevo de v89 actuando
-        _, m = _par(chunk=8, n_bits=3)
+    for mover in (False, True):                       # neutro y con todo lo nuevo de v89 actuando
+        m = _modelo(chunk=8, n_bits=3)
         if mover:
             _mover_lo_nuevo(m.largos)
         m.eval()
@@ -265,8 +202,10 @@ def test_variantes_del_bloque_local():
 
 def test_lo_nuevo_cambia_la_salida_y_aprende():
     """Fuera del valor neutro, lo nuevo cambia la salida; en el valor neutro ya recibe gradiente (puede aprender)."""
-    viejo, m = _par(chunk=8, n_bits=3)
+    m = _modelo(chunk=8, n_bits=3)
     x = _texto_con_repeticiones(2, 64, 60)
+    with torch.no_grad():
+        neutro = m(x)
     m(x).square().mean().backward()
     for c in m.largos:
         for n, p in c.named_parameters():
@@ -274,11 +213,11 @@ def test_lo_nuevo_cambia_la_salida_y_aprende():
                 assert p.grad is not None and p.grad.abs().max() > 0, n
     _mover_lo_nuevo(m.largos)
     with torch.no_grad():
-        assert (m(x) - viejo(x)).abs().max() > 1e-3
+        assert (m(x) - neutro).abs().max() > 1e-3
 
 
 def test_escribir_crece_la_memoria():
-    _, m = _par(chunk=8, n_bits=3)
+    m = _modelo(chunk=8, n_bits=3)
     _mover_lo_nuevo(m.largos)
     m.eval()
     esc = v89._Escritor(m, memoria_de_lo_ajeno=False)
@@ -506,7 +445,7 @@ def test_casilleros_triton_igual_que_pytorch():
 def test_paso_grafado_mismas_cuentas_y_limites():
     """PasoGrafado sin grabar (en CPU) da exactamente los mismos pesos que el paso de siempre, salta los pasos con
     NaN sin tocar nada y rechaza lo que no se puede grabar. Grabar de verdad (CUDA Graphs) solo se puede en GPU:
-    lo mide archive_v89/experimentos/medir_velocidad_v89.py."""
+    lo mide history/experiments/medir_velocidad_v89.py."""
     V, lote, largo = 50, 3, 40
     a = v89.crear_modelo(V, d=32, n_capas=3, semilla=0)
     b = v89.crear_modelo(V, d=32, n_capas=3, semilla=0)
@@ -593,26 +532,15 @@ def _por_pieza(modulo, L, B=2, d=64):
     return bytes_guardados(lambda: capa(E, h, x)) / (B * L)
 
 
-def test_memoria_menor_que_v85_y_lineal():
+def test_memoria_lineal():
     por_pieza = {L: _por_pieza(v89, L) for L in (256, 1024, 2048)}
-    base = _por_pieza(v85, 1024)
-    assert por_pieza[1024] < 0.7 * base, (por_pieza[1024], base)
     # O(N): lo guardado por pieza no crece con el largo (baja un poco: el bloque de ceros de cada fila pesa 1/bloques)
     assert por_pieza[256] >= por_pieza[1024] >= por_pieza[2048] > 0.9 * por_pieza[256], por_pieza
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# Lo demas: igual que en v85
+# Lo demas
 # ----------------------------------------------------------------------------------------------------------------
-
-def test_frenos_igual_que_v85():
-    g = torch.Generator().manual_seed(0)
-    for n in (0, 1, 2, 3):
-        for pena in (1.0, 1.3):
-            x = torch.randint(0, 12, (3, 40), generator=g)
-            lg = torch.randn(3, 12, generator=g)
-            assert torch.equal(v85._frenos(lg.clone(), x, 10, pena, 16, n), v89._frenos(lg.clone(), x, 10, pena, 16, n))
-
 
 def test_top_p():
     g = torch.Generator().manual_seed(0)
@@ -653,7 +581,7 @@ def test_conservar_cita_deja_la_masa_de_citar_como_a_temperatura_1():
 
 def test_conservar_cita_no_cambia_temperatura_1():
     """A temperatura 1 sin recortes, conservar_cita escribe lo mismo que sin el."""
-    _, m = _par(chunk=8, n_bits=3)
+    m = _modelo(chunk=8, n_bits=3)
     _mover_lo_nuevo(m.largos)
     x0 = _texto_con_repeticiones(2, 30, 60)
     a, _ = v89.escribir(m, x0, n_nuevos=30, temperatura=1.0, top_k=0, semilla=5, conservar_cita=True)
@@ -721,7 +649,7 @@ def test_piezas_rapidas_igual_que_su_definicion():
 
 
 def test_checkpoint_mismas_cuentas():
-    _, m = _par(n_capas=4)
+    m = _modelo(n_capas=4)
     _mover_lo_nuevo(m.largos)
     x = _texto_con_repeticiones(2, 64, 60)
     m.train()
@@ -735,7 +663,7 @@ def test_checkpoint_mismas_cuentas():
 
 
 def test_precision_mixta():
-    _, m = _par()
+    m = _modelo()
     _mover_lo_nuevo(m.largos)
     x = _texto_con_repeticiones(2, 64, 60)
     for tipo in (torch.bfloat16, torch.float16):
@@ -748,7 +676,7 @@ def test_precision_mixta():
 
 
 def test_guardar_cargar():
-    viejo, m = _par(dropout=0.1)
+    m = _modelo(dropout=0.1)
     x = _texto_con_repeticiones(2, 40, 60)
     with tempfile.TemporaryDirectory() as d:
         v89.guardar(m, os.path.join(d, 'm.pt'))
@@ -756,16 +684,6 @@ def test_guardar_cargar():
         m.eval()
         assert torch.equal(m(x), m2(x))
         assert m2.config['dropout'] == 0.1
-        v85.guardar(viejo, os.path.join(d, 'v85.pt'))                 # un archivo de v85 carga en v89
-        m3 = v89.cargar(os.path.join(d, 'v85.pt'), 'cpu')
-        assert (m3(x) - viejo.eval()(x)).abs().max() < TOL
-
-
-def test_misma_semilla_mismo_arranque_que_v85():
-    a = v85.crear_modelo(60, d=32, n_capas=3, semilla=7).state_dict()
-    b = v89.crear_modelo(60, d=32, n_capas=3, largo_cada=1, semilla=7).state_dict()
-    for k in a:
-        assert torch.equal(a[k], b[k]), k
 
 
 def _tarea_copia(n, L, V, semilla):
@@ -813,17 +731,6 @@ def test_entrenar_aprende_a_copiar_y_reanuda():
             assert torch.allclose(v, corrido[k], atol=1e-6), k
 
 
-def _corrida_v85(d, pasos, recorte, **kw):
-    """Una corrida corta de v85 (3 capas: dos CapaASRN) que guarda su archivo de entrenar() en el paso `pasos`."""
-    V, L = 64, 33
-    datos = _tarea_copia(400, L - 1, V, 0)
-    m = v85.crear_modelo(V, d=32, n_capas=3, semilla=0, chunk=8)
-    arch = os.path.join(d, 'v85.pt')
-    v85.entrenar(m, datos, largo=L, lote=4, pasos=pasos, lr=3e-3, recorte=recorte, guardar_en=arch,
-                 registro=lambda *_: None, **kw)
-    return m, datos, arch
-
-
 def test_datos_malos_avisan():
     m = v89.crear_modelo(10, d=16, n_capas=2)
     for malo in (torch.tensor([1, 2, 10] * 50), torch.tensor([-1, 2, 3] * 50), torch.rand(150), torch.arange(5)):
@@ -857,7 +764,7 @@ def test_torch_compile_un_solo_grafo_y_mismas_cuentas():
     if torch.__version__ < v89._TORCH_COMPILE_MINIMO:
         raise Saltada(f'torch.compile en CPU falla con PyTorch {torch.__version__}; comprobado desde '
                       f'{v89._TORCH_COMPILE_MINIMO}')
-    _, m = _par(chunk=8, n_bits=3)
+    m = _modelo(chunk=8, n_bits=3)
     _mover_lo_nuevo(m.largos)
     x = _texto_con_repeticiones(2, 64, 60)
     torch._dynamo.reset()
@@ -995,28 +902,6 @@ def test_checkpoint_por_niveles_mismas_cuentas_menos_memoria():
     assert res['todo'][2] < res['asrn'][2] < res['no'][2], {k: v[2] for k, v in res.items()}
     m.checkpoint = True
     assert m.checkpoint == 'asrn'
-
-
-def test_carga_archivos_de_v87_con_los_mismos_numeros():
-    try:
-        import asrn_v87
-    except ImportError:
-        raise Saltada('necesita asrn_v87.py')
-    viejo = asrn_v87.crear_modelo(60, 32, 3, semilla=2)
-    _abrir(viejo.largos)
-    with torch.no_grad():
-        for c in viejo.largos:
-            c.d_racha.normal_(std=0.5)
-            c.gamma.normal_(std=0.5)
-    x = torch.randint(0, 60, (2, 96))
-    with tempfile.TemporaryDirectory() as tmp:
-        f = os.path.join(tmp, 'm87.pt')
-        asrn_v87.guardar(viejo, f)
-        nuevo = v89.cargar(f, dispositivo='cpu')
-    # igual salvo el redondeo de 32 bits: v89 junta algunas multiplicaciones en una (menos conversiones de tipo en
-    # GPU), y eso suma en otro orden (diferencia ~1e-7)
-    a, b = viejo.eval()(x), nuevo(x)
-    assert (a - b).abs().max() <= 1e-6 * a.abs().max(), (a - b).abs().max()
 
 
 def test_estado_de_adamw_por_nombre_ida_y_vuelta():
