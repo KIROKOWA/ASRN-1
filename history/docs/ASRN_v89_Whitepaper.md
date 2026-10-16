@@ -1,9 +1,9 @@
 # ASRN 1.0 (v89): tiempo propio, intensidad de Hawkes y respuesta no monótona para una recurrencia dispersa de memoria O(N)
 
 *Registro técnico. Código: `asrn_v89.py`; pruebas: `pruebas/test_asrn_v89.py` (62); verificación en GPU:
-`pruebas/verificar_gpu_v89.py` y el cuaderno `experimentos/pruebas_gpu_a100.ipynb`; velocidad:
-`experimentos/medir_velocidad_v89.py` y [RENDIMIENTO.md](RENDIMIENTO.md); experimento:
-`experimentos/experimento_cita_v87.py`; resultados en GPU: [`resultados/`](../resultados/LEEME.md). Necesita PyTorch
+`pruebas/verificar_gpu_v89.py` y el cuaderno `benchmarks/pruebas_gpu_a100.ipynb`; velocidad:
+`history/experiments/medir_velocidad_v89.py` y [RENDIMIENTO.md](RENDIMIENTO.md); experimento:
+experimento_cita_v87.py (eliminado en 1.0); resultados en GPU: [`history/results/`](../results/README.md). Necesita PyTorch
 2.9 o más nuevo y NumPy.*
 
 *Qué cambió en octubre de 2026 (sección 12): una capa ASRN cada dos bloques (`largo_cada=2`) es la forma por omisión,
@@ -356,8 +356,8 @@ ventanas.
 ## 10. Primera corrida en GPU
 
 El cuaderno `pruebas_gpu_a100.ipynb` corrió completo en una A100 de 40 GB (PyTorch 2.11, bf16). Todos los números,
-gráficas y el cuaderno ejecutado están en `resultados/corrida_1/` (resumen de todas las corridas en
-`resultados/LEEME.md`). En corto:
+gráficas y el cuaderno ejecutado están en `history/results/corrida_1/` (resumen de todas las corridas en
+`history/results/README.md`). En corto:
 
 - **Correctitud.** GPU = CPU (diferencia máxima 6·10⁻⁷ en 32 bits, también en los gradientes), causalidad y escritura
   paso a paso iguales al texto entero; FSDP con NCCL da lo mismo repartido. Dos problemas encontrados y corregidos:
@@ -414,7 +414,7 @@ del tiempo esperando lanzamientos; el escaneo pasa entonces a un kernel Triton (
 `tl.associative_scan` por bloques y acarreo), que se usa en GPU y deja el de PyTorch como respaldo. Detalle en
 `RENDIMIENTO.md`.
 
-Corrida completa del cuaderno con todo esto (A100 de 80 GB, `resultados/corrida_2/`): el modelo de 50 M entrena
+Corrida completa del cuaderno con todo esto (A100 de 80 GB, `history/results/corrida_2/`): el modelo de 50 M entrena
 de 1.8 a 2.3 veces más rápido que en la primera corrida, y con 32 768 piezas por texto iguala al Transformer
 (100 658 contra 96 542 piezas/s). WikiText-103 repite la perplejidad (57.19 ± 0.13 contra 63.41 ± 0.78 del
 Transformer), ahora en 7.4 minutos por corrida en vez de 12.7.
@@ -436,7 +436,7 @@ cualquier largo: de 3.3 a 4.2 veces más que al principio, más rápido que el T
 con 32 768) y 1.4 veces más lento con 1 024. En bf16, antes y ahora quedan igual de cerca de la cuenta en 32 bits
 (1.15·10⁻³). Con textos cortos, el límite ahora es lanzar ~400 kernels desde Python.
 
-Tercera corrida completa del cuaderno, con todos los kernels (A100 de 80 GB, `resultados/corrida_3/`): ASRN aprende
+Tercera corrida completa del cuaderno, con todos los kernels (A100 de 80 GB, `history/results/corrida_3/`): ASRN aprende
 igual (WikiText-103: 56.97 ± 0.18 contra 63.44 ± 0.32 del Transformer; copia con 4 veces el largo: 99.9% ± 0.2), entrena
 el modelo de 50 M a ~162 mil piezas por segundo (4.6 veces la primera corrida; 1.18 y 1.68 veces más rápido que el
 Transformer con 16 384 y 32 768 piezas) y cada corrida de WikiText tarda 4.0 minutos en vez de 12.7.
@@ -461,7 +461,7 @@ Transformer compilado también gana (+31%): ASRN queda 1.20 y 1.76 veces más r�
 1.45 veces más lento con 4 096 y 1 024. Con textos cortos la diferencia es de trabajo por pieza (un bloque local y una
 capa ASRN por nivel, contra un bloque del Transformer), no de programación: lo que queda son decisiones de diseño.
 
-Cuarta corrida completa (A100 de 40 GB, `resultados/corrida_4/`): con una capa ASRN cada dos bloques
+Cuarta corrida completa (A100 de 40 GB, `history/results/corrida_4/`): con una capa ASRN cada dos bloques
 (`largo_cada=2`, los mismos parámetros repartidos en más bloques locales y la mitad de capas ASRN) el modelo aprende
 igual (WikiText-103: 57.06 ± 0.47 contra 56.97 ± 0.18; copia con 4 y 16 veces el largo: 99.3% y 89.6% contra 99.9% y
 90.9%) y entrena 16–18% más rápido (~171 mil piezas por segundo sin compilar, contra ~146 mil). Con 1 024 piezas queda
@@ -470,8 +470,8 @@ recomendada, y desde octubre de 2026 la de por omisión (sección 12).
 
 ## 12. Contra Mamba-2 y RWKV-7, y la receta de octubre de 2026
 
-Quinta corrida completa del cuaderno (A100 de 80 GB, PyTorch 2.11, bf16, `resultados/corrida_5/`), ahora también contra
-**Mamba-2** y **RWKV-7**, las otras capas de costo lineal (reimplementadas en `experimentos/rivales_lineales.py` con los
+Quinta corrida completa del cuaderno (A100 de 80 GB, PyTorch 2.11, bf16, `history/results/corrida_5/`), ahora también contra
+**Mamba-2** y **RWKV-7**, las otras capas de costo lineal (reimplementadas en `benchmarks/rivales_lineales.py` con los
 kernels Triton de flash-linear-attention). Mismos datos y tamaño, la mejor de dos tasas y 3 semillas por modelo:
 
 | | ASRN (cada 2) | ASRN (cada 1) | Transformer | Mamba-2 | RWKV-7 |
@@ -492,7 +492,7 @@ Una capa sola con 262 144 piezas tarda 60 ms (ASRN), 216 (Mamba-2), 547 (RWKV-7)
   esta GPU (16–18% en la cuarta corrida). Por eso es la forma por omisión (`largo_cada=2`); las tallas de ejemplo se
   ajustaron para quedar del mismo tamaño (por ejemplo, la de 125 M pasó a 18 capas).
 
-**Bloques locales** (`resultados/bloques_1/`, una semilla): cambiar la convolución densa de 4 piezas por una memoria
+**Bloques locales** (`history/results/bloques_1/`, una semilla): cambiar la convolución densa de 4 piezas por una memoria
 con olvido por canal (`mezcla='memoria'`, mismo escaneo que la capa ASRN, mismos parámetros) baja la perplejidad 5.7%
 (56.2 → 53.1) pero rompe la copia con textos más largos (35% con 4 096, 3% con 16 384). La convolución sigue por
 omisión; la siguiente prueba es la memoria con escalas más cortas (`memoria_max` 128 y 32), detalle en
@@ -502,6 +502,6 @@ omisión; la siguiente prueba es la memoria con escalas más cortas (`memoria_ma
 por canal sin memoria (igual que la receta) y la capa densa con puerta (peor). Las conversiones de tipo de la capa
 bajaron 43% (contado en CPU) con las mismas cuentas. Las 62 pruebas pasan.
 
-**Siguiente escala.** `entrenar_100m/` entrena un ASRN de 103.5 millones de parámetros (12 capas de ancho 768, una
+**Siguiente escala.** `examples/train_100m/` entrena un ASRN de 103.5 millones de parámetros (12 capas de ancho 768, una
 capa ASRN cada dos bloques, vocabulario de GPT-2) con ~2 mil millones de piezas de FineWeb en Google Colab. Sin correr
 todavía.

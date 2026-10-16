@@ -10,7 +10,7 @@ Todo lo que se ha medido de ASRN en GPUs A100 de Google Colab, tal como salió, 
 **Las gráficas interactivas** están en [`graficas.html`](graficas.html) (descárgalo y ábrelo en el navegador: pasar el
 ratón muestra cada número, la leyenda prende y apaga modelos y cada gráfica tiene su tabla). Las de esta página y las
 del README son las SVG de [`graficas/`](graficas/), en versión clara y oscura. Las dos salen de
-`python resultados/hacer_graficas.py` (con `--corrida resultados/corrida_N`, de otra corrida; el cuaderno grande hace
+`python history/results/hacer_graficas.py` (con `--corrida history/results/corrida_N`, de otra corrida; el cuaderno grande hace
 las de cada corrida nueva y las mete en su zip).
 
 | Carpeta | Qué hay |
@@ -218,7 +218,7 @@ A100 de **40 GB**, PyTorch 2.11 (sin compilar), bf16, `asrn_v89.py` sha256 249b3
 ## Quinta corrida: contra Mamba-2 y RWKV-7 (`corrida_5/`)
 
 A100 de **80 GB**, PyTorch 2.11 (sin compilar), bf16, `asrn_v89.py` sha256 d9927a1bba79 (con menos conversiones de
-tipo). Mamba-2 y RWKV-7 son las reimplementaciones de `experimentos/rivales_lineales.py`, con los kernels Triton de
+tipo). Mamba-2 y RWKV-7 son las reimplementaciones de `benchmarks/rivales_lineales.py`, con los kernels Triton de
 flash-linear-attention para su recurrencia; el resto de su código es PyTorch sin fusionar.
 
 - **Verificación:** 6 pasan y `torch.compile` se salta. Los kernels de Mamba-2 y RWKV-7 dan lo mismo que su

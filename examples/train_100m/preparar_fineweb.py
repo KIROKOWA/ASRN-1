@@ -15,7 +15,8 @@
 GPT-2 (tiktoken, 50 257 piezas; al final de cada documento va la pieza <|endoftext|>) y escribe las piezas en
 archivos .bin (uint16, el formato que lee asrn.leer_piezas).
 
-    python entrenar_100m/preparar_fineweb.py --salida DIR [--piezas 2000000000] [--val 10000000] [--fuente fineweb]
+    python examples/train_100m/preparar_fineweb.py --salida DIR [--piezas 2000000000] [--val 10000000]
+        [--fuente fineweb]
 
 Escribe en DIR:
   val.bin                    validacion: los primeros documentos del ULTIMO archivo de la fuente (el entrenamiento

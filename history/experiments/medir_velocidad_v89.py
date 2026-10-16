@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Velocidad de ASRN en GPU, en la misma maquina y la misma sesion. Correr con:
-    python experimentos/medir_velocidad_v89.py [--rapido] [--json velocidad.json]
+    python history/experiments/medir_velocidad_v89.py [--rapido] [--json velocidad.json]
 
   1. Mismas cuentas: con los kernels Triton la capa da lo mismo que en PyTorch puro (salvo el redondeo)
   2. Una capa (d = 512, lote 1): tiempo de ida y vuelta segun el largo, en PyTorch, con Triton y grabada
@@ -24,7 +24,7 @@
      ASRN y cada parte de ellas, AdamW) y el del Transformer; con PyTorch >= 2.14, tambien con torch.compile en las
      partes chicas de la capa
 Con CUDA Graph (asrn.PasoGrafado): el paso entero grabado, sin que Python lance kernel por kernel. Se mide tambien
-para el Transformer de referencia (el mismo de pruebas_gpu_a100.ipynb), para comparar en igualdad.
+para el Transformer de referencia (el mismo de benchmarks/pruebas_gpu_a100.ipynb), para comparar en igualdad.
 Sin GPU corre en CPU con tamanos chicos (solo para revisar el script; sus numeros no sirven)."""
 import contextlib
 import json
@@ -39,8 +39,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
-_RAIZ = os.path.dirname(os.path.dirname(_AQUI))             # archive_v89/experimentos -> la raiz del repositorio
-sys.path[:0] = [_RAIZ, os.path.join(_RAIZ, 'experimentos')]  # el paquete asrn y rivales_lineales
+_RAIZ = os.path.dirname(os.path.dirname(_AQUI))             # history/experiments -> la raiz del repositorio
+sys.path[:0] = [_RAIZ, os.path.join(_RAIZ, 'benchmarks')]    # el paquete asrn y rivales_lineales
 import asrn.nucleo as asrn
 import rivales_lineales as rivales
 

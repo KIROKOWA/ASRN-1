@@ -193,9 +193,10 @@ class PuertaSinSenales(estable.CapaASRNEstable):
 
 
 class MezclaLSE(estable.CapaASRNEstable):
-    """Propuesta (ASRN_Technical_Report.md; archive_v89/docs/ESTABILIDAD_Y_BANCO.md, 1.1 y 2.2 #7): en vez del promedio uniforme de las tablas con candidatos,
-    pesar cada tabla por su normalizador Z_tau = sum_s exp(puntaje): es un solo softmax sobre la union de candidatos
-    de todas las tablas (como las rondas de Reformer). Solo PyTorch (para medir la calidad en CPU)."""
+    """Propuesta (docs/TECHNICAL_REPORT.md; history/docs/ESTABILIDAD_Y_BANCO.md, 1.1 y 2.2 #7): en vez del promedio
+    uniforme de las tablas con candidatos, pesar cada tabla por su normalizador Z_tau = sum_s exp(puntaje): es un
+    solo softmax sobre la union de candidatos de todas las tablas (como las rondas de Reformer). Solo PyTorch (para
+    medir la calidad en CPU)."""
 
     def _acumular(self, E, Qc, Kc, Bt, log_alfa, sig):
         B, L, _ = E.shape

@@ -11,11 +11,12 @@ crece lineal con el largo.
 
 1.0.0 es el primer lanzamiento empaquetado. Convierte el código de investigación de v89 en un paquete instalable, deja
 como capa por omisión la que tiene las protecciones numéricas, trae el banco de pruebas contra Mamba-2, RWKV-7 y un
-Transformer++ junto con sus resultados, y pasa el historial de desarrollo a `archive_v89/`.
+Transformer++ junto con sus resultados, y pasa el historial de desarrollo a `history/`.
 
-Cada número de estas notas sale del repositorio. Las fuentes principales son `archive_v89/docs/ESTABILIDAD_Y_BANCO.md`
-(el informe de estabilidad y del banco; sus rutas son las de antes de 1.0, ver `archive_v89/README.md`),
-`resultados/banco_a100/` y `resultados/banco_cpu/` (los resultados tal cual) y `archive_v89/docs/` (el whitepaper de
+Cada número de estas notas sale del repositorio. Las fuentes principales son `history/docs/ESTABILIDAD_Y_BANCO.md`
+(el informe de estabilidad y del banco; sus rutas son las de antes de 1.0, ver
+[`history/README.md`](../history/README.md)), [`results/banco_a100/`](../results/banco_a100/RESUMEN.md) y
+[`results/banco_cpu/`](../results/banco_cpu/RESUMEN.md) (los resultados tal cual) y `history/docs/` (el whitepaper de
 v89 y el registro de velocidad).
 
 ---
@@ -25,9 +26,9 @@ v89 y el registro de velocidad).
 - **Un paquete instalable.** `pip install .` da `import asrn` (versión `1.0.0`), `python -m asrn` y el comando
   `asrn-train`. Python ≥ 3.11, PyTorch ≥ 2.9, NumPy. Los alias en inglés (`asrn.ASRNLayer`, `asrn.ASRNModel`,
   `asrn.create_model`, `asrn.train`, `asrn.generate`, `asrn.load`, …) nombran los mismos objetos que la API en español.
-- **La batería completa de pruebas pasa.** En CPU con PyTorch 2.14.1, 62 / 62 pruebas del núcleo (incluida la igualdad
-  bit a bit con v85 y v87) y 18 / 18 pruebas de la capa estable y de la API del paquete. Con PyTorch 2.11.0 se saltan
-  las dos pruebas de `torch.compile` y pasan las demás (ver [Verificación](#verificación)).
+- **La batería completa de pruebas pasa.** En CPU con PyTorch 2.14.1, 55 / 55 pruebas del núcleo y 18 / 18 pruebas de
+  la capa estable y de la API del paquete. Con PyTorch 2.11.0 se saltan las dos pruebas de `torch.compile` del núcleo
+  (pasan 53) y la batería de la capa estable pasa 18 / 18 (ver [Verificación](#verificación)).
 - **La capa estable es la de por omisión.** `asrn.crear_modelo`, `asrn.crear_desde_config` y `asrn.cargar` devuelven
   modelos cuyas capas ASRN son `CapaASRNEstable` con el grupo A de protecciones. Tienen los mismos parámetros que la capa
   de v89 y dan los mismos números salvo el redondeo (1.3·10⁻⁷ en los logits). Los modelos guardados cargan en las dos
@@ -52,19 +53,20 @@ v89 y el registro de velocidad).
     este presupuesto chico.
   - **Dónde no:** textos cortos (un piso de ~12 ms por capa), memoria por capa, escritura (la más lenta de las cuatro),
     aprender la copia rápido dentro del largo entrenado y la seguridad con que la aprende.
-- **Velocidad plana con el largo, y las herramientas para escalar.** Un modelo de ~50 M de parámetros entrena a
-  170–173 mil piezas/s, plano de 1 024 a 32 768 piezas por texto, en una sola A100. Para pasar de 100 M de parámetros,
-  el lanzamiento trae `entrenar_100m/`, un kit de Colab listo para correr para un modelo de 103.5 M de parámetros con
+- **Velocidad plana con el largo, y las herramientas para escalar.** Un modelo de ~50 M de parámetros entrena a 170–173
+  mil piezas/s, plano de 1 024 a 32 768 piezas por texto, en una sola A100. Para pasar de 100 M de parámetros, el
+  lanzamiento trae `examples/train_100m/`, un kit de Colab listo para correr para un modelo de 103.5 M de parámetros con
   FineWeb, y el reparto con FSDP2 (`repartir_fsdp`), cubierto por una prueba de FSDP con dos procesos en CPU y una
   comprobación con un proceso NCCL en la A100.
 - **Un mapa claro de la evidencia.** La capa separa *dónde copiar* (la atención dispersa por casilleros: tablas de hash
   aprendidas, ventanas de candidatos y puntajes con sufijo exacto, confirmación y el término de tiempo) de *si copiar y
   cuándo parar* (la puerta, el reloj de tiempo propio y las señales de Hawkes y de racha). En copia y MQAR, donde cada
   posición evaluada pide copiar, el núcleo de recuperación basta por sí solo, y sin la capa ASRN las dos tareas quedan
-  en el azar. Ahí los mecanismos de regulación no interfieren: con ellos ASRN llega a 99.9% y 98.5%, y quitarlos
-  tampoco lo cambia. Su papel activo se valida en un experimento sintético controlado de citas de largo acotado, donde,
-  sin supervisión explícita, bajan la racha de repetición máxima al escribir libremente de 63 a 10–12 piezas con la
-  misma pérdida de validación. Mezclar las tablas por log-suma-exp (`mezcla_lse`) es una candidata, no adoptada en 1.0.
+  en el azar. Ahí los mecanismos de regulación no interfieren: con ellos ASRN llega a 99.9% y 98.5%, y quitarlos de a
+  uno deja la exactitud de las corridas que aprendieron dentro de la variación entre semillas. Su papel activo se valida
+  en un experimento sintético controlado de citas de largo acotado, donde, sin supervisión explícita, bajan la racha de
+  repetición máxima al escribir libremente de 63 a 10–12 piezas con la misma pérdida de validación. Mezclar las tablas
+  por log-suma-exp (`mezcla_lse`) es una candidata, no adoptada en 1.0.
   Ver [Problemas conocidos y limitaciones](#problemas-conocidos-y-limitaciones).
 
 ---
@@ -80,15 +82,17 @@ v89 y el registro de velocidad).
 | `asrn/__init__.py` | La API pública (capa estable por omisión), con alias en inglés de los mismos objetos (`ASRNLayer`, `ASRNCoreLayer`, `ASRNModel`, `ASRNConfig`, `LocalBlock`, `Protections`, `DynamicClip`, `create_model`, `create_from_config`, `convert`, `train`, `evaluate`, `generate`, `save`, `load`); `__version__ = '1.0.0'` |
 | `asrn/__main__.py` | `python -m asrn` y el comando `asrn-train`: la línea de comandos del núcleo con la capa estable |
 | `pyproject.toml`, `requirements.txt` | `pip install .`; Python ≥ 3.11, `torch>=2.9`, `numpy`; extra `[bench]` |
-| `pruebas/` | `test_nucleo.py` (62 pruebas del núcleo, con la igualdad con v85/v87 y la carga de sus archivos), `test_estable.py` (18 pruebas de la capa estable, la API del paquete y los alias en inglés), `verificar_gpu.py` (7 comprobaciones en GPU) |
-| `experimentos/` | El banco de pruebas: `banco_a100.ipynb` (cuaderno de Colab para la A100), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (los rivales), `rivales_lineales.py` (reimplementaciones de respaldo), `pruebas_gpu_a100.ipynb`, `fuentes/` (los programas que arman los cuadernos) |
-| `resultados/` | `banco_a100/` (ejecuciones en la A100 del 9 y el 11 de octubre de 2026: `resultados.json`, `RESUMEN.md`, gráficas) y `banco_cpu/` (costo exacto, latencia y escritura en CPU, copia a escala chica) |
-| `entrenar_100m/` | Un kit listo para correr que entrena un ASRN de 103.5 M de parámetros con FineWeb en Colab, con `import asrn`; su primera corrida está en la [hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11) |
-| `articulo/` | Borradores del artículo en LaTeX (inglés y español); sus figuras usan las corridas de v89 en GPU |
-| `archive_v89/` | El historial de desarrollo; no forma parte del lanzamiento (ver [Cambios incompatibles](#cambios-incompatibles-y-migración)) |
+| `tests/` | `test_nucleo.py` (55 pruebas del núcleo), `test_estable.py` (18 pruebas de la capa estable, la API del paquete y los alias en inglés), `verificar_gpu.py` (7 comprobaciones en GPU) |
+| [`benchmarks/`](../benchmarks/README.md) | El banco de pruebas: `banco_a100.ipynb` (cuaderno de Colab para la A100), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (los rivales), `rivales_lineales.py` (reimplementaciones de respaldo), `pruebas_gpu_a100.ipynb`, `builders/` (los programas que arman los cuadernos). También `experimento_citas.py`: el experimento de citas de largo acotado llevado a la capa estable de 1.0 (la capa completa contra `sin_hawkes_racha`, `puerta_sin_senales` y `sin_puerta`; 3 semillas, CPU) |
+| [`results/`](../results/README.md) | `banco_a100/` (ejecuciones en la A100 del 9 y el 11 de octubre de 2026: `resultados.json`, `RESUMEN.md`, gráficas), `banco_cpu/` (costo exacto, latencia y escritura en CPU, copia a escala chica) y `citas/` (registros y resultados por semilla de `benchmarks/experimento_citas.py`) |
+| [`examples/train_100m/`](../examples/train_100m/README.md) | Un kit listo para correr que entrena un ASRN de 103.5 M de parámetros con FineWeb en Colab, con `import asrn`; su primera corrida está en la [hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11) |
+| [`paper/`](../paper/README.md) | Borradores del artículo en LaTeX (inglés y español); sus figuras usan las corridas de v89 en GPU |
+| [`history/`](../history/README.md) | El historial de desarrollo del ciclo de v89 (`docs/`, `experiments/`, `probes/`, `results/`); no forma parte del lanzamiento (ver [Cambios incompatibles](#cambios-incompatibles-y-migración)) |
+| `docs/` | Estas notas, [`ARCHITECTURE_es.md`](ARCHITECTURE_es.md) y [`TECHNICAL_REPORT_es.md`](TECHNICAL_REPORT_es.md), cada uno con su versión en inglés (sin `_es`) |
 
-`ARCHITECTURE.md` / `ARCHITECTURE_es.md` explican cómo funciona la capa, y `ASRN_Technical_Report_es.md` (`ASRN_Technical_Report.md` en inglés) trae el análisis
-completo.
+[`ARCHITECTURE_es.md`](ARCHITECTURE_es.md) / [`ARCHITECTURE.md`](ARCHITECTURE.md) explican cómo funciona la capa, y
+[`TECHNICAL_REPORT_es.md`](TECHNICAL_REPORT_es.md) ([`TECHNICAL_REPORT.md`](TECHNICAL_REPORT.md) en inglés) trae el
+análisis completo.
 
 ### Instalar y usar
 
@@ -312,7 +316,7 @@ del reloj de 32 bits y su detención, la cancelación en el puntaje, β sin tech
 |---|---|---|
 | `FlopCounterMode` cuenta mal la vuelta de una convolución por grupos (la de Mamba-2 es por canales, 1 152 grupos) | Le asignaba 10.7 MFLOP por pieza a esa convolución, unas 1 000 veces lo real. La primera tabla de costo le daba a Mamba-2 22.1 MFLOP por pieza | `banco_asrn.py` usa una fórmula que tiene en cuenta los grupos (con una convolución densa da lo mismo que PyTorch). Mamba-2: **22.1 → 11.48 MFLOP por pieza**; las demás filas no cambian |
 | El envoltorio de RWKV-7 armaba un modelo de una capa, y `flash-linear-attention` divide por (capas − 1) al inicializar | Un `ZeroDivisionError` detuvo a RWKV-7 en todas las secciones de la ejecución del 9 de octubre | RWKV-7 se arma con al menos 2 capas (la cifra de capa sola es la primera de un modelo de dos). La ejecución del 11 de octubre agregó RWKV-7 en las seis secciones |
-| La variante `mezcla_lse` de la ablación (experimental, no forma parte de 1.0) | La pérdida se volvió NaN en MQAR desde el paso 400, por un error de implementación en esa variante | La máscara se aplica antes de `exp` y no hay softmax sobre filas sin candidatos. La fila de MQAR de esta variante (0.0% en `resultados/banco_a100/`) no cuenta en el análisis |
+| La variante `mezcla_lse` de la ablación (experimental, no forma parte de 1.0) | La pérdida se volvió NaN en MQAR desde el paso 400, por un error de implementación en esa variante | La máscara se aplica antes de `exp` y no hay softmax sobre filas sin candidatos. La fila de MQAR de esta variante (0.0% en `results/banco_a100/`) no cuenta en el análisis |
 | El prefijo del Transformer++ en la medición de escritura | El envoltorio calculaba los logits de todas las posiciones del prefijo (65 536 × 32 768 logits, 4.3 GB en bf16), y los otros modelos solo los de la última. Eso infla su tiempo de prefijo y su memoria al escribir; su tiempo por pieza no cambia | Ahora solo se calcula la última posición |
 | `test_convertir_guardar_cargar` en la A100 | Fallaba: el modelo cargado iba a la GPU y se comparaba en la CPU (un error de la prueba, no de la biblioteca) | La prueba carga en `'cpu'` |
 | La proyección del reloj de la capa estable podía pasar por TF32 (primera ejecución en la A100) | La protección era más débil de lo previsto en GPU | `_ProyeccionIEEE` (segunda ejecución: 1.2·10⁻¹⁰) |
@@ -337,21 +341,26 @@ del reloj de 32 bits y su detención, la cancelación en el puntaje, β sin tech
 
 ## Cambios incompatibles y migración
 
-**Los módulos pasaron a un paquete.** Los documentos archivados usan las rutas viejas, y `archive_v89/README.md` trae la
-correspondencia completa.
+**Los módulos pasaron a un paquete, y las carpetas cambiaron de nombre.** Los documentos archivados en `history/` usan
+las rutas viejas, y [`history/README.md`](../history/README.md) trae la correspondencia completa.
 
-| Antes (v89) | 1.0 |
+| Antes (v89 y la organización previa al lanzamiento) | 1.0 |
 |---|---|
 | `import asrn_v89 as asrn` | `import asrn` (capa estable por omisión) o `import asrn.nucleo as asrn` (el núcleo de v89 tal cual) |
 | `import asrn_estable as estable` | `import asrn.estable as estable`, o `from asrn import CapaASRNEstable, Protecciones, RecorteDinamico, convertir` |
 | `estable.convertir(asrn_v89.crear_modelo(...))` | `asrn.crear_modelo(...)` (ya convertido) |
 | `python asrn_v89.py --datos ...` | `python -m asrn --datos ...` o `asrn-train --datos ...` (capa estable); `python -m asrn.nucleo ...` (capa del núcleo) |
 | `torchrun --nproc_per_node=N asrn_v89.py --fsdp ...` | `torchrun --nproc_per_node=N -m asrn --fsdp ...` |
-| `pruebas/test_asrn_v89.py`, `test_asrn_estable.py`, `verificar_gpu_v89.py` | `pruebas/test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` |
-| `pruebas/versiones_anteriores/` | `archive_v89/versiones_anteriores/` (las pruebas de compatibilidad siguen leyendo v85 y v87 de ahí) |
-| `experimentos/sondas/`, `experimento_cita_v87.py`, `medir_velocidad_*` | `archive_v89/sondas/`, `archive_v89/experimentos/` |
-| `resultados/corrida_*`, `bloques_1`, `velocidad`, `graficas*` | `archive_v89/resultados/` |
-| `docs/*` (whitepaper, RENDIMIENTO, ARQUITECTURA, ESTABILIDAD_Y_BANCO) | `archive_v89/docs/` |
+| `asrn_v89.py`, `asrn_estable.py` | `asrn/nucleo.py`, `asrn/estable.py` |
+| `pruebas/test_asrn_v89.py`, `test_asrn_estable.py`, `verificar_gpu_v89.py` | `tests/test_nucleo.py`, `tests/test_estable.py`, `tests/verificar_gpu.py` |
+| `pruebas/versiones_anteriores/` (`asrn_v85.py`, `asrn_v87.py`) | Quitada: las pruebas de 1.0 ya no comparan con v85/v87 |
+| `experimentos/` (programas y cuadernos del banco), `experimentos/fuentes/`, `resultados/banco_a100/`, `resultados/banco_cpu/` | `benchmarks/`, `benchmarks/builders/`, `results/banco_a100/`, `results/banco_cpu/` |
+| `experimentos/experimento_cita_v87.py` | Quitado; el experimento pasó a la capa estable de 1.0 en `benchmarks/experimento_citas.py` |
+| `experimentos/sondas/`, `medir_velocidad_*` | `history/probes/`, `history/experiments/` |
+| `resultados/corrida_*`, `bloques_1`, `velocidad`, `graficas*` | `history/results/` |
+| `docs/*` (whitepaper, RENDIMIENTO, ARQUITECTURA, ESTABILIDAD_Y_BANCO) | `history/docs/` |
+| `archive_v89/`, `entrenar_100m/`, `articulo/` | `history/`, `examples/train_100m/`, `paper/` |
+| `ARCHITECTURE*.md`, `ASRN_Technical_Report*.md`, `RELEASE_NOTES*.md` en la raíz | `docs/ARCHITECTURE*.md`, `docs/TECHNICAL_REPORT*.md`, `docs/RELEASE_NOTES*.md` |
 
 **Las cuentas por omisión cambiaron un poco.** `import asrn` da ahora la capa estable. Sus salidas difieren de las de
 v89 solo por el redondeo (1.3·10⁻⁷ en los logits). Para tener exactamente el comportamiento de v89, usa cualquiera de
@@ -364,8 +373,8 @@ estas opciones:
 **Los archivos guardados cargan sin cambios.** `guardar()` escribe un diccionario simple,
 `{'config': dict, 'pesos': state_dict}`, así que no se guarda ninguna ruta de clase ni de módulo. La capa del núcleo y
 la estable tienen los mismos nombres de parámetros, así que los archivos cruzan en los dos sentidos (probado: guardado
-por el núcleo y cargado por el paquete, y al revés). `cargar()` sigue aceptando archivos de v83 en adelante, y la
-igualdad con los archivos de v85 y v87 está probada.
+por el núcleo y cargado por el paquete, y al revés). `cargar()` sigue aceptando archivos de v83 en adelante; las
+pruebas de 1.0 no cubren la carga de archivos de versiones anteriores.
 
 **Otros cambios.**
 - Al escribir paso a paso, la capa estable guarda el reloj en 64 bits (8 bytes por pieza y capa en vez de 4).
@@ -400,7 +409,7 @@ igualdad con los archivos de v85 y v87 está probada.
 
 **No hay `torch.compile` antes de PyTorch 2.14.** Con versiones anteriores, Inductor falla con este modelo: C++
 inválido en CPU y un error interno de Triton en una A100 con 2.11. `entrenar()` avisa, y con `compilar='partes'` sigue
-sin compilar. Todas las cifras de la A100 en `resultados/banco_a100/` son sin compilar. Las velocidades compiladas del
+sin compilar. Todas las cifras de la A100 en `results/banco_a100/` son sin compilar. Las velocidades compiladas del
 ciclo de v89 son de la capa del núcleo; compilar la capa estable no se ha medido.
 
 **El aprendizaje de la copia empieza en una meseta.** Un modelo se queda primero en la pérdida de copia de ln 63 ≈ 4.14
@@ -455,13 +464,15 @@ copia al escribir libremente. La ablación corrió en la A100 con 3 semillas.
 - **Núcleo de recuperación: validado en copia y MQAR.** Sin la capa ASRN (`solo_local`) las dos tareas quedan en el
   azar en 3 de 3 semillas (por construcción: los bloques locales solo ven las últimas 13 piezas). Con ella, ASRN llega a
   99.9% ± 0.2 en copia con 4× el largo entrenado y a 98.5% ± 1.8 en MQAR con 4× los pares.
-- **Mecanismos de regulación: no interfieren en copia ni en MQAR.** En estas tareas el 100% de las posiciones
-  evaluadas pide copiar, así que el núcleo de recuperación basta por sí solo. La presencia de los mecanismos de
-  regulación no degrada la recuperación exacta, y quitarlos tampoco la cambia: cada variante que salió de la meseta de
-  la copia da ≥ 99.06% con 4× (una de tres semillas sin la puerta y una sin el reloj no salieron de la meseta en 2 000
-  pasos, una diferencia que tres semillas no distinguen del azar), y las medias de MQAR con 4× los pares son 98.51% la
-  base, 98.88% sin la puerta (`sin_puerta`), 98.49% con la puerta pero sin sus señales (`puerta_sin_senales`), 99.25%
-  sin el reloj (`sin_reloj`) y 97.81% sin Hawkes ni la racha (`sin_hawkes_racha`).
+- **Mecanismos de regulación: no interfieren en copia ni en MQAR.** En estas tareas el 100% de las posiciones evaluadas
+  pide copiar, así que el núcleo de recuperación basta por sí solo. La presencia de los mecanismos de regulación no
+  degrada la recuperación exacta, y quitarlos de a uno no la baja más allá de la variación entre semillas en las
+  corridas que aprendieron: entre las corridas de copia que salieron de la meseta, la más baja con 4× es 99.42% en las
+  variantes de regulación (`sin_hawkes_racha`, semilla 2) y 99.06% entre todas las variantes de la ablación
+  (`sin_sufijo`, semilla 1, una variante de la recuperación). Una de tres semillas sin la puerta y una sin el reloj no
+  salieron de la meseta en 2 000 pasos, una diferencia que tres semillas no distinguen del azar. Las medias de MQAR con
+  4× los pares son 98.51% la base, 98.88% sin la puerta (`sin_puerta`), 98.49% con la puerta pero sin sus señales
+  (`puerta_sin_senales`), 99.25% sin el reloj (`sin_reloj`) y 97.81% sin Hawkes ni la racha (`sin_hawkes_racha`).
 - **Mecanismos de regulación: validados al escribir libremente, en condiciones controladas.** En el experimento
   sintético controlado de citas de largo acotado de v86–v87 (whitepaper §4 y §6: piezas al azar con citas de 6 a 12
   piezas de vez en cuando; d = 64, 2 capas, semillas 0 y 1), el reloj, Hawkes y la racha con una respuesta no monótona
@@ -491,8 +502,8 @@ copia al escribir libremente. La ablación corrió en la A100 con 3 semillas.
 - Guardar con el modelo repartido junta los pesos y el estado de AdamW completos en el proceso 0 (~12 bytes por
   parámetro).
 - `evaluar()` repartido repite la misma cuenta en todos los procesos.
-- El comportamiento por encima de ~51 M de parámetros todavía no se midió; el kit de 103.5 M (`entrenar_100m/`) está
-  listo, y su primera corrida está en la hoja de ruta.
+- El comportamiento por encima de ~51 M de parámetros todavía no se midió; el kit de 103.5 M (`examples/train_100m/`)
+  está listo, y su primera corrida está en la hoja de ruta.
 - La capa usa ~40 KB por pieza y capa en la A100 (el doble que la atención).
 
 ---
@@ -501,14 +512,14 @@ copia al escribir libremente. La ablación corrió en la A100 con 3 semillas.
 
 ASRN 1.0 entrena un modelo de ~50 M de parámetros a 170–173 mil piezas/s, plano de 1 024 a 32 768 piezas por texto, en
 una sola A100. Para escalar más allá de 100 M de parámetros, el lanzamiento trae
-[`entrenar_100m/`](entrenar_100m/LEEME.md), un kit de Colab listo para correr para un modelo de 103.5 M de parámetros
-con FineWeb, y el reparto con FSDP2 (`repartir_fsdp`), cubierto por una prueba de FSDP con dos procesos en CPU en
-`pruebas/test_nucleo.py` y una comprobación con un proceso NCCL en la A100. Las próximas versiones parten de ahí:
+[`examples/train_100m/`](../examples/train_100m/README.md), un kit de Colab listo para correr para un modelo de 103.5 M
+de parámetros con FineWeb, y el reparto con FSDP2 (`repartir_fsdp`), cubierto por una prueba de FSDP con dos procesos
+en CPU en `tests/test_nucleo.py` y una comprobación con un proceso NCCL en la A100. Las próximas versiones parten de ahí:
 
 - **Un kernel Triton para mezclar las tablas por su normalizador logarítmico (`mezcla_lse`)**, para ver si su salida
   más temprana de la meseta de la copia se sostiene con el costo de la capa base.
 - **Escritura en tiempo O(1) por pieza**, con anillos por casillero y tablas hash por grupo de piezas.
-- **La primera corrida de 100 M de parámetros** con FineWeb usando `entrenar_100m/`.
+- **La primera corrida de 100 M de parámetros** con FineWeb usando `examples/train_100m/`.
 - **Una ablación a gran escala de los mecanismos de regulación** (la puerta y sus señales, el reloj, Hawkes y la racha)
   en corpus con distractores y cambios de tema.
 - **Grillas de tasas de aprendizaje más anchas** (incluido el Transformer++ con 3·10⁻⁴ y 6·10⁻⁴), y repetir
@@ -524,21 +535,21 @@ con FineWeb, y el reparto con FSDP2 (`repartir_fsdp`), cubierto por una prueba d
 
 | Dónde | Qué | Resultado |
 |---|---|---|
-| CPU (4 núcleos, Python 3.13, PyTorch 2.14.1, Triton 3.8 en modo intérprete), desde una copia limpia del commit del lanzamiento, 15 de octubre de 2026 | `python pruebas/test_nucleo.py`; `python pruebas/test_estable.py` | Pasan **62 / 62** (~4.5 min) y **17 / 17** (~50 s) |
-| CPU (4 núcleos, Python 3.13, PyTorch 2.14.1, Triton 3.8, NumPy 2.5.3), 16 de octubre de 2026, después del arreglo de la prueba de copia y de los alias en inglés | `python pruebas/test_nucleo.py`; `python pruebas/test_estable.py` | Pasan **62 / 62** (~3 min) y **18 / 18** (~40 s) |
-| La misma CPU, PyTorch 2.11.0 (la versión de las corridas en Colab), Triton 3.6, NumPy 2.3.5, 16 de octubre de 2026 | Las mismas dos baterías | 60 pasan y 2 se saltan (`torch.compile`, necesita 2.14); pasan **18 / 18**. Con NumPy ≥ 2.4, el intérprete de Triton 3.6 falla en las tres pruebas de kernel contra PyTorch (`TypeError: only 0-dimensional arrays can be converted to Python scalars`), un problema de Triton que Triton 3.8 no tiene |
+| CPU (4 núcleos, Python 3.13, PyTorch 2.14.1, Triton 3.8 en modo intérprete), desde una copia limpia del commit del lanzamiento, 15 de octubre de 2026 | `python pruebas/test_nucleo.py`; `python pruebas/test_estable.py` (ahora en `tests/`; baterías de 62 y 17 pruebas en ese momento) | Pasan **62 / 62** (~4.5 min) y **17 / 17** (~50 s) |
+| CPU (4 núcleos, Python 3.13, PyTorch 2.14.1, Triton 3.8, NumPy 2.5.3), 16 de octubre de 2026, después del arreglo de la prueba de copia y de los alias en inglés | `python pruebas/test_nucleo.py`; `python pruebas/test_estable.py` (ahora en `tests/`; batería del núcleo de 62 pruebas en ese momento) | Pasan **62 / 62** (~3 min) y **18 / 18** (~40 s) |
+| La misma CPU, PyTorch 2.11.0 (la versión de las corridas en Colab), Triton 3.6, NumPy 2.3.5, 16 de octubre de 2026 | Las mismas dos baterías (batería del núcleo de 62 pruebas en ese momento) | 60 pasan y 2 se saltan (`torch.compile`, necesita 2.14); pasan **18 / 18**. Con NumPy ≥ 2.4, el intérprete de Triton 3.6 falla en las tres pruebas de kernel contra PyTorch (`TypeError: only 0-dimensional arrays can be converted to Python scalars`), un problema de Triton que Triton 3.8 no tiene |
 | La misma CPU, PyTorch 2.11.0 y 2.14.1, 12 hilos (`torch.set_num_threads(12)`), 16 de octubre de 2026 | `test_entrenar_aprende_a_copiar_y_reanuda` | Pasa en las dos. La versión anterior de la prueba (lr 3e-3) falla en 2.11 con pérdida de copia 4.199, la cifra vista en Colab |
 | Un entorno virtual nuevo (Python 3.13, PyTorch 2.14.1), 15 de octubre de 2026 | `pip install .` (sin aislamiento de compilación y sin resolver dependencias) | Instala `asrn 1.0.0` y el comando `asrn-train` |
-| CPU, PyTorch 2.14.1 | Costo exacto (FLOPs, bytes guardados), latencia, escritura, copia a escala chica; sondas del reloj, la fuga, el corrimiento y los gradientes | `resultados/banco_cpu/`, `archive_v89/sondas/` |
-| NVIDIA A100-SXM4-80GB (Colab; PyTorch 2.11.0+cu130, CUDA 13.0, Python 3.13; `mamba_ssm` 2.3.2.post1, `flash-linear-attention` 0.5.2; sin compilar), ejecuciones del 9 y el 11 de octubre de 2026 (huella del código `176cfe250773`) | Estabilidad en la GPU, capa sola, modelo de ~50 M, escritura, copia, MQAR, WikiText-103, ablación | `resultados/banco_a100/` |
-| La misma A100, con los nombres de antes de 1.0 | `test_asrn_v89.py` (ahora `test_nucleo.py`) | 59 pasan, 2 se saltan (`torch.compile`, necesita 2.14), 1 falla (`test_entrenar_aprende_a_copiar_y_reanuda`; causa encontrada y corregida después, ver Problemas resueltos) |
-| La misma A100, con los nombres de antes de 1.0 | `test_asrn_estable.py` (14 pruebas en ese momento) | 13 pasan y 1 falló por un error de la prueba misma (dispositivo), ya corregido |
-| La misma A100 | Las 7 comprobaciones de `verificar_gpu_v89.py` (ahora `verificar_gpu.py`) | 6 pasan y `torch.compile` se salta: entrenamiento en bf16 de un modelo de 30 M (pérdida 9.806 → 0.203); checkpoint por niveles 2 009 / 1 708 / 1 099 MB; FSDP con NCCL en un proceso igual que sin repartir; GPU = CPU (diferencia máxima 6.1·10⁻⁷, gradiente 4.4·10⁻⁷ relativa); causalidad (1.8·10⁻⁷); escritura paso a paso = texto entero (2.3·10⁻⁷) |
+| CPU, PyTorch 2.14.1 | Costo exacto (FLOPs, bytes guardados), latencia, escritura, copia a escala chica; sondas del reloj, la fuga, el corrimiento y los gradientes | `results/banco_cpu/`, `history/probes/` |
+| NVIDIA A100-SXM4-80GB (Colab; PyTorch 2.11.0+cu130, CUDA 13.0, Python 3.13; `mamba_ssm` 2.3.2.post1, `flash-linear-attention` 0.5.2; sin compilar), ejecuciones del 9 de octubre de 2026 (desde un ZIP, sin huella del código) y del 11 de octubre de 2026 (huella del código `176cfe250773`) | Estabilidad en la GPU, capa sola, modelo de ~50 M, escritura, copia, MQAR, WikiText-103, ablación | `results/banco_a100/` |
+| La misma A100, con los nombres de antes de 1.0 | `test_asrn_v89.py` (ahora `tests/test_nucleo.py`; 62 pruebas en ese momento) | 59 pasan, 2 se saltan (`torch.compile`, necesita 2.14), 1 falla (`test_entrenar_aprende_a_copiar_y_reanuda`; causa encontrada y corregida después, ver Problemas resueltos) |
+| La misma A100, con los nombres de antes de 1.0 | `test_asrn_estable.py` (ahora `tests/test_estable.py`; 14 pruebas en ese momento) | 13 pasan y 1 falló por un error de la prueba misma (dispositivo), ya corregido |
+| La misma A100 | Las 7 comprobaciones de `verificar_gpu_v89.py` (ahora `tests/verificar_gpu.py`) | 6 pasan y `torch.compile` se salta: entrenamiento en bf16 de un modelo de 30 M (pérdida 9.806 → 0.203); checkpoint por niveles 2 009 / 1 708 / 1 099 MB; FSDP con NCCL en un proceso igual que sin repartir; GPU = CPU (diferencia máxima 6.1·10⁻⁷, gradiente 4.4·10⁻⁷ relativa); causalidad (1.8·10⁻⁷); escritura paso a paso = texto entero (2.3·10⁻⁷) |
 
 **Todavía no corrieron en una máquina con GPU:** los archivos de prueba renombrados, incluidas las tres pruebas nuevas
 del paquete (la API, la línea de comandos del paquete y los alias en inglés) y la prueba de copia con su nueva tasa de
 aprendizaje.
 
-Las pruebas necesitan el repositorio completo: las de compatibilidad importan v85 y v87 de
-`archive_v89/versiones_anteriores/`. Para reproducir el banco de la A100, corre `experimentos/banco_a100.ipynb` en
-Colab. Guarda en Drive y retoma donde quedó.
+Las pruebas corren desde el repositorio completo: importan `asrn` desde la raíz, y la batería del núcleo usa además
+`benchmarks/rivales_lineales.py`. Para reproducir el banco de la A100, corre `benchmarks/banco_a100.ipynb` en Colab.
+Guarda en Drive y retoma donde quedó.

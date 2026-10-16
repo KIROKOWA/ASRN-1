@@ -1,3 +1,16 @@
+# Copyright 2026 Alexis Calvario
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 """ARCHIVO (v89): la medicion de velocidad usada al desarrollar v89; mide la capa de v89 (asrn.nucleo), no la capa
 estable de ASRN 1.0, y espera la organizacion actual del repositorio (asrn/, benchmarks/rivales_lineales.py,
 history/experiments/medir_velocidad_v89.py) y una GPU. Las mediciones de ASRN 1.0 son las de
@@ -79,9 +92,14 @@ if TORCH_NUEVO:
 # kernels Triton de Mamba-2 y RWKV-7 (rivales_lineales.py); no cambia la version de PyTorch
 r = subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'flash-linear-attention'], capture_output=True, text=True)
 print('flash-linear-attention:', 'instalada' if r.returncode == 0 else 'NO se pudo instalar: ' + r.stderr[-500:])
-# corre la medicion mostrando su avance en vivo (cada parte imprime su tabla al terminar)
+# corre la medicion mostrando su avance en vivo (cada parte imprime su tabla al terminar); PYTHONPATH: rivales_lineales
+# esta en benchmarks/ (el script archivado lo buscaba en experimentos/, el nombre anterior de esa carpeta)
+import os
+entorno = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [os.path.abspath('benchmarks'),
+                                                                    os.environ.get('PYTHONPATH')])))
 p = subprocess.Popen([sys.executable, '-u', 'history/experiments/medir_velocidad_v89.py', '--json', 'velocidad.json']
-                     + (['--rapido'] if RAPIDO else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                     + (['--rapido'] if RAPIDO else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                     env=entorno)
 for linea in p.stdout:
     if 'Warning' not in linea and 'warnings.warn' not in linea:
         print(linea, end='', flush=True)

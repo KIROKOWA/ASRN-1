@@ -13,7 +13,7 @@
 # limitations under the License.
 """Entrena un ASRN de ~100 millones de parametros con los datos de preparar_fineweb.py.
 
-    python entrenar_100m/entrenar.py --datos DIR_DATOS --salida DIR_MODELO [opciones]
+    python examples/train_100m/entrenar.py --datos DIR_DATOS --salida DIR_MODELO [opciones]
 
 En DIR_MODELO quedan:
   modelo.pt          el punto de control (pesos, AdamW, azar, historial): se guarda cada --guardar_cada pasos
@@ -35,7 +35,8 @@ import sys
 import time
 
 _AQUI = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.dirname(_AQUI), _AQUI]          # el paquete asrn (en la raiz del repositorio) y preparar_fineweb
+_RAIZ = os.path.dirname(os.path.dirname(_AQUI))         # examples/train_100m -> la raiz del repositorio
+sys.path[:0] = [_RAIZ, _AQUI]                           # el paquete asrn (en la raiz) y preparar_fineweb
 
 import torch                                            # noqa: E402
 

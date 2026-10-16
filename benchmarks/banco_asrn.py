@@ -14,7 +14,7 @@
 """Banco de pruebas de ASRN contra Transformer, Mamba-2 y RWKV-7 (mismo ancho, casi los mismos parametros, mismos
 datos y mismo bucle de entrenamiento), mas la ablacion de ASRN. Correr desde la raiz del repositorio:
 
-    python experimentos/banco_asrn.py [secciones ...] [--salida resultados/banco_cpu] [--pasos 400] [--semillas 3]
+    python benchmarks/banco_asrn.py [secciones ...] [--salida results/banco_cpu] [--pasos 400] [--semillas 3]
 
 Secciones (por omision, todas):
   costo      por capa (d = 512, lote 1): FLOPs de ida y vuelta (FlopCounterMode, exactos) y bytes que se guardan para
@@ -338,7 +338,7 @@ PERFILES = {
 }
 PERFIL = dict(PERFILES['cpu'], nombre='cpu')
 TAREAS = dict(PERFIL['tareas'])
-# en la ablacion no va 'estable_A' en CPU: calcula lo mismo que la receta salvo el redondeo (pruebas/test_estable.py)
+# en la ablacion no va 'estable_A' en CPU: calcula lo mismo que la receta salvo el redondeo (tests/test_estable.py)
 ABLACION = tuple(v for v in bm.VARIANTES if v != 'estable_A')
 
 
@@ -678,7 +678,7 @@ def resumir(res):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('secciones', nargs='*', default=['costo', 'latencia', 'escritura', 'calidad', 'ablacion'])
-    ap.add_argument('--salida', default=os.path.join(os.path.dirname(_AQUI), 'resultados', 'banco_cpu'))
+    ap.add_argument('--salida', default=os.path.join(os.path.dirname(_AQUI), 'results', 'banco_cpu'))
     ap.add_argument('--pasos', type=int, default=None, help='por omision, los de cada tarea (TAREAS)')
     ap.add_argument('--semillas', type=int, default=None, help='por omision, las del perfil')
     ap.add_argument('--tareas', default=None, help='por omision: copia,mqar,texto (cpu) o copia,mqar,wikitext (a100)')

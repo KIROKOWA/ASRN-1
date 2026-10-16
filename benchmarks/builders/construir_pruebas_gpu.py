@@ -1,3 +1,16 @@
+# Copyright 2026 Alexis Calvario
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 """Arma benchmarks/pruebas_gpu_a100.ipynb (sin salidas). Cada celda es un texto; asi se puede revisar y ejecutar
 aparte. Correr desde la raiz del repositorio:
     python benchmarks/builders/construir_pruebas_gpu.py benchmarks/pruebas_gpu_a100.ipynb
@@ -107,8 +120,8 @@ for _nombre, _valor in dict(RAPIDO=False, HACER_TEXTO_REAL=True, SEMILLAS=3, PRO
 EN_COLAB = 'google.colab' in sys.modules
 CARPETA = '/content/asrn' if EN_COLAB else os.path.abspath('asrn_codigo')
 
-def _tiene_codigo(carpeta):
-    return os.path.exists(os.path.join(carpeta, 'asrn', 'nucleo.py'))
+def _tiene_codigo(carpeta):     # con la organizacion actual (tests/, benchmarks/): una copia anterior se reemplaza
+    return all(os.path.exists(os.path.join(carpeta, *p)) for p in (('asrn', 'nucleo.py'), ('tests',), ('benchmarks',)))
 
 if not _tiene_codigo(CARPETA):
     shutil.rmtree(CARPETA, ignore_errors=True)

@@ -142,8 +142,8 @@ code(r'''
 import glob, shutil, zipfile
 CARPETA = '/content/asrn' if EN_COLAB else os.path.abspath('asrn_codigo')
 
-def _tiene_codigo(carpeta):
-    return os.path.exists(os.path.join(carpeta, 'asrn', 'estable.py'))
+def _tiene_codigo(carpeta):     # con la organizacion actual (tests/, benchmarks/): una copia anterior se reemplaza
+    return all(os.path.exists(os.path.join(carpeta, *p)) for p in (('asrn', 'estable.py'), ('tests',), ('benchmarks',)))
 
 if not _tiene_codigo(CARPETA):
     shutil.rmtree(CARPETA, ignore_errors=True)

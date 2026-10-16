@@ -2,8 +2,8 @@
 
 Revisión completa hecha desde cero en octubre de 2026: se analizó el código de `asrn_v89.py` pieza por pieza, se
 buscaron con mediciones (no con suposiciones) los modos de falla numérica, se implementaron las protecciones en
-[`asrn_estable.py`](../asrn_estable.py) y se volvió a medir todo con un banco de pruebas nuevo
-([`experimentos/banco_asrn.py`](../experimentos/banco_asrn.py)). Todo lo medido aquí es nuevo; las pocas veces que
+[`asrn/estable.py`](../../asrn/estable.py) y se volvió a medir todo con un banco de pruebas nuevo
+([`benchmarks/banco_asrn.py`](../../benchmarks/banco_asrn.py)). Todo lo medido aquí es nuevo; las pocas veces que
 se cita una medición anterior del proyecto en GPU (para dimensionar una propuesta de kernel) se dice explícitamente.
 
 **Dónde se midió.** En dos lugares:
@@ -13,10 +13,10 @@ se cita una medición anterior del proyecto en GPU (para dimensionar una propues
   una primera batería de calidad con modelos de ~0.7 M de parámetros. Los kernels Triton corrieron en el intérprete de
   Triton (`TRITON_INTERPRET=1`), que comprueba las cuentas, no la velocidad.
 - **Una NVIDIA A100-SXM4-80GB** (Colab, 9 y 11 de octubre de 2026; PyTorch 2.11 con CUDA 13.0, sin `torch.compile`, que
-  este modelo necesita en 2.14) con el cuaderno [`banco_a100.ipynb`](../experimentos/banco_a100.ipynb): la estabilidad
+  este modelo necesita en 2.14) con el cuaderno [`banco_a100.ipynb`](../../benchmarks/banco_a100.ipynb): la estabilidad
   en la GPU de verdad, velocidad y memoria contra los rivales en su mejor versión disponible (Mamba-2 original de `mamba_ssm`, RWKV-7
   original de `flash-linear-attention`; Transformer++, la receta de Llama con FlashAttention-2) y calidad con 2.5–45 M de parámetros. Resultados en
-  [`resultados/banco_a100/`](../resultados/banco_a100/RESUMEN.md).
+  [`results/banco_a100/`](../../results/banco_a100/RESUMEN.md).
 
 **Dos ejecuciones.** La primera (9 de octubre) midió todo salvo RWKV-7: nuestro envoltorio armaba un RWKV-7 de una
 sola capa y fla divide por (capas − 1). Era el último modelo de cada sección, así que las filas de los otros no se
@@ -336,7 +336,7 @@ intacto bit a bit (el de la puerta no se comprueba).
 
 ## 4. Código
 
-La capa está en [`asrn_estable.py`](../asrn_estable.py): `CapaASRNEstable` hereda de `CapaASRN` (mismos parámetros y
+La capa está en [`asrn/estable.py`](../../asrn/estable.py): `CapaASRNEstable` hereda de `CapaASRN` (mismos parámetros y
 mismos nombres: los archivos guardados cargan tal cual) y reescribe la ida con la forma de cada tensor. Resumen del
 recorrido:
 
@@ -426,20 +426,20 @@ modelo = estable.convertir(asrn.crear_modelo(V=32000, d=512, n_capas=12))      #
 asrn.entrenar(modelo, datos, recorte=estable.RecorteDinamico(modelo, tope=1.0, z=3.0))
 ```
 
-Pruebas: [`pruebas/test_asrn_estable.py`](../pruebas/test_asrn_estable.py) (15): bit a bit igual a v89 sin
+Pruebas: [`tests/test_estable.py`](../../tests/test_estable.py) (15): bit a bit igual a v89 sin
 protecciones; igual salvo el redondeo con el grupo A; la fuga causal (PyTorch, kernel y escritura), el reloj corrido,
 el reloj detenido, β enorme y el reloj en 16 bits, cada uno reproducido en v89 y ausente en la estable; el tope de la
 puerta y el piso de κ (que actúan, sin reproducir una falla); el kernel en modo `ESTABLE` contra PyTorch con el
 intérprete de Triton; la proyección del reloj sin TF32 (`gradcheck` e igual a `F.linear`); escritura paso a paso;
 guardar y cargar; y el recorte dinámico (grupos, umbral, NaN, dentro de `entrenar()`). `log_alfa_min` y `mejor_max`
 no tienen prueba propia. Las sondas que midieron las fallas de la sección 1.2 están en
-[`experimentos/sondas/`](../experimentos/sondas/).
+[`history/probes/`](../probes/).
 
 **En la A100** corrieron también las pruebas de siempre: `test_asrn_v89.py` dio 59 bien, 2 saltadas y 1 falla,
 `test_entrenar_aprende_a_copiar_y_reanuda` (la pérdida de copia queda en 4.19 tras 600 pasos, con umbral 1.5). Falla
 desde la quinta corrida del proyecto (código `asrn_v89.py` d9927a1bba79), siempre en Colab con PyTorch 2.11; la misma
 prueba pasó con PyTorch 2.11 en las corridas 2 a 4, y pasa en CPU con 2.14. No está aislado si la causa es el cambio
-de código, la versión o la máquina ([`resultados/LEEME.md`](../resultados/LEEME.md)). Puede estar relacionada con la
+de código, la versión o la máquina ([`history/results/README.md`](../results/README.md)). Puede estar relacionada con la
 meseta de la copia de las secciones 5.6 y 5.7 (la pérdida queda en ≈ ln 63 = 4.14), pero no se comprobó; hasta
 entenderla, no se puede presentar el aprendizaje de la copia como robusto. `test_asrn_estable.py` (14 pruebas en esa
 versión; la de la proyección del reloj sin TF32 se agregó después) dio 13 bien y 1 falla de la prueba misma (cargaba
@@ -451,12 +451,12 @@ el modelo en la GPU y comparaba en la CPU), ya corregida. Las 7 verificaciones d
 
 ### 5.1 Protocolo
 
-Todo con [`experimentos/banco_asrn.py`](../experimentos/banco_asrn.py) (los modelos en
-[`banco_modelos.py`](../experimentos/banco_modelos.py) y [`modelos_oficiales.py`](../experimentos/modelos_oficiales.py))
-y, en la GPU, [`banco_gpu.py`](../experimentos/banco_gpu.py). Cada número de esta sección está en
-[`resultados/banco_cpu/resultados.json`](../resultados/banco_cpu/resultados.json) o en
-[`resultados/banco_a100/resultados.json`](../resultados/banco_a100/resultados.json); las tablas salen de ellos con
-`python experimentos/banco_asrn.py resumir` y la última celda del cuaderno.
+Todo con [`benchmarks/banco_asrn.py`](../../benchmarks/banco_asrn.py) (los modelos en
+[`banco_modelos.py`](../../benchmarks/banco_modelos.py) y [`modelos_oficiales.py`](../../benchmarks/modelos_oficiales.py))
+y, en la GPU, [`banco_gpu.py`](../../benchmarks/banco_gpu.py). Cada número de esta sección está en
+[`results/banco_cpu/resultados.json`](../../results/banco_cpu/resultados.json) o en
+[`results/banco_a100/resultados.json`](../../results/banco_a100/resultados.json); las tablas salen de ellos con
+`python benchmarks/banco_asrn.py resumir` y la última celda del cuaderno.
 
 **En CPU (perfil `cpu`):**
 
@@ -973,19 +973,19 @@ sección 2.2, empezando por la ventana persistente y la escritura O(1).
 pip install -r requirements.txt
 python pruebas/test_asrn_v89.py                 # 62 pruebas (~4 min en CPU, con los kernels en el intérprete)
 python pruebas/test_asrn_estable.py             # 15 pruebas de la capa estable (~1 min)
-python experimentos/banco_asrn.py costo latencia escritura      # ~5 min
-TRITON_INTERPRET=1 python experimentos/banco_asrn.py costo_kernel
-python experimentos/banco_asrn.py calidad ablacion              # horas en CPU; minutos en una GPU
-python experimentos/banco_asrn.py resumir                       # tablas en resultados/banco_cpu/RESUMEN.md
-python experimentos/sondas/reloj.py             # las sondas de la sección 1.2: reloj, fuga, corrimiento, gradientes
+python benchmarks/banco_asrn.py costo latencia escritura      # ~5 min
+TRITON_INTERPRET=1 python benchmarks/banco_asrn.py costo_kernel
+python benchmarks/banco_asrn.py calidad ablacion              # horas en CPU; minutos en una GPU
+python benchmarks/banco_asrn.py resumir                       # tablas en results/banco_cpu/RESUMEN.md
+python history/probes/reloj.py                  # las sondas de la sección 1.2: reloj, fuga, corrimiento, gradientes
 ```
 
 La tarea de texto en CPU lee la documentación de Vim 9.1 de `/usr/share/vim/vim91/doc` (paquete `vim-runtime`;
 *Opticks*, opcional, se busca en `/usr/local`); sin ella, use `--tareas copia,mqar`.
 
-**En una A100 (Colab):** [`experimentos/banco_a100.ipynb`](../experimentos/banco_a100.ipynb) corre el banco a escala de
+**En una A100 (Colab):** [`benchmarks/banco_a100.ipynb`](../../benchmarks/banco_a100.ipynb) corre el banco a escala de
 GPU (`--perfil a100` de `banco_asrn.py`, más `banco_gpu.py`; el costo exacto de la sección 5.2 queda para la CPU)
-contra los rivales de [`modelos_oficiales.py`](../experimentos/modelos_oficiales.py): Transformer++ (nuestra receta de
+contra los rivales de [`modelos_oficiales.py`](../../benchmarks/modelos_oficiales.py): Transformer++ (nuestra receta de
 Llama con FlashAttention-2), Mamba-2 de `mamba_ssm` y RWKV-7 de `flash-linear-attention`. Primero comprueba que cada
 original entrena y escribe en esa GPU: si uno no entrena, usa en su lugar la reimplementación de
 `rivales_lineales.py` (y lo anota en la columna `implementacion` de cada fila); si solo falla al escribir, no mide su

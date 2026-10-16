@@ -11,20 +11,21 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Hace las graficas de los resultados de ASRN con los resultados.json de las corridas en GPU.
+"""Hace las graficas de los resultados de ASRN con los resultados.json de las corridas en GPU (las corridas de
+desarrollo de v89, archivadas en history/results/).
 
-    python resultados/hacer_graficas.py [--corrida DIR] [--salida DIR]
+    python history/results/hacer_graficas.py [--corrida DIR] [--salida DIR]
 
-Escribe (en resultados/, o en --salida):
-  resultados/graficas/*_claro.svg, *_oscuro.svg   graficas fijas (el README muestra la clara o la oscura segun el
-                                                  tema de GitHub)
-  resultados/graficas.html                        todas las graficas, interactivas: pasar el raton muestra los
-                                                  numeros, la leyenda prende y apaga cada modelo y cada grafica
-                                                  tiene su tabla. Se abre en cualquier navegador, sin internet.
+Escribe (en history/results/, o en --salida):
+  graficas/*_claro.svg, *_oscuro.svg   graficas fijas (el README muestra la clara o la oscura segun el tema de GitHub)
+  graficas.html                        todas las graficas, interactivas: pasar el raton muestra los numeros, la
+                                       leyenda prende y apaga cada modelo y cada grafica tiene su tabla. Se abre en
+                                       cualquier navegador, sin internet.
 
-Lee resultados/corrida_5 (ASRN contra Transformer, Mamba-2 y RWKV-7; otra corrida completa del cuaderno grande con
---corrida), resultados/bloques_1 (variantes del bloque local) y resultados/velocidad/velocidad_compilada.json (la
-velocidad de ASRN paso a paso, en una misma sesion). El cuaderno grande lo corre al final con su propia corrida.
+Lee history/results/corrida_5 (ASRN contra Transformer, Mamba-2 y RWKV-7; otra corrida completa del cuaderno grande
+con --corrida), history/results/bloques_1 (variantes del bloque local) y
+history/results/velocidad/velocidad_compilada.json (la velocidad de ASRN paso a paso, en una misma sesion). El
+cuaderno benchmarks/pruebas_gpu_a100.ipynb lo corre al final con su propia corrida.
 Necesita matplotlib."""
 import argparse
 import json
@@ -759,8 +760,9 @@ a { color: var(--enlace); }
   </section>
 
   <footer>
-    <span>Hecho con <code>python resultados/hacer_graficas.py</code> a partir de <code>resultados/corrida_5</code>,
-      <code>resultados/bloques_1</code> y <code>resultados/velocidad</code>.</span>
+    <span>Hecho con <code>python history/results/hacer_graficas.py</code> a partir de
+      <code>history/results/corrida_5</code>, <code>history/results/bloques_1</code> y
+      <code>history/results/velocidad</code>.</span>
     <span>ASRN 1.0 · Alexis Calvario · Apache 2.0</span>
   </footer>
 </div>

@@ -22,4 +22,6 @@ def main(args=None):
 
 
 if __name__ == '__main__':
+    import sys
+    sys.argv[0] = 'python -m asrn'      # el nombre que muestra --help (si no, '__main__.py'); asrn-train no llega aqui
     main()

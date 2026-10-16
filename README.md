@@ -1,16 +1,17 @@
 # ASRN — Adaptive Sparse Recurrence Network
 
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/experimentos/banco_a100.ipynb)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/banco_a100.ipynb)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-informational.svg)](RELEASE_NOTES.md)
-[![Tests: 80 passed](https://img.shields.io/badge/tests-80%20passed-brightgreen.svg)](#running-the-tests)
+[![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-informational.svg)](docs/RELEASE_NOTES.md)
+[![Tests: 73 passed](https://img.shields.io/badge/tests-73%20passed-brightgreen.svg)](#running-the-tests)
 [![DOI: pending (Zenodo)](https://img.shields.io/badge/DOI-pending%20(Zenodo)-lightgrey.svg)](#citation)
 
 **Exact long-range copying for language models, with bounded work per token: learned hash tables find where the
 current context appeared before, and a gated layer copies what came next.**
 
-[Versión en español](README.es.md) · [Architecture](ARCHITECTURE.md) · [Technical report](ASRN_Technical_Report.md) ·
-[Release notes](RELEASE_NOTES.md) · [Results](resultados/LEEME.md) · Version 1.0.0 · Apache License 2.0
+[Versión en español](README.es.md) · [Architecture](docs/ARCHITECTURE.md) ·
+[Technical report](docs/TECHNICAL_REPORT.md) · [Release notes](docs/RELEASE_NOTES.md) · [Results](results/README.md) ·
+Version 1.0.0 · Apache License 2.0
 
 ---
 
@@ -30,13 +31,26 @@ are radix sorts on GPU); step-by-step generation is O(t) per token in 1.0, and O
 [roadmap](#roadmap--future-work-v11).
 
 The full model stacks causal local blocks (a short convolution and an MLP) and places one ASRN layer after every
-second block. It has no positional table. The [architecture document](ARCHITECTURE.md) has the diagrams, and the
-[technical report](ASRN_Technical_Report.md) has every formula.
+second block. It has no positional table. The [architecture document](docs/ARCHITECTURE.md) has the diagrams, and the
+[technical report](docs/TECHNICAL_REPORT.md) has every formula.
 
 > Code identifiers and docstrings are in Spanish, the author's language. The package also exports English aliases for
 > its main names (`asrn.ASRNLayer`, `asrn.create_model`, `asrn.train`, ...; see [Quick start](#quick-start)). A short
 > glossary: *pieza* = token, *casillero* = bucket, *reloj* = clock, *racha* = repetition streak, *puerta* = gate,
 > *entrenar* = train, *escribir* = generate, *guardar*/*cargar* = save/load, *largo* = sequence length, *lote* = batch.
+
+### Where to start
+
+1. **Install** the package: [Installation](#installation) (`pip install .`).
+2. **Try it** on CPU in seconds: [Quick start](#quick-start) builds a layer and a full model, and the
+   [command line](#command-line) trains one.
+3. **Check it**: [Running the tests](#running-the-tests) (73 tests on CPU, 7 checks on GPU).
+4. **Reproduce the benchmark** on CPU or in Colab on an A100: [Reproducing the benchmark](#reproducing-the-benchmark).
+   The shipped results are in [`results/`](results/README.md).
+5. **Read how it works**: the [architecture](docs/ARCHITECTURE.md) (diagrams), the
+   [technical report](docs/TECHNICAL_REPORT.md) (every formula, every figure with its caveats) and the
+   [release notes](docs/RELEASE_NOTES.md).
+6. **Find your way around**: the [repository layout](#repository-layout) says what each folder holds.
 
 ### What 1.0 contains
 
@@ -47,9 +61,9 @@ second block. It has no positional table. The [architecture document](ARCHITECTU
 - **A training command line**: `python -m asrn` (also installed as `asrn-train`), with FSDP for several processes.
 - **A benchmark on an NVIDIA A100** against the official Mamba-2 (`mamba_ssm`) and RWKV-7
   (`flash-linear-attention`) and against our Transformer++. The benchmark records what favours ASRN and what does not.
-- **The development history** of v85–v89 in [`archive_v89/`](archive_v89/README.md). It is not part of the release.
+- **The development history** of v85–v89 in [`history/`](history/README.md). It is not part of the release.
 
-See the [release notes](RELEASE_NOTES.md) for the full list of changes.
+See the [release notes](docs/RELEASE_NOTES.md) for the full list of changes.
 
 ---
 
@@ -58,9 +72,9 @@ See the [release notes](RELEASE_NOTES.md) for the full list of changes.
 The models were trained and timed on one NVIDIA A100-SXM4-80GB in Colab on October 9 and 11, 2026, in bf16. For the
 quality rows, each model used the better of two learning rates (10⁻³, 3·10⁻³), and the figures are the mean ± standard
 deviation of 3 seeds. ASRN is the 1.0 stable layer (group A). Every number in the table is in
-[`resultados/banco_a100/`](resultados/banco_a100/RESUMEN.md). The p-value in footnote ³ is computed from its per-seed
-values in [the stability and benchmark report](archive_v89/docs/ESTABILIDAD_Y_BANCO.md) §5.6, and the earlier
-development run it cites is in [`archive_v89/resultados/`](archive_v89/resultados/LEEME.md).
+[`results/banco_a100/`](results/banco_a100/RESUMEN.md). The p-value in footnote ³ is computed from its per-seed
+values in [the stability and benchmark report](history/docs/ESTABILIDAD_Y_BANCO.md) §5.6, and the earlier
+development run it cites is in [`history/results/`](history/results/README.md).
 
 | Measurement | ASRN 1.0 | Transformer++ | Mamba-2 | RWKV-7 |
 |---|---|---|---|---|
@@ -96,15 +110,15 @@ ASRN-vs-Mamba-2 speedups are upper bounds. The single-layer rows compare differe
 models is 1.5×. Quality was measured at small scale: 2.5–46M parameters, and WikiText-103 training saw 20M
 positions (≈0.44 per parameter), far from convergence. The protocol used two learning rates, three seeds and one text
 corpus that rewards copying. ASRN also has exact token-id matching built in, an inductive bias aligned with copy and
-MQAR. The [technical report](ASRN_Technical_Report.md) analyses every figure, with its caveats.
+MQAR. The [technical report](docs/TECHNICAL_REPORT.md) analyses every figure, with its caveats.
 
 <p align="center">
-  <img src="resultados/banco_a100/capa_tiempo.png" width="49%" alt="Time of one layer (forward and backward) against sequence length, 1,024 to 262,144 tokens: ASRN stays near 12 ms up to 16k tokens and reaches 66 ms at 262k; Transformer++ reaches 1,489 ms, Mamba-2 181 ms and RWKV-7 520 ms">
-  <img src="resultados/banco_a100/modelo_velocidad.png" width="49%" alt="Training throughput of ~50M models against sequence length: ASRN flat at 170-173k tokens/s; Transformer++ falls from 183k to 78k; Mamba-2 about 115k; RWKV-7 45-49k">
+  <img src="results/banco_a100/capa_tiempo.png" width="49%" alt="Time of one layer (forward and backward) against sequence length, 1,024 to 262,144 tokens: ASRN stays near 12 ms up to 16k tokens and reaches 66 ms at 262k; Transformer++ reaches 1,489 ms, Mamba-2 181 ms and RWKV-7 520 ms">
+  <img src="results/banco_a100/modelo_velocidad.png" width="49%" alt="Training throughput of ~50M models against sequence length: ASRN flat at 170-173k tokens/s; Transformer++ falls from 183k to 78k; Mamba-2 about 115k; RWKV-7 45-49k">
 </p>
 <p align="center">
-  <img src="resultados/banco_a100/calidad_copia.png" width="49%" alt="Copy accuracy against evaluation length, trained at 1,024 tokens: ASRN 100% and 99.9% at 4x, 67.6% at 16x with a wide range across seeds; Transformer++ falls to chance beyond its training length; Mamba-2 at chance; RWKV-7 30% at the training length">
-  <img src="resultados/banco_a100/calidad_wikitext.png" width="49%" alt="WikiText-103 perplexity at 1,024 and 4,096 tokens of context: ASRN 67.8 and 63.0, RWKV-7 72.4 and 70.2, Mamba-2 74.2 and 73.0, Transformer++ 93.7 and 125.6">
+  <img src="results/banco_a100/calidad_copia.png" width="49%" alt="Copy accuracy against evaluation length, trained at 1,024 tokens: ASRN 100% and 99.9% at 4x, 67.6% at 16x with a wide range across seeds; Transformer++ falls to chance beyond its training length; Mamba-2 at chance; RWKV-7 30% at the training length">
+  <img src="results/banco_a100/calidad_wikitext.png" width="49%" alt="WikiText-103 perplexity at 1,024 and 4,096 tokens of context: ASRN 67.8 and 63.0, RWKV-7 72.4 and 70.2, Mamba-2 74.2 and 73.0, Transformer++ 93.7 and 125.6">
 </p>
 
 *Chart labels are in Spanish: largo = sequence length, piezas por segundo = tokens per second, exactitud = accuracy,
@@ -175,7 +189,7 @@ on copy and MQAR, with 3 seeds.
    in 1.0. Protection group B, off by default, showed no measurable cost or effect.
 
 The large-scale ablation of the regulation mechanisms on natural corpora with distractors and topic shifts is planned
-for v1.1 (see the [roadmap](#roadmap--future-work-v11)). Section 7 of the [technical report](ASRN_Technical_Report.md)
+for v1.1 (see the [roadmap](#roadmap--future-work-v11)). Section 7 of the [technical report](docs/TECHNICAL_REPORT.md)
 audits each component.
 
 *Method note.* On MQAR, the experimental `mezcla_lse` variant diverged (NaN from step 400) because of an implementation
@@ -225,9 +239,12 @@ installing. `mamba-ssm` is not part of the `bench` extra and is installed separa
   `--compilar` or `asrn.compilar_partes(model)`) compiles the local blocks and the small parts of each ASRN layer and
   keeps the Triton kernels. During development it was the fastest GPU setting for the core model (+26% training
   throughput on an A100). It has not been benchmarked with the stable layer, and the 1.0 benchmark ran uncompiled.
-- **Colab.** [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) runs the full A100 benchmark, and
-  [`entrenar_100m/`](entrenar_100m/LEEME.md) is a ready-to-run Colab kit to train a 103.5M-parameter model on FineWeb
-  (its first run is on the [roadmap](#roadmap--future-work-v11)).
+- **Colab.** [`benchmarks/banco_a100.ipynb`](benchmarks/banco_a100.ipynb)
+  ([open in Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/banco_a100.ipynb))
+  runs the full A100 benchmark, and [`examples/train_100m/`](examples/train_100m/README.md)
+  ([open in Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/examples/train_100m/entrenar_asrn_100m.ipynb))
+  is a ready-to-run Colab kit to train a 103.5M-parameter model on FineWeb (its first run is on the
+  [roadmap](#roadmap--future-work-v11)).
 
 ## Quick start
 
@@ -352,19 +369,19 @@ python -m asrn --datos tokens.bin --reanudar modelo.pt --guardar modelo.pt --pas
 ## Running the tests
 
 ```bash
-python pruebas/test_nucleo.py          # 62 tests of the core, incl. loading v85/v87 checkpoints (a few minutes on CPU)
-python pruebas/test_nucleo.py fsdp     # only the tests whose name contains "fsdp"
-python pruebas/test_estable.py         # 18 tests of the stable layer, the package API and the English aliases
-python pruebas/verificar_gpu.py        # 7 GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile,
-                                       #   GPU = CPU, causality, step-by-step generation = full sequence
+python tests/test_nucleo.py          # 55 tests of the core (a few minutes on CPU)
+python tests/test_nucleo.py fsdp     # only the tests whose name contains "fsdp"
+python tests/test_estable.py         # 18 tests of the stable layer, the package API and the English aliases
+python tests/verificar_gpu.py        # 7 GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile,
+                                     #   GPU = CPU, causality, step-by-step generation = full sequence
 ```
 
-The core tests cover equality with v85 and v87, gradient checkpointing, meta-device construction, FSDP2 with two CPU
-processes, causality and edge cases. The compatibility tests load `archive_v89/versiones_anteriores/`. On CPU, the
-Triton kernels run in the interpreter. For 1.0.0 both suites pass in full on CPU with PyTorch 2.14.1: 62 / 62 and
-18 / 18. With PyTorch 2.11.0, 60 core tests pass and the two `torch.compile` tests are skipped (they need 2.14); on that
-version, Triton 3.6 runs the kernel tests in its interpreter only with NumPy < 2.4. See the [release
-notes](RELEASE_NOTES.md#verification).
+The core tests cover the Triton kernels against their PyTorch paths, gradient checkpointing, saving, loading and
+resuming, meta-device construction, FSDP2 with two CPU processes, causality and edge cases. On CPU, the Triton kernels
+run in the interpreter. For 1.0.0 both suites pass in full on CPU with PyTorch 2.14.1: 55 / 55 and 18 / 18. With
+PyTorch 2.11.0, 53 core tests pass and the two `torch.compile` tests are skipped (they need 2.14), and the stable suite
+passes 18 / 18; on that version, Triton 3.6 runs the kernel tests in its interpreter only with NumPy < 2.4. See the
+[release notes](docs/RELEASE_NOTES.md#verification).
 
 ## Reproducing the benchmark
 
@@ -372,26 +389,36 @@ notes](RELEASE_NOTES.md#verification).
 small-scale quality:
 
 ```bash
-python experimentos/banco_asrn.py costo latencia escritura            # ~5 min
-TRITON_INTERPRET=1 python experimentos/banco_asrn.py costo_kernel     # saved bytes with the Triton kernel
-python experimentos/banco_asrn.py calidad ablacion --tareas copia,mqar   # hours on CPU
-python experimentos/banco_asrn.py resumir                             # tables in resultados/banco_cpu/RESUMEN.md
+python benchmarks/banco_asrn.py costo latencia escritura            # ~5 min
+TRITON_INTERPRET=1 python benchmarks/banco_asrn.py costo_kernel     # saved bytes with the Triton kernel
+python benchmarks/banco_asrn.py calidad ablacion --tareas copia,mqar   # hours on CPU
+python benchmarks/banco_asrn.py resumir                             # tables in results/banco_cpu/RESUMEN.md
 ```
 
-These commands write to `resultados/banco_cpu/` and replace the shipped results; add `--salida /tmp/banco_cpu` to each
+These commands write to `results/banco_cpu/` and replace the shipped results; add `--salida /tmp/banco_cpu` to each
 command to keep them.
 
 The CPU text task reads the Vim 9.1 documentation from `/usr/share/vim/vim91/doc` (package `vim-runtime`).
 
-**On an A100**, open [`experimentos/banco_a100.ipynb`](experimentos/banco_a100.ipynb) in Colab with an A100 runtime and
+**On an A100**, open [`benchmarks/banco_a100.ipynb`](benchmarks/banco_a100.ipynb) in Colab with an A100 runtime and
 choose *Run all*. The notebook installs the official rivals. If an original rival does not train on that GPU, it falls
 back to the reimplementation in `rivales_lineales.py` and records this in the `implementacion` column. It saves every
 section to Google Drive as soon as the section finishes and resumes after a disconnection. A full run was estimated at
-~3 h 20 min (~43 Colab compute units), and a quick mode takes ~1 h 20 min. The development probes and the synthetic
-quotation experiment can be run from `archive_v89/` (`python archive_v89/sondas/reloj.py`,
-`python archive_v89/experimentos/experimento_cita_v87.py`).
+~3 h 20 min (~43 Colab compute units), and a quick mode takes ~1 h 20 min.
 
-## Repository structure
+**The bounded-quotation experiment** (CPU) trains the full 1.0 stable layer and three variants (`sin_hawkes_racha`,
+`puerta_sin_senales`, `sin_puerta`) on synthetic text with bounded quotations, and compares what each one writes with
+the real continuation:
+
+```bash
+python benchmarks/experimento_citas.py --semillas 0 1 2   # one run per seed -> results/citas/semilla_<s>.json
+python benchmarks/experimento_citas.py --resumir          # joins the seeds: results/citas/resultados.json, RESUMEN.md
+```
+
+Seeds can run in separate processes, and an interrupted run resumes from the last finished model. The development
+probes stay in `history/` (for example `python history/probes/reloj.py`).
+
+## Repository layout
 
 ```text
 asrn/                     the package (pip install .)
@@ -402,32 +429,43 @@ asrn/                     the package (pip install .)
 ├── estable.py            CapaASRNEstable, Protecciones, convertir(), RecorteDinamico
 └── nucleo.py             the v89 core: CapaASRN and its Triton kernels (incl. the ESTABLE mode), BloqueLocal,
                           ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir, guardar/cargar, FSDP, CLI
-pruebas/                  test_nucleo.py (62 tests), test_estable.py (18 tests), verificar_gpu.py (7 GPU checks)
-experimentos/             the benchmark: banco_a100.ipynb (Colab A100), banco_asrn.py (CPU and A100 profiles),
-                          banco_gpu.py, banco_modelos.py, modelos_oficiales.py (Transformer++, Mamba-2, RWKV-7),
-                          rivales_lineales.py (reimplementations), pruebas_gpu_a100.ipynb, fuentes/ (notebook builders)
-resultados/               banco_a100/ (A100 runs, Oct 9 and 11, 2026: JSON, summary, charts), banco_cpu/ (CPU)
-entrenar_100m/            ready-to-run Colab kit to train a 103.5M-parameter ASRN on FineWeb
-articulo/                 LaTeX preprint drafts (English and Spanish), bibliography, Zenodo metadata
-archive_v89/              development history of v85-v89; not part of the release
-ARCHITECTURE(_es).md      how 1.0 is built: package layout, data flow, diagrams, design invariants
-ASRN_Technical_Report(_es).md
-                          method, mathematics, stability analysis, benchmark, ablation, limitations
-RELEASE_NOTES(_es).md     what changed in 1.0
-pyproject.toml            package metadata; requirements.txt, LICENSE
+tests/                    the test suites: test_nucleo.py (55 tests of the core), test_estable.py (18 tests of the
+                          stable layer and the API), verificar_gpu.py (7 GPU checks)
+benchmarks/               the 1.0 benchmark and the experiments, with the Colab notebooks that run them
+├── banco_a100.ipynb      the full A100 benchmark (Colab)
+├── banco_asrn.py         the benchmark entry point (CPU and A100 profiles); banco_gpu.py (GPU-only measurements),
+│                         banco_modelos.py (ASRN, its ablation variants and the reference layers)
+├── modelos_oficiales.py  Transformer++ and the official Mamba-2 and RWKV-7; rivales_lineales.py (reimplementations)
+├── experimento_citas.py  the bounded-quotation experiment with the 1.0 stable layer (CPU)
+├── pruebas_gpu_a100.ipynb
+│                         the v89 GPU verification notebook (it produced the runs in history/results/)
+└── builders/             scripts that generate the three Colab notebooks
+results/                  measured results, as they came out
+├── banco_a100/           A100 runs, Oct 9 and 11, 2026: JSON, summary, charts
+├── banco_cpu/            CPU runs: JSON, summary
+└── citas/                the bounded-quotation experiment: per-seed JSON and logs, then the joined summary
+examples/train_100m/      ready-to-run Colab kit to train a 103.5M-parameter ASRN on FineWeb
+docs/                     ARCHITECTURE.md, TECHNICAL_REPORT.md, RELEASE_NOTES.md (each also in Spanish, *_es.md)
+paper/                    the preprint: LaTeX sources (English and Spanish), figures, bibliography, Zenodo metadata
+history/                  development history of v85-v89 (docs, experiments, results, probes); not part of the release
+pyproject.toml            package metadata; also requirements.txt, LICENSE, README.md, README.es.md
 ```
+
+Folder guides, each with what is there, how to run it and where its outputs go: [benchmarks/](benchmarks/README.md) ·
+[results/](results/README.md) · [examples/train_100m/](examples/train_100m/README.md) · [paper/](paper/README.md) ·
+[history/](history/README.md).
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) · [español](ARCHITECTURE_es.md) | Package layout, model and layer data flow (Mermaid diagrams), the clock pipeline, training and generation paths |
-| [ASRN_Technical_Report.md](ASRN_Technical_Report.md) · [español](ASRN_Technical_Report_es.md) | Full method and equations, numerical stability, every benchmark figure with its caveats, the ablation and a per-component evidence audit |
-| [RELEASE_NOTES.md](RELEASE_NOTES.md) · [español](RELEASE_NOTES_es.md) | Changes in 1.0 and compatibility |
-| [resultados/LEEME.md](resultados/LEEME.md) | Index of the raw results |
-| [experimentos/LEEME.md](experimentos/LEEME.md) · [entrenar_100m/LEEME.md](entrenar_100m/LEEME.md) | The benchmark files and the 100M training kit (both in Spanish) |
-| [archive_v89/README.md](archive_v89/README.md) | Development history, with a map from pre-1.0 paths to the 1.0 layout |
-| [articulo/](articulo/LEEME.md) | Preprint drafts in LaTeX (English and Spanish) and their bibliography |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [español](docs/ARCHITECTURE_es.md) | Package layout, model and layer data flow (Mermaid diagrams), the clock pipeline, training and generation paths |
+| [docs/TECHNICAL_REPORT.md](docs/TECHNICAL_REPORT.md) · [español](docs/TECHNICAL_REPORT_es.md) | Full method and equations, numerical stability, every benchmark figure with its caveats, the ablation and a per-component evidence audit |
+| [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) · [español](docs/RELEASE_NOTES_es.md) | Changes in 1.0 and compatibility |
+| [results/README.md](results/README.md) | Index of the raw results |
+| [benchmarks/README.md](benchmarks/README.md) · [examples/train_100m/README.md](examples/train_100m/README.md) | The benchmark files and the 100M training kit |
+| [history/README.md](history/README.md) | Development history, with a map from pre-1.0 paths to the 1.0 layout |
+| [paper/README.md](paper/README.md) | Preprint drafts in LaTeX (English and Spanish) and their bibliography |
 
 ## Limitations
 
@@ -461,14 +499,15 @@ pyproject.toml            package metadata; requirements.txt, LICENSE
 
 ASRN 1.0 trains a ~50M-parameter model at a flat 170–173k tokens/s from 1,024 to 32,768 tokens per sequence on a single
 A100. To scale further, the release includes FSDP2 sharding (`repartir_fsdp`), covered by a two-process FSDP test on CPU
-in `pruebas/test_nucleo.py` and a one-process NCCL check on the A100, and [`entrenar_100m/`](entrenar_100m/LEEME.md), a
-ready-to-run Colab kit for a 103.5M-parameter model on FineWeb. The next versions build on this:
+in `tests/test_nucleo.py` and a one-process NCCL check on the A100, and
+[`examples/train_100m/`](examples/train_100m/README.md), a ready-to-run Colab kit for a 103.5M-parameter model on
+FineWeb. The next versions build on this:
 
 - **Kernels.** A Triton kernel for log-normalizer table mixing (`mezcla_lse`), and the kernel proposals of the
-  [technical report](ASRN_Technical_Report.md): a persistent sliding window, a shared n-gram sort, a 14-bit radix sort
+  [technical report](docs/TECHNICAL_REPORT.md): a persistent sliding window, a shared n-gram sort, a 14-bit radix sort
   and a grid-parallel scan.
 - **Generation in O(1) time per token**, with per-bucket ring buffers and n-gram hash maps.
-- **Scale.** The first 100M-parameter run on FineWeb with `entrenar_100m/`.
+- **Scale.** The first 100M-parameter run on FineWeb with `examples/train_100m/`.
 - **Regulation at scale.** A large-scale ablation of the gate, the clock and the Hawkes and streak signals on natural
   corpora with distractors and topic shifts.
 - **Protocol.** Wider learning-rate grids (including Transformer++ at 3·10⁻⁴ and 6·10⁻⁴), and re-runs of `mezcla_lse`
@@ -491,16 +530,17 @@ If you use ASRN, please cite the software:
 
 The accompanying preprint, *ASRN: Adaptive Sparse Recurrence Networks — Linear-memory long-range copying with a learned
 proper-time clock and a Hawkes-gated copy gate* (Alexis Calvario, 2026), is prepared for Zenodo in
-[`articulo/`](articulo/LEEME.md), with its metadata in `articulo/zenodo.json`. Once the preprint is published, please
-cite its DOI as well.
+[`paper/`](paper/README.md), with its metadata in `paper/zenodo.json`. Once the preprint is published, please cite its
+DOI as well.
 
 **DOI.** The DOI badge at the top is a placeholder. The DOI will be filled in here from the Zenodo record of
-`articulo/zenodo.json` once it is registered.
+`paper/zenodo.json` once it is registered.
 
 ## License
 
-The code is released under the [Apache License 2.0](LICENSE). The preprint metadata in `articulo/zenodo.json` specifies
-CC BY 4.0 for the paper.
+The code is released under the [Apache License 2.0](LICENSE). The paper sources and figures in
+[`paper/`](paper/README.md) are released under CC BY 4.0 ([`paper/LICENSE.md`](paper/LICENSE.md)). Everything else in
+the repository (tests, benchmarks, results, examples, documentation and history) follows the code license.
 
 **Author:** Alexis Calvario — conception, architecture, implementation, experiments and direction of the project.
 Every measured figure in this repository is traceable to runnable code or to the published results; what was deduced

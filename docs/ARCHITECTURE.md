@@ -1,17 +1,17 @@
 # ASRN 1.0 — Architecture
 
-[Versión en español](ARCHITECTURE_es.md) · [README](README.md) · [Release notes](RELEASE_NOTES.md) ·
-[Technical report](ASRN_Technical_Report.md) · Author: Alexis Calvario · License: Apache 2.0
+[Versión en español](ARCHITECTURE_es.md) · [README](../README.md) · [Release notes](RELEASE_NOTES.md) ·
+[Technical report](TECHNICAL_REPORT.md) · Author: Alexis Calvario · License: Apache 2.0
 
 This document describes how the **1.0 release** of ASRN (Adaptive Sparse Recurrence Network) is built: the package
 layout, the data flow through the model and through one ASRN layer, the proper-time clock, the training and writing
 paths, and how the modules call each other at run time. The equations, the stability analysis and the ablation are in
-the [technical report](ASRN_Technical_Report.md); every measured number quoted here comes from
-[`archive_v89/docs/ESTABILIDAD_Y_BANCO.md`](archive_v89/docs/ESTABILIDAD_Y_BANCO.md) (stability and benchmark report,
+the [technical report](TECHNICAL_REPORT.md); every measured number quoted here comes from
+[`history/docs/ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md) (stability and benchmark report,
 cited below as “report §n”),
-[`resultados/banco_a100/RESUMEN.md`](resultados/banco_a100/RESUMEN.md),
-[`resultados/banco_cpu/RESUMEN.md`](resultados/banco_cpu/RESUMEN.md) or the development reports in
-[`archive_v89/docs/`](archive_v89/docs/), and is cited where it appears.
+[`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
+[`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) or the development reports in
+[`history/docs/`](../history/docs/), and is cited where it appears.
 
 > Code identifiers are in Spanish (the author's language). Each one is glossed the first time it appears:
 > *pieza* = token, *casillero* = bucket, *reloj* = clock, *racha* = repetition streak, *vistos* = seen flags,
@@ -75,24 +75,28 @@ asrn/                         the production package (pip install .)
 └── nucleo.py                 the core (formerly asrn_v89.py): CapaASRN and its Triton kernels (incl. ESTABLE mode),
                               escaneo, BloqueLocal, ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir,
                               guardar/cargar, FSDP, compilar_partes, PasoGrafado, CLI (_principal)
-pruebas/                      test_nucleo.py (62 tests, incl. v85/v87 compatibility), test_estable.py (18 tests of the
-                              stable layer and the package API), verificar_gpu.py (7 GPU checks)
-experimentos/                 benchmark: banco_a100.ipynb, banco_asrn.py, banco_gpu.py, banco_modelos.py,
-                              modelos_oficiales.py (rivals), rivales_lineales.py, pruebas_gpu_a100.ipynb, fuentes/
-entrenar_100m/                ready-to-run kit to train a 103.5 M-parameter model on FineWeb (uses import asrn)
-resultados/                   banco_a100/ (A100 runs of 9 and 11 Oct 2026), banco_cpu/ (exact cost, CPU)
-articulo/                     LaTeX paper drafts (en, es)
-archive_v89/                  development history, not part of the release (see archive_v89/README.md)
+tests/                        test_nucleo.py (55 tests of the core), test_estable.py (18 tests of the stable layer and
+                              the package API), verificar_gpu.py (7 GPU checks)
+benchmarks/                   the 1.0 benchmark: banco_a100.ipynb (Colab A100), banco_asrn.py, banco_gpu.py,
+                              banco_modelos.py, modelos_oficiales.py (rivals), rivales_lineales.py,
+                              pruebas_gpu_a100.ipynb (v89 GPU checks), builders/ (generate the notebooks);
+                              experimento_citas.py (bounded-quotation experiment with the stable layer, CPU)
+results/                      banco_a100/ (A100 runs of 9 and 11 Oct 2026), banco_cpu/ (exact cost, CPU),
+                              citas/ (bounded-quotation experiment)
+examples/train_100m/          ready-to-run Colab kit to train a 103.5 M-parameter model on FineWeb (uses import asrn)
+docs/                         this document, TECHNICAL_REPORT.md, RELEASE_NOTES.md (each also in Spanish, *_es.md)
+paper/                        LaTeX paper drafts (en, es), figures, bibliography, Zenodo metadata
+history/                      development history of v85-v89, reference only, not part of the release
+                              (see history/README.md)
 ```
 
 **Layering.** `asrn/__init__.py` → `asrn/estable.py` → `asrn/nucleo.py`. The core never imports the stable module;
 the stable layer subclasses `CapaASRN` and reuses the core's kernels (`_CasillerosTriton`, `escaneo`). The CLI in
 `__main__.py` is the core's `_principal()` with `preparar=estable.convertir`, so `python -m asrn` trains the stable
-layer and `python -m asrn.nucleo` trains the unprotected one. Within the package, its tests and the 1.0 benchmark, the
-only code that reads `archive_v89/` is the compatibility suite in `pruebas/test_nucleo.py`, which loads
-`versiones_anteriores/asrn_v85.py` and `asrn_v87.py`. Outside them, the paper-figure script `articulo/hacer_figuras.py`
-reads the v89 GPU runs in `archive_v89/resultados/` and the layer diagram in `archive_v89/docs/`, and the older GPU
-notebook `experimentos/pruebas_gpu_a100.ipynb` runs `archive_v89/resultados/hacer_graficas.py`.
+layer and `python -m asrn.nucleo` trains the unprotected one. Nothing in the package, its tests or the 1.0 benchmark
+reads `history/`: it is reference material. Outside them, the paper-figure script `paper/hacer_figuras.py` reads the
+v89 GPU runs in `history/results/` and the layer diagram in `history/docs/`, and the older GPU notebook
+`benchmarks/pruebas_gpu_a100.ipynb` runs `history/results/hacer_graficas.py`.
 
 **Runtime dependencies.** Python ≥ 3.11, PyTorch ≥ 2.9, NumPy (`pyproject.toml`). Triton is optional: without it, or
 on CPU, every kernel has a PyTorch reference path that computes the same thing up to rounding. `torch.compile`
@@ -132,7 +136,7 @@ copied values depend only on tokens) and the **token ids**, which become exact s
 as a float, exact for V ≤ 2²⁴) for suffix matching and n-gram keys. In `ModeloASRN.forward`, the layer `j` runs after
 block `i` when `i % largo_cada == 0` and `i < n_capas − 1`; with 8 blocks that gives 4 ASRN layers, with 14 blocks 7.
 One ASRN layer every two blocks learned as well as one per block within the seed variation and trained 13–18% faster
-in development runs 4 and 5 ([whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md) §11–12), so it is the default.
+in development runs 4 and 5 ([whitepaper](../history/docs/ASRN_v89_Whitepaper.md) §11–12), so it is the default.
 
 ### 3.2 Inside one ASRN layer
 
@@ -204,7 +208,7 @@ flowchart TD
 ```
 
 Thick borders mark the two Triton kernels and the clock. The quantities in the diagram, as the code computes them
-(T = 8, b = 14, C = 32; the [technical report](ASRN_Technical_Report.md) derives and discusses them):
+(T = 8, b = 14, C = 32; the [technical report](TECHNICAL_REPORT.md) derives and discusses them):
 
 - **Clock** (per layer, from $\hat h_t=\mathrm{LN}(h_t)$):
 
@@ -280,7 +284,7 @@ For contrast, the core layer (`Protecciones.ninguna()`) computes u inside the sh
 two large numbers that cancel.
 
 Why each step exists — failures measured on the v89 core layer and absent in the stable layer (report §1.2 and §3;
-A100 figures from [`resultados/banco_a100/RESUMEN.md`](resultados/banco_a100/RESUMEN.md)):
+A100 figures from [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md)):
 
 | Step | Failure it removes | Measured |
 |---|---|---|
@@ -363,12 +367,11 @@ flowchart LR
     EST -->|"subclass of CapaASRN, reuses _CasillerosTriton and escaneo"| NUC
     NUC --> TORCH["PyTorch ≥ 2.9"]
     NUC -.->|"optional: GPU, or TRITON_INTERPRET=1"| TRI["Triton"]
-    TESTS["pruebas/"] --> NUC
+    TESTS["tests/"] --> NUC
     TESTS --> EST
-    TESTS -.->|"compatibility tests only"| OLD["archive_v89/versiones_anteriores<br/>asrn_v85.py, asrn_v87.py"]
-    BENCH["experimentos/"] --> NUC
+    BENCH["benchmarks/"] --> NUC
     BENCH --> EST
-    KIT["entrenar_100m/"] --> API
+    KIT["examples/train_100m/"] --> API
 ```
 
 **One construction (or load) and one forward/backward pass:**
@@ -426,7 +429,7 @@ never exists on one process).
 
 ## 4. Components
 
-d = 512 is used where a size is quoted. "Report" = [`ESTABILIDAD_Y_BANCO.md`](archive_v89/docs/ESTABILIDAD_Y_BANCO.md).
+d = 512 is used where a size is quoted. "Report" = [`ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md).
 
 | Component | File | Function / class | Shapes (in → out) | Notes |
 |---|---|---|---|---|
@@ -448,9 +451,9 @@ d = 512 is used where a size is quoted. "Report" = [`ESTABILIDAD_Y_BANCO.md`](ar
 | Training | `asrn/nucleo.py` | `entrenar`, `evaluar`, `crear_optimizador`, `tasa_aprendizaje` | — | NaN/inf steps skipped; Ctrl+C saves; exact resume, also between 1 GPU and FSDP |
 | Dynamic clipping | `asrn/estable.py` | `RecorteDinamico` | — | per group: threshold min(cap, μ + zσ) after 50 warm-up steps; tested in one process only, not with FSDP |
 | Scale-out | `asrn/nucleo.py` | `repartir_fsdp`, `materializar`, `inicializar`, `pesos_completos` | — | FSDP2 checked with 2 CPU processes (gloo) and NCCL on 1 GPU; several real GPUs not yet tested |
-| Speed options | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compile needs PyTorch ≥ 2.14; a CUDA Graph took one layer at 1,024 tokens from 11.4 to 1.6 ms in development ([RENDIMIENTO.md](archive_v89/docs/RENDIMIENTO.md) §5d) |
+| Speed options | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compile needs PyTorch ≥ 2.14; a CUDA Graph took one layer at 1,024 tokens from 11.4 to 1.6 ms in development ([RENDIMIENTO.md](../history/docs/RENDIMIENTO.md) §5d) |
 | Save and load | `asrn/nucleo.py` | `guardar`, `cargar`, `_cargar_pesos`, `_migrar_racha` | — | atomic write; safe load (`weights_only`); v83–v89 files load with the same numbers |
-| Tests | `pruebas/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 62 + 18 tests and 7 GPU checks |
+| Tests | `tests/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 55 + 18 tests and 7 GPU checks |
 
 **What the ablation shows, component by component.** The two branches of diagram 3.2 are two design
 responsibilities. The *where to copy* branch (learned hash tables, candidate windows, and scores with the exact suffix,
@@ -475,7 +478,7 @@ and when to stop. The A100 ablation (report §5.7, 3 seeds, copy and MQAR) reads
   its signals (`puerta_sin_senales`), 99.25% without the clock (`sin_reloj`) and 97.81% without Hawkes and the streak
   (`sin_hawkes_racha`).
 - **Regulation, validated in controlled open-ended generation.** In the controlled synthetic bounded-quotation
-  experiment ([whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md) §4, §6; d = 64, 2 seeds; the clock, Hawkes and the
+  experiment ([whitepaper](../history/docs/ASRN_v89_Whitepaper.md) §4, §6; d = 64, 2 seeds; the clock, Hawkes and the
   streak with a non-monotone response, introduced together in v86, evaluated jointly against v85, whose gate already
   read the seen flags and candidate signals), the gate learned from the language-modelling loss alone, without
   explicit supervision, to push copying when a quotation starts and to stop it past the data's maximum quotation
@@ -485,7 +488,7 @@ and when to stop. The A100 ablation (report §5.7, 3 seeds, copy and MQAR) reads
 
 The large-scale ablation of the regulation mechanisms on natural corpora with distractors and topic shifts, and the
 other next steps, are listed in the [release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11); the
-[technical report](ASRN_Technical_Report.md) audits each component.
+[technical report](TECHNICAL_REPORT.md) audits each component.
 
 ---
 
@@ -508,15 +511,16 @@ other next steps, are listed in the [release roadmap](RELEASE_NOTES.md#roadmap--
    generator: `w_reloj = 0` with `b_reloj = (log(e − 1), 0)` gives β = 1 (the clock counts tokens) and α = 1, and
    `gamma`, `u_hawkes` and `d_racha` are 0, so the time term, Hawkes and the streak do not reach the scores or the gate.
    The scoring and gating weights v85 already had (`W_q`, `w_sufijo`, `g_conf`, `w_vistos`) also start at 0. At
-   initialization the layer computes the v85 function, and the same seed gives the same weights (`test_igual_que_v85_ida_y_vuelta`, `test_misma_semilla_mismo_arranque_que_v85`). The
-   ablation variants that freeze one of these parts therefore compute the same as the base at step 0.
+   initialization the layer computes the v85 function, and the same seed gives the same weights (checked against v85
+   during development; the 1.0 tests no longer include v85). The ablation variants that freeze one of these parts
+   therefore compute the same as the base at step 0.
 4. **Checkpoint compatibility.** `CapaASRNEstable` keeps the parameter names of `CapaASRN`, so files cross both ways;
    group A changes only rounding, and `Protecciones.ninguna()` is bit-identical to the core
    (`test_sin_protecciones_igual_que_v89_bit_a_bit`, `test_grupo_A_igual_que_v89_salvo_redondeo`). `cargar()` reads
    files from v83 to v89: parameters missing in older files keep their neutral values, and v86's per-node streak
-   response is converted exactly to increments (`test_carga_archivos_de_v87_con_los_mismos_numeros`,
-   `test_migrar_racha_de_archivos_viejos_es_exacta`). Training files also carry the AdamW state (by parameter name when
-   sharded), converted in both directions, so a run can resume from one GPU to FSDP and back.
+   response is converted exactly to increments (`test_migrar_racha_de_archivos_viejos_es_exacta`). Training files also
+   carry the AdamW state (by parameter name when sharded), converted in both directions, so a run can resume from one
+   GPU to FSDP and back.
 5. **Precision contract.** Weights stay in fp32 (a 16-bit model is rejected with an explanation); bf16/fp16 are used
    only through autocast. Signatures, n-gram keys and the clock are exact or fp64, LayerNorm and the gate logit are
    fp32, and softmax statistics are fp32 in the kernel.
@@ -542,19 +546,19 @@ other next steps, are listed in the [release roadmap](RELEASE_NOTES.md#roadmap--
   positions per parameter, far from convergence); configurations from `1b` up have never been trained.
 
 O(1)-time generation, the kernel proposals, a Triton kernel for logsumexp table mixing and the first 100 M-parameter
-run with `entrenar_100m/` are on the [release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11).
+run with `examples/train_100m/` are on the [release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11).
 
 ---
 
 ## 7. Sources
 
-- [`archive_v89/docs/ESTABILIDAD_Y_BANCO.md`](archive_v89/docs/ESTABILIDAD_Y_BANCO.md) — kernel analysis, protections,
-  benchmark and ablation (paths inside it use the pre-1.0 layout; see [`archive_v89/README.md`](archive_v89/README.md)).
-- [`resultados/banco_a100/RESUMEN.md`](resultados/banco_a100/RESUMEN.md),
-  [`resultados/banco_cpu/RESUMEN.md`](resultados/banco_cpu/RESUMEN.md) and their `resultados.json`.
-- [`archive_v89/docs/ASRN_v89_Whitepaper.md`](archive_v89/docs/ASRN_v89_Whitepaper.md) — v86–v89 history, quotation
+- [`history/docs/ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md) — kernel analysis, protections,
+  benchmark and ablation (paths inside it use the pre-1.0 layout; see [`history/README.md`](../history/README.md)).
+- [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
+  [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) and their `resultados.json`.
+- [`history/docs/ASRN_v89_Whitepaper.md`](../history/docs/ASRN_v89_Whitepaper.md) — v86–v89 history, quotation
   experiment, configuration and FSDP.
-- [`archive_v89/docs/RENDIMIENTO.md`](archive_v89/docs/RENDIMIENTO.md) — kernel and speed history.
-- [`archive_v89/docs/ARQUITECTURA.md`](archive_v89/docs/ARQUITECTURA.md) — the earlier architecture notes, with the
+- [`history/docs/RENDIMIENTO.md`](../history/docs/RENDIMIENTO.md) — kernel and speed history.
+- [`history/docs/ARQUITECTURA.md`](../history/docs/ARQUITECTURA.md) — the earlier architecture notes, with the
   formulas in Spanish.
-- The code in [`asrn/`](asrn/): every formula and shape above was taken from it.
+- The code in [`asrn/`](../asrn/): every formula and shape above was taken from it.

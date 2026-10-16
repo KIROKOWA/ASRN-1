@@ -2,13 +2,13 @@
 
 Este documento explica por qué la capa ASRN entrena más lento que la atención de un Transformer, qué se arregló ya y
 cuál es el plan para el primer kernel propio. Todos los números se pueden reproducir: los de la A100 con
-`experimentos/medir_velocidad_v89.py` (o el cuaderno `experimentos/medir_velocidad_a100.ipynb`); los conteos de bytes,
+`history/experiments/medir_velocidad_v89.py` (o el cuaderno `history/experiments/medir_velocidad_a100.ipynb`); los conteos de bytes,
 contando cada operación de PyTorch de una ida y vuelta. Las secciones van en el orden en que se hizo el trabajo; el
 resultado de todo junto está aquí abajo y en la sección 6.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../resultados/graficas/historia_velocidad_oscuro.svg">
-  <img alt="Piezas por segundo del modelo de 50 millones con textos de 1 024: de 45 mil al principio a 214.5 mil con una capa ASRN cada dos bloques y compilado; el Transformer compilado llega a 271.6 mil" src="../resultados/graficas/historia_velocidad_claro.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="../results/graficas/historia_velocidad_oscuro.svg">
+  <img alt="Piezas por segundo del modelo de 50 millones con textos de 1 024: de 45 mil al principio a 214.5 mil con una capa ASRN cada dos bloques y compilado; el Transformer compilado llega a 271.6 mil" src="../results/graficas/historia_velocidad_claro.svg">
 </picture>
 
 **Palabras que se usan:**
@@ -23,7 +23,7 @@ resultado de todo junto está aquí abajo y en la sección 6.
 
 ## 1. Lo medido en la A100
 
-De la primera corrida en una A100 de 40 GB (`resultados/corrida_1/`), antes de cualquier arreglo:
+De la primera corrida en una A100 de 40 GB (`history/results/corrida_1/`), antes de cualquier arreglo:
 
 | | ASRN | Transformer (FlashAttention) |
 |---|---|---|
@@ -189,7 +189,7 @@ sumas atómicas no siguen siempre el mismo orden, así que dos corridas iguales 
 | Modelo de 50 M, 4 096 × 8 | 43 755 piezas/s | 87 701 (2.00×) | 184 380 |
 | Modelo de 50 M, 16 384 × 2 | 44 386 piezas/s | 89 402 (2.01×) | 128 774 |
 
-(Los números del Transformer son de la corrida de `resultados/`, en la misma clase de GPU.)
+(Los números del Transformer son de la corrida de `history/results/`, en la misma clase de GPU.)
 
 - La capa ya es más rápida que FlashAttention desde unas 40 mil piezas (antes, desde unas 100 mil), y 7 veces más
   rápida con 262 144.
@@ -214,7 +214,7 @@ de derecha a izquierda y además escribe dL/da_i = l_i S_{i−1}. De ~290 operac
 - La prueba `test_escaneo_triton_igual_que_pytorch` corre el mismo kernel en CPU con el intérprete de Triton
   (`TRITON_INTERPRET=1`): ida y vuelta, con varios bloques y acarreo.
 
-**Medido** en la corrida completa del cuaderno en una A100 de 80 GB (`resultados/corrida_2/`), con todo lo de
+**Medido** en la corrida completa del cuaderno en una A100 de 80 GB (`history/results/corrida_2/`), con todo lo de
 arriba:
 
 | Modelo de 50 M | Primera corrida | Ahora | Transformer (misma GPU) |
@@ -390,7 +390,7 @@ modelo de 50 M con 1 024 × 32 piezas:
 ## 5f. Una capa ASRN cada dos bloques (`largo_cada=2`)
 
 Cuarta corrida completa de `pruebas_gpu_a100.ipynb` (A100 de 40 GB, PyTorch 2.11 sin compilar, bf16,
-`resultados/corrida_4/`). "ASRN cada 2" tiene casi los mismos parámetros que ASRN normal, pero más bloques locales
+`history/results/corrida_4/`). "ASRN cada 2" tiene casi los mismos parámetros que ASRN normal, pero más bloques locales
 y la mitad de capas ASRN (modelo de 50 M: 10 bloques y 5 capas ASRN contra 9 y 8). Mismas tasas, semillas y datos.
 
 **Velocidad del modelo de 50 M** (piezas por segundo, misma GPU):
@@ -509,7 +509,7 @@ conversiones, así que ahí la ganancia será menor que sin compilar.
 
 ## 5i. Mejorar los bloques locales (calidad, no velocidad)
 
-Contra Mamba-2 y RWKV-7 (`resultados/corrida_5/`), RWKV-7 predice mejor WikiText (47.9 contra 56.5). La capa
+Contra Mamba-2 y RWKV-7 (`history/results/corrida_5/`), RWKV-7 predice mejor WikiText (47.9 contra 56.5). La capa
 ASRN copia como ningún otro modelo; lo débil está en los bloques locales que van entre capas ASRN. En el modelo de
 44 M, cada bloque tiene 2.1 M de parámetros y **la mitad es una convolución densa (d × d × 4) que solo ve 4 piezas**;
 la capa densa tiene un ancho interno de 2d (el Transformer y RWKV usan 4d).
@@ -529,7 +529,7 @@ Variantes en `BloqueLocal` (la receta final no cambia), cada una con **los mismo
 Se miden con `pruebas_gpu_a100.ipynb` y `BLOQUES = True` (unos 40 minutos): velocidad, copia y WikiText con una
 semilla y la tasa de ASRN (3e-3). La que gane se confirma con 3 semillas.
 
-**Primera medición** (`resultados/bloques_1/`, A100 de 80 GB, PyTorch 2.11, una semilla, tasa 3e-3):
+**Primera medición** (`history/results/bloques_1/`, A100 de 80 GB, PyTorch 2.11, una semilla, tasa 3e-3):
 
 | Variante | WikiText 1 024 | WikiText 4 096 | Copia 1 024 / 4 096 / 16 384 | Piezas/s (50 M, 1 024) |
 |---|---|---|---|---|
@@ -562,7 +562,7 @@ larga; el cuaderno grande con `BLOQUES = True` compara ASRN con memoria de 1 024
 | 1c (hecho) | Kernel Triton del escaneo (sección 5b): ~290 operaciones → ~6 | Modelo 1.8–2.3× más rápido que al inicio; empata al Transformer con 32 mil piezas |
 | 2 y 3 (hecho) | Kernels Triton de la **ida** y la **vuelta** de la atención por casilleros (sección 5c) | Modelo 3× más rápido que al principio; más rápido que el Transformer con 32 mil piezas |
 | 3b (hecho) | Vuelta sin atómicas | Modelo ~146 mil piezas/s; más rápido que el Transformer desde 16 mil piezas |
-| — | Corrida completa del cuaderno con todo (`resultados/corrida_3/`) | Aprende igual (WikiText 57.0 contra 63.4); ~162 mil piezas/s; WikiText en 4.0 minutos (antes 12.7) |
+| — | Corrida completa del cuaderno con todo (`history/results/corrida_3/`) | Aprende igual (WikiText 57.0 contra 63.4); ~162 mil piezas/s; WikiText en 4.0 minutos (antes 12.7) |
 | 4 (hecho) | CUDA Graphs: el paso entero grabado (`PasoGrafado`, sección 5d) | Capa sola 7× con textos cortos; en entrenamiento no alcanza (la GPU ya está 95–98% ocupada) |
 | 5 (hecho) | `torch.compile` por partes (`compilar_partes`, sección 5e) | ASRN +26% (~183 mil piezas/s); el Transformer compilado también gana 31%: con 1 024 piezas sigue 1.45× más rápido |
 | 6 (hecho) | Diseño sin código nuevo: una capa ASRN cada dos bloques (`largo_cada=2`), con los mismos parámetros (sección 5f) | Misma calidad (WikiText 57.06 contra 56.97; copia igual) y 16–18% más rápido: ~171 mil piezas/s sin compilar. **Por omisión desde octubre de 2026** |
@@ -570,4 +570,4 @@ larga; el cuaderno grande con `BLOQUES = True` compara ASRN con memoria de 1 024
 | 7 (hecho) | Cada tabla copia solo su parte del vector (`partir_valores`, sección 5g) | +2% (218 788 piezas/s con 1 024): no vale cambiar el modelo; se quitó del código |
 | 8 (hecho en CPU) | Menos conversiones de tipo (sección 5h) | −43% de números convertidos por capa (contado en CPU); velocidad en GPU: `medir_velocidad_a100.ipynb` |
 | 9 (en curso) | Bloques locales mejores (sección 5i) | Memoria: −5.7% de perplejidad pero rompe la copia larga. Siguiente: `memoria_max` 128 y 32 (`pruebas_gpu_a100.ipynb` con `BLOQUES = True`) |
-| 10 | Un modelo de 100 millones con FineWeb (`entrenar_100m/`) | Curvas de pérdida, perplejidad con 1 024 y 4 096 piezas y texto de ejemplo |
+| 10 | Un modelo de 100 millones con FineWeb (`examples/train_100m/`) | Curvas de pérdida, perplejidad con 1 024 y 4 096 piezas y texto de ejemplo |

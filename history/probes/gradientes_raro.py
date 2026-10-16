@@ -1,3 +1,16 @@
+# Copyright 2026 Alexis Calvario
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 """Sonda 3: como crecen con el largo (a igual numero de piezas por paso) los gradientes de cada grupo de parametros
 y las senales que entran a la puerta ('mejor', log1p(hawkes), racha). Modelo chico con los parametros nuevos fuera de
 su valor neutro (como despues de entrenar): gamma > 0, reloj con pesos."""

@@ -1,6 +1,20 @@
+# Copyright 2026 Alexis Calvario
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 """Mamba-2 y RWKV-7: dos modelos de lenguaje que, como ASRN, cuestan lo mismo por pieza sin importar el largo del texto.
 
-Sirven de rivales en las pruebas (banco_a100.ipynb cuando falta el original, pruebas_gpu_a100.ipynb y archive_v89/experimentos/medir_velocidad_v89.py), con el mismo esqueleto que el
+Sirven de rivales en las pruebas (benchmarks/banco_a100.ipynb cuando falta el original,
+benchmarks/pruebas_gpu_a100.ipynb y history/experiments/medir_velocidad_v89.py), con el mismo esqueleto que el
 Transformer de referencia: vocabulario atado a la salida, pre-norma, residual. Lo caro de cada uno (la recurrencia
 lineal) corre con los kernels Triton de flash-linear-attention (`pip install flash-linear-attention`) cuando hay GPU;
 todo lo demas es PyTorch normal. Sin GPU (o sin la libreria) la recurrencia se hace paso a paso en PyTorch: mismas
@@ -19,6 +33,13 @@ g, 'v first' entre capas, GroupNorm por cabeza y la correccion r.k. El nucleo es
 
 Son reimplementaciones para comparar en igualdad de condiciones (mismo optimizador, mismos datos, mismo tamano), no
 los modelos oficiales entrenados.
+
+Proyectos de origen (este archivo sigue su diseno; los nucleos se importan de flash-linear-attention, no se copian):
+  - mamba_ssm (state-spaces/mamba, Tri Dao y Albert Gu), Mamba2Simple: licencia Apache-2.0
+  - flash-linear-attention (fla-org/flash-linear-attention, Songlin Yang, Yu Zhang y Zhiyuan Li), RWKV7Attention,
+    chunk_simple_gla y chunk_rwkv7: licencia MIT
+  - BlinkDL/RWKV-LM (Bo Peng), RWKV-7 x070: licencia Apache-2.0
+Los derechos de esos proyectos son de sus autores; sus licencias se aplican a su codigo.
 """
 import math
 

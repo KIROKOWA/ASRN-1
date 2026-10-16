@@ -1,3 +1,16 @@
+# Copyright 2026 Alexis Calvario
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 """Sonda 1: la mascara de v89 es -1e9 (no -inf). Si todos los puntajes validos de una pregunta quedan por debajo de
 -1e9 (nucleo de tiempo enorme), el softmax manda la masa a llaves NO validas: la propia pregunta (que copia E_{t+1})
 y posiciones posteriores. Se mide si cambiar el futuro cambia el pasado."""

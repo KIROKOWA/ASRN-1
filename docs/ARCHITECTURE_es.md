@@ -1,17 +1,17 @@
 # ASRN 1.0 — Arquitectura
 
-[English version](ARCHITECTURE.md) · [README](README.es.md) · [Notas de la versión](RELEASE_NOTES_es.md) ·
-[Reporte técnico](ASRN_Technical_Report_es.md) · Autor: Alexis Calvario · Licencia: Apache 2.0
+[English version](ARCHITECTURE.md) · [README](../README.es.md) · [Notas de la versión](RELEASE_NOTES_es.md) ·
+[Reporte técnico](TECHNICAL_REPORT_es.md) · Autor: Alexis Calvario · Licencia: Apache 2.0
 
 Este documento describe cómo está construida la **versión 1.0** de ASRN (Adaptive Sparse Recurrence Network): la
 organización del paquete, el flujo de datos por el modelo y por una capa ASRN, el reloj de tiempo propio, los caminos de
 entrenamiento y de escritura, y cómo se llaman los módulos entre sí al correr. Las ecuaciones, el análisis de
-estabilidad y la ablación están en el [reporte técnico](ASRN_Technical_Report_es.md); cada cifra medida que
-aparece aquí sale de [`archive_v89/docs/ESTABILIDAD_Y_BANCO.md`](archive_v89/docs/ESTABILIDAD_Y_BANCO.md) (informe de
+estabilidad y la ablación están en el [reporte técnico](TECHNICAL_REPORT_es.md); cada cifra medida que
+aparece aquí sale de [`history/docs/ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md) (informe de
 estabilidad y banco de pruebas, que abajo se cita como «informe §n»),
-[`resultados/banco_a100/RESUMEN.md`](resultados/banco_a100/RESUMEN.md),
-[`resultados/banco_cpu/RESUMEN.md`](resultados/banco_cpu/RESUMEN.md) o de los informes de desarrollo de
-[`archive_v89/docs/`](archive_v89/docs/), y se cita donde aparece.
+[`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
+[`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) o de los informes de desarrollo de
+[`history/docs/`](../history/docs/), y se cita donde aparece.
 
 > Los nombres del código están en español. Glosario para quien lea también la versión en inglés: *pieza* = token,
 > *casillero* = bucket, *reloj* = clock, *racha* = repetition streak, *vistos* = seen flags, *puerta* = gate,
@@ -74,26 +74,31 @@ asrn/                         el paquete de producción (pip install .)
 └── nucleo.py                 el núcleo (antes asrn_v89.py): CapaASRN y sus kernels Triton (con el modo ESTABLE),
                               escaneo, BloqueLocal, ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir,
                               guardar/cargar, FSDP, compilar_partes, PasoGrafado, línea de comandos (_principal)
-pruebas/                      test_nucleo.py (62 pruebas, con la compatibilidad con v85/v87), test_estable.py (18 pruebas
-                              de la capa estable y de la API del paquete), verificar_gpu.py (7 comprobaciones en GPU)
-experimentos/                 banco de pruebas: banco_a100.ipynb, banco_asrn.py, banco_gpu.py, banco_modelos.py,
-                              modelos_oficiales.py (rivales), rivales_lineales.py, pruebas_gpu_a100.ipynb, fuentes/
-entrenar_100m/                kit listo para correr que entrena un modelo de 103.5 M de parámetros con FineWeb (usa
-                              import asrn)
-resultados/                   banco_a100/ (corridas en A100 del 9 y el 11 de octubre de 2026), banco_cpu/ (costo exacto)
-articulo/                     borradores del artículo en LaTeX (en, es)
-archive_v89/                  historial de desarrollo, fuera del lanzamiento (ver archive_v89/README.md)
+tests/                        test_nucleo.py (55 pruebas del núcleo), test_estable.py (18 pruebas de la capa estable
+                              y de la API del paquete), verificar_gpu.py (7 comprobaciones en GPU)
+benchmarks/                   el banco de 1.0: banco_a100.ipynb (A100 en Colab), banco_asrn.py, banco_gpu.py,
+                              banco_modelos.py, modelos_oficiales.py (rivales), rivales_lineales.py,
+                              pruebas_gpu_a100.ipynb (comprobaciones en GPU de v89), builders/ (arman los cuadernos);
+                              experimento_citas.py (experimento de citas acotadas con la capa estable, en CPU)
+results/                      banco_a100/ (corridas en A100 del 9 y el 11 de octubre de 2026), banco_cpu/ (costo
+                              exacto), citas/ (experimento de citas acotadas)
+examples/train_100m/          kit de Colab listo para correr que entrena un modelo de 103.5 M de parámetros con
+                              FineWeb (usa import asrn)
+docs/                         este documento, TECHNICAL_REPORT.md, RELEASE_NOTES.md (cada uno también en español,
+                              *_es.md)
+paper/                        borradores del artículo en LaTeX (en, es), figuras, bibliografía, metadatos de Zenodo
+history/                      historial de desarrollo de v85-v89, solo de referencia, fuera del lanzamiento
+                              (ver history/README.md)
 ```
 
 **Capas del código.** `asrn/__init__.py` → `asrn/estable.py` → `asrn/nucleo.py`. El núcleo nunca importa el módulo
 estable; la capa estable hereda de `CapaASRN` y reutiliza los kernels del núcleo (`_CasillerosTriton`, `escaneo`). La
 línea de comandos de `__main__.py` es `_principal()` del núcleo con `preparar=estable.convertir`, así que
-`python -m asrn` entrena la capa estable y `python -m asrn.nucleo` la capa sin protecciones. Dentro del paquete, sus
-pruebas y el banco de 1.0, el único código que lee `archive_v89/` es la batería de compatibilidad de
-`pruebas/test_nucleo.py`, que carga `versiones_anteriores/asrn_v85.py` y `asrn_v87.py`. Fuera de eso, el programa de
-las figuras del artículo, `articulo/hacer_figuras.py`, lee las corridas en GPU de v89 de `archive_v89/resultados/` y el
-diagrama de la capa de `archive_v89/docs/`, y el cuaderno anterior para GPU, `experimentos/pruebas_gpu_a100.ipynb`,
-corre `archive_v89/resultados/hacer_graficas.py`.
+`python -m asrn` entrena la capa estable y `python -m asrn.nucleo` la capa sin protecciones. Nada del paquete, de sus
+pruebas ni del banco de 1.0 lee `history/`: es material de referencia. Fuera de eso, el programa de las figuras del
+artículo, `paper/hacer_figuras.py`, lee las corridas en GPU de v89 de `history/results/` y el diagrama de la capa de
+`history/docs/`, y el cuaderno anterior para GPU, `benchmarks/pruebas_gpu_a100.ipynb`, corre
+`history/results/hacer_graficas.py`.
 
 **Dependencias.** Python ≥ 3.11, PyTorch ≥ 2.9, NumPy (`pyproject.toml`). Triton es opcional: sin él, o en CPU, cada
 kernel tiene un camino de referencia en PyTorch que calcula lo mismo salvo el redondeo. `torch.compile`
@@ -134,7 +139,7 @@ número como float, exacto con V ≤ 2²⁴) para el sufijo exacto y las claves 
 capa `j` corre después del bloque `i` cuando `i % largo_cada == 0` e `i < n_capas − 1`; con 8 bloques salen 4 capas
 ASRN y con 14 bloques, 7. Una capa ASRN cada dos bloques aprendió igual que una por bloque dentro de la variación entre
 semillas y entrenó 13–18% más rápido en las corridas de desarrollo 4 y 5
-([whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md) §11–12); por eso es la de omisión.
+([whitepaper](../history/docs/ASRN_v89_Whitepaper.md) §11–12); por eso es la de omisión.
 
 ### 3.2 Dentro de una capa ASRN
 
@@ -206,7 +211,7 @@ flowchart TD
 ```
 
 Los bordes gruesos marcan los dos kernels Triton y el reloj. Las cantidades del diagrama, tal como las calcula el
-código (T = 8, b = 14, C = 32; el [reporte técnico](ASRN_Technical_Report_es.md) las deriva y las discute):
+código (T = 8, b = 14, C = 32; el [reporte técnico](TECHNICAL_REPORT_es.md) las deriva y las discute):
 
 - **Reloj** (por capa, desde $\hat h_t=\mathrm{LN}(h_t)$):
 
@@ -284,7 +289,7 @@ bits con autocast (y en TF32 si está permitido), acumula B en fp32 y arma el t�
 $(\log\alpha_s+rB_s)-rB_t$ con $r=\gamma_\tau/C$: dos números grandes que se cancelan.
 
 Por qué existe cada paso: fallas medidas en la capa del núcleo de v89 que no aparecen en la capa estable (informe §1.2
-y §3; las cifras de la A100 están en [`resultados/banco_a100/RESUMEN.md`](resultados/banco_a100/RESUMEN.md)):
+y §3; las cifras de la A100 están en [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md)):
 
 | Paso | Falla que elimina | Medido |
 |---|---|---|
@@ -367,12 +372,11 @@ flowchart LR
     EST -->|"hereda de CapaASRN, reutiliza _CasillerosTriton y escaneo"| NUC
     NUC --> TORCH["PyTorch ≥ 2.9"]
     NUC -.->|"opcional: GPU, o TRITON_INTERPRET=1"| TRI["Triton"]
-    TESTS["pruebas/"] --> NUC
+    TESTS["tests/"] --> NUC
     TESTS --> EST
-    TESTS -.->|"solo las pruebas de compatibilidad"| OLD["archive_v89/versiones_anteriores<br/>asrn_v85.py, asrn_v87.py"]
-    BENCH["experimentos/"] --> NUC
+    BENCH["benchmarks/"] --> NUC
     BENCH --> EST
-    KIT["entrenar_100m/"] --> API
+    KIT["examples/train_100m/"] --> API
 ```
 
 **Armar (o cargar) un modelo y una pasada de ida y vuelta:**
@@ -430,7 +434,7 @@ modelo entero nunca existe en un solo proceso).
 
 ## 4. Componentes
 
-Donde se da un tamaño, es con d = 512. "Informe" = [`ESTABILIDAD_Y_BANCO.md`](archive_v89/docs/ESTABILIDAD_Y_BANCO.md).
+Donde se da un tamaño, es con d = 512. "Informe" = [`ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md).
 
 | Componente | Archivo | Función / clase | Formas (entrada → salida) | Notas |
 |---|---|---|---|---|
@@ -452,9 +456,9 @@ Donde se da un tamaño, es con d = 512. "Informe" = [`ESTABILIDAD_Y_BANCO.md`](a
 | Entrenamiento | `asrn/nucleo.py` | `entrenar`, `evaluar`, `crear_optimizador`, `tasa_aprendizaje` | — | se saltan los pasos con NaN/inf; Ctrl+C guarda; reanudar exacto, también entre 1 GPU y FSDP |
 | Recorte dinámico | `asrn/estable.py` | `RecorteDinamico` | — | por grupo: umbral min(tope, μ + zσ) después de 50 pasos de calentamiento; probado en un solo proceso, todavía no con FSDP |
 | Escalar | `asrn/nucleo.py` | `repartir_fsdp`, `materializar`, `inicializar`, `pesos_completos` | — | FSDP2 comprobado con 2 procesos en CPU (gloo) y NCCL con 1 GPU; varias GPU de verdad, sin probar |
-| Velocidad | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compilar necesita PyTorch ≥ 2.14; un CUDA Graph bajó una capa con 1 024 piezas de 11.4 a 1.6 ms en el desarrollo ([RENDIMIENTO.md](archive_v89/docs/RENDIMIENTO.md) §5d) |
+| Velocidad | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compilar necesita PyTorch ≥ 2.14; un CUDA Graph bajó una capa con 1 024 piezas de 11.4 a 1.6 ms en el desarrollo ([RENDIMIENTO.md](../history/docs/RENDIMIENTO.md) §5d) |
 | Guardar y cargar | `asrn/nucleo.py` | `guardar`, `cargar`, `_cargar_pesos`, `_migrar_racha` | — | escritura atómica; carga segura (`weights_only`); los archivos de v83 a v89 cargan con los mismos números |
-| Pruebas | `pruebas/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 62 + 18 pruebas y 7 comprobaciones en GPU |
+| Pruebas | `tests/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 55 + 18 pruebas y 7 comprobaciones en GPU |
 
 **Lo que muestra la ablación, componente por componente.** Las dos ramas del diagrama 3.2 son dos responsabilidades
 de diseño. La rama *dónde copiar* (tablas de hash aprendidas, ventanas de candidatos y puntajes con el sufijo exacto, la
@@ -479,7 +483,7 @@ cuándo parar. La ablación en la A100 (informe §5.7, 3 semillas, copia y MQAR)
   MQAR con 4× los pares son 98.51% la base, 98.88% sin la puerta (`sin_puerta`), 98.49% sin sus señales
   (`puerta_sin_senales`), 99.25% sin el reloj (`sin_reloj`) y 97.81% sin Hawkes ni la racha (`sin_hawkes_racha`).
 - **Regulación: validada al escribir libremente, en condiciones controladas.** En el experimento sintético controlado
-  de citas de largo acotado ([whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md) §4, §6; d = 64, 2 semillas; el
+  de citas de largo acotado ([whitepaper](../history/docs/ASRN_v89_Whitepaper.md) §4, §6; d = 64, 2 semillas; el
   reloj, Hawkes y la racha con una respuesta no monótona, que llegaron juntos en v86, evaluados en conjunto frente a
   v85, cuya puerta ya leía los vistos y las señales de los candidatos), la puerta aprendió solo con la pérdida del
   modelo de lenguaje, sin supervisión explícita, a empujar la copia cuando empieza una cita y a cortarla pasado el
@@ -490,7 +494,7 @@ cuándo parar. La ablación en la A100 (informe §5.7, 3 semillas, copia y MQAR)
 
 La ablación a gran escala de los mecanismos de regulación en corpus naturales con distractores y cambios de tema, y los
 demás pasos siguientes, están en la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11);
-el [reporte técnico](ASRN_Technical_Report_es.md) revisa cada componente.
+el [reporte técnico](TECHNICAL_REPORT_es.md) revisa cada componente.
 
 ---
 
@@ -515,15 +519,15 @@ el [reporte técnico](ASRN_Technical_Report_es.md) revisa cada componente.
    `w_reloj = 0` con `b_reloj = (log(e − 1), 0)` da β = 1 (el reloj cuenta piezas) y α = 1, y `gamma`, `u_hawkes` y
    `d_racha` valen 0, así que el término de tiempo, Hawkes y la racha no llegan a los puntajes ni a la puerta. Los pesos
    de puntaje y de puerta que v85 ya tenía (`W_q`, `w_sufijo`, `g_conf`, `w_vistos`) también arrancan en 0. Al empezar,
-   la capa calcula la función de v85 y la misma semilla da los mismos pesos (`test_igual_que_v85_ida_y_vuelta`,
-   `test_misma_semilla_mismo_arranque_que_v85`). Por eso las variantes de la ablación que congelan una de estas partes
-   calculan lo mismo que la base en el paso 0.
+   la capa calcula la función de v85 y la misma semilla da los mismos pesos (se comprobó contra v85 durante el
+   desarrollo; las pruebas de 1.0 ya no incluyen v85). Por eso las variantes de la ablación que congelan una de estas
+   partes calculan lo mismo que la base en el paso 0.
 4. **Compatibilidad de los archivos.** `CapaASRNEstable` conserva los nombres de los parámetros de `CapaASRN`, así que
    los archivos cruzan en los dos sentidos; el grupo A solo cambia el redondeo, y `Protecciones.ninguna()` es bit a bit
    el núcleo (`test_sin_protecciones_igual_que_v89_bit_a_bit`, `test_grupo_A_igual_que_v89_salvo_redondeo`). `cargar()`
    lee archivos de v83 a v89: los parámetros que les faltan a los archivos viejos quedan en su valor neutro, y la
    respuesta a la racha por nodos de v86 se convierte exacta a incrementos
-   (`test_carga_archivos_de_v87_con_los_mismos_numeros`, `test_migrar_racha_de_archivos_viejos_es_exacta`). Los archivos
+   (`test_migrar_racha_de_archivos_viejos_es_exacta`). Los archivos
    de entrenamiento traen además el estado de AdamW (por nombre de parámetro cuando está repartido), que se convierte en
    los dos sentidos: un entrenamiento puede seguir de una GPU a FSDP y al revés.
 5. **Contrato de precisión.** Los pesos quedan en fp32 (un modelo en 16 bits se rechaza explicando qué hacer); bf16 y
@@ -553,21 +557,21 @@ el [reporte técnico](ASRN_Technical_Report_es.md) revisa cada componente.
   nunca se entrenaron.
 
 La escritura en tiempo O(1), las propuestas de kernel, un kernel Triton para la mezcla de tablas por logsumexp y la
-primera corrida de 100 M de parámetros con `entrenar_100m/` están en la
+primera corrida de 100 M de parámetros con `examples/train_100m/` están en la
 [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11).
 
 ---
 
 ## 7. Fuentes
 
-- [`archive_v89/docs/ESTABILIDAD_Y_BANCO.md`](archive_v89/docs/ESTABILIDAD_Y_BANCO.md): análisis del kernel,
+- [`history/docs/ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md): análisis del kernel,
   protecciones, banco de pruebas y ablación (sus rutas son las de antes de 1.0; ver
-  [`archive_v89/README.md`](archive_v89/README.md)).
-- [`resultados/banco_a100/RESUMEN.md`](resultados/banco_a100/RESUMEN.md),
-  [`resultados/banco_cpu/RESUMEN.md`](resultados/banco_cpu/RESUMEN.md) y sus `resultados.json`.
-- [`archive_v89/docs/ASRN_v89_Whitepaper.md`](archive_v89/docs/ASRN_v89_Whitepaper.md): historia de v86 a v89,
+  [`history/README.md`](../history/README.md)).
+- [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
+  [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) y sus `resultados.json`.
+- [`history/docs/ASRN_v89_Whitepaper.md`](../history/docs/ASRN_v89_Whitepaper.md): historia de v86 a v89,
   experimento de citas, configuración y FSDP.
-- [`archive_v89/docs/RENDIMIENTO.md`](archive_v89/docs/RENDIMIENTO.md): historia del kernel y de la velocidad.
-- [`archive_v89/docs/ARQUITECTURA.md`](archive_v89/docs/ARQUITECTURA.md): las notas de arquitectura anteriores, con las
+- [`history/docs/RENDIMIENTO.md`](../history/docs/RENDIMIENTO.md): historia del kernel y de la velocidad.
+- [`history/docs/ARQUITECTURA.md`](../history/docs/ARQUITECTURA.md): las notas de arquitectura anteriores, con las
   fórmulas.
-- El código de [`asrn/`](asrn/): cada fórmula y cada forma de arriba salen de él.
+- El código de [`asrn/`](../asrn/): cada fórmula y cada forma de arriba salen de él.

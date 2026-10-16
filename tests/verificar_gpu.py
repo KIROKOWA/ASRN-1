@@ -12,9 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Verificacion de ASRN 1.0 (v89) en GPU (por ejemplo, Google Colab). Correr con:
-    python pruebas/verificar_gpu.py [--rapido] [--json resultados.json]
+    python tests/verificar_gpu.py [--rapido] [--json resultados.json]
 
-Lo que las pruebas en CPU (pruebas/test_nucleo.py) no pueden comprobar:
+Lo que las pruebas en CPU (tests/test_nucleo.py y tests/test_estable.py) no pueden comprobar:
   1. bf16 en GPU: entrena una talla real ('30m') unos pasos sin NaN y la perdida baja
   2. checkpoint 'no' / 'asrn' / 'todo': misma perdida y memoria pico de GPU medida de verdad (largo 2048)
   3. FSDP con NCCL (el backend de GPU) en 1 proceso: repartido = sin repartir, entrena, guarda y carga

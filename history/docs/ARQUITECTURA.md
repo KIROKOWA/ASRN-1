@@ -32,7 +32,7 @@ h \leftarrow h + W_2\,\mathrm{GELU}\big(W_1\,\mathrm{LN}_2(h)\big)
 Con `mezcla='memoria'` (opción, no la receta) la convolución es por canal y se le suma una memoria con olvido por
 canal, $m_t = f_t\,m_{t-1} + (1-f_t)\,u_t$ con $f_t < 1 - 1/\text{memoria\_max}$, calculada con el mismo escaneo de la
 capa ASRN. Mejora la perplejidad pero rompe la copia con textos más largos
-([resultados/bloques_1](../resultados/LEEME.md)), así que la convolución sigue por omisión.
+([history/results/bloques_1](../results/README.md)), así que la convolución sigue por omisión.
 
 **Salida** (la misma matriz del vocabulario, sin tabla de posiciones):
 

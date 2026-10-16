@@ -2,3 +2,6 @@
   _cpu_device_warning()
 /usr/local/lib/python3.13/dist-packages/fla/utils/_device.py:100: UserWarning: Triton is not supported on current platform, roll back to CPU.
   _cpu_device_warning()
+semilla 2 | ASRN 1.0: 2333 s, perdida de validacion 3.7036
+/usr/local/lib/python3.13/dist-packages/fla/utils/_device.py:100: UserWarning: Triton is not supported on current platform, roll back to CPU.
+  _cpu_device_warning()

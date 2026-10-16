@@ -11,21 +11,20 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Hace las figuras del articulo (PDF vectorial, en ingles y en espanol) con los mismos numeros que resultados/.
+"""Hace las figuras del articulo (PDF vectorial, en ingles y en espanol) con los mismos numeros que history/results/.
 
-    python articulo/hacer_figuras.py
+    python paper/hacer_figuras.py
 
-Escribe articulo/figuras/en/*.pdf y articulo/figuras/es/*.pdf. Los datos vienen de archive_v89/resultados/corrida_5,
-archive_v89/resultados/velocidad y articulo/datos/experimento_citas.json (el experimento sintetico de citas). El diagrama de la
-capa sale de archive_v89/docs/arquitectura_capa.svg (traducido para la version en ingles); convertirlo a PDF necesita Playwright
-con Chromium (si no esta, se salta y queda el PDF que ya habia). Necesita matplotlib."""
-import json
+Escribe paper/figuras/en/*.pdf y paper/figuras/es/*.pdf. Los datos vienen de history/results/corrida_5 y
+history/results/velocidad. El diagrama de la capa sale de history/docs/arquitectura_capa.svg (traducido para la version
+en ingles); convertirlo a PDF necesita Playwright con Chromium (si no esta, se salta y queda el PDF que ya habia).
+Necesita matplotlib."""
 import os
 import sys
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(AQUI)
-sys.path.insert(0, os.path.join(RAIZ, 'archive_v89', 'resultados'))   # hacer_graficas y las corridas de v89
+sys.path.insert(0, os.path.join(RAIZ, 'history', 'results'))   # hacer_graficas y las corridas de v89
 
 import hacer_graficas as hg                          # noqa: E402  (datos, colores y entidades del repositorio)
 
@@ -41,8 +40,6 @@ TEXTOS = {
         'largo_texto': 'tokens per sequence', 'ppl': 'perplexity (lower is better)',
         'como_entreno': '{L} tokens (training length)', 'cuatro': '{L} tokens (4×)',
         'acierto': 'copy accuracy', 'panel_copia': '{L} tokens ({k}×)',
-        'racha': 'repetition streak ℓ (log scale)', 'logit': 'contribution to the gate logit',
-        'semilla': 'seed {s}', 'max_datos': 'longest streak\nin the data (~9)',
         'historia': [('antes', 'Before speed work'), ('asrn1', 'Every 1'), ('asrn1', 'Every 1, compiled'),
                      ('asrn', 'Every 2 (default)'), ('asrn', 'Every 2, compiled'), ('transformer', 'Transformer'),
                      ('transformer', 'Transformer, compiled')],
@@ -57,8 +54,6 @@ TEXTOS = {
         'largo_texto': 'piezas por texto', 'ppl': 'perplejidad (más bajo es mejor)',
         'como_entreno': '{L} piezas (como al entrenar)', 'cuatro': '{L} piezas (4×)',
         'acierto': 'aciertos al copiar', 'panel_copia': '{L} piezas ({k}×)',
-        'racha': 'racha de repetición ℓ (escala logarítmica)', 'logit': 'aporte al logit de la puerta',
-        'semilla': 'semilla {s}', 'max_datos': 'racha más larga\nen los datos (~9)',
         'historia': [('antes', 'Antes de acelerar'), ('asrn1', 'Cada 1'), ('asrn1', 'Cada 1, compilado'),
                      ('asrn', 'Cada 2 (por omisión)'), ('asrn', 'Cada 2, compilado'), ('transformer', 'Transformer'),
                      ('transformer', 'Transformer, compilado')],
@@ -66,7 +61,7 @@ TEXTOS = {
     },
 }
 
-# Diagrama de la capa: las etiquetas de archive_v89/docs/arquitectura_capa.svg en ingles
+# Diagrama de la capa: las etiquetas de history/docs/arquitectura_capa.svg en ingles
 DIAGRAMA_EN = {
     '8 tablas de casilleros': '8 bucket tables', 'confianza': 'confidence',
     'confirmación (contexto)': 'confirmation (context)', 'cuánto y cuán seguido se repite': 'how much and how often',
@@ -235,36 +230,9 @@ def fig_historia(D, idioma):
     _guardar(fig, idioma, 'historia')
 
 
-def fig_racha(idioma):
-    import math
-    import matplotlib.pyplot as plt
-    T = TEXTOS[idioma]
-    with open(os.path.join(AQUI, 'datos', 'experimento_citas.json')) as f:
-        cita = json.load(f)
-    fig, ax = plt.subplots(figsize=(ANCHO * 0.7, 2.2))
-    for k, (semilla, curva) in enumerate(sorted(cita['respuesta_racha'].items())):
-        xs = [math.log1p(r) for r, _ in curva]
-        ax.plot(xs, [u for _, u in curva], color=_color(('capa', 'flash')[k % 2]), lw=1.6, marker='o', ms=3.4,
-                mec='white', mew=0.8, label=T['semilla'].format(s=semilla), zorder=3)
-    x9 = math.log1p(9)
-    ax.axvline(x9, color='#898781', lw=0.9, ls=(0, (3, 2)))
-    ax.axvspan(x9, math.log1p(256) + 0.1, color='#f0efec', zorder=0)
-    ax.text(x9 + 0.08, 0.97, T['max_datos'], transform=ax.get_xaxis_transform(), va='top', fontsize=7,
-            color='#52514e')
-    marcas = [0, 1, 2, 5, 9, 20, 50, 100, 256]
-    ax.set_xticks([math.log1p(m) for m in marcas], [str(m) for m in marcas])
-    ax.set_xlim(-0.1, math.log1p(256) + 0.1)
-    ax.axhline(0, color='#c3c2b7', lw=0.8)
-    ax.set_xlabel(T['racha'])
-    ax.set_ylabel(T['logit'])
-    ax.legend(loc='lower left')
-    fig.tight_layout()
-    _guardar(fig, idioma, 'racha')
-
-
 def diagrama(idioma):
-    """archive_v89/docs/arquitectura_capa.svg -> PDF (traducido al ingles para 'en'). Necesita Playwright con Chromium."""
-    with open(os.path.join(RAIZ, 'archive_v89', 'docs', 'arquitectura_capa.svg')) as f:
+    """history/docs/arquitectura_capa.svg -> PDF (traducido al ingles para 'en'). Necesita Playwright con Chromium."""
+    with open(os.path.join(RAIZ, 'history', 'docs', 'arquitectura_capa.svg')) as f:
         svg = f.read()
     if idioma == 'en':
         for a, b in sorted(DIAGRAMA_EN.items(), key=lambda e: -len(e[0])):
@@ -295,10 +263,6 @@ def main():
     for idioma in TEXTOS:
         for hacer in (fig_capa, fig_modelo, fig_texto, fig_copia, fig_historia):
             hacer(D, idioma)
-        if os.path.exists(os.path.join(AQUI, 'datos', 'experimento_citas.json')):
-            fig_racha(idioma)
-        else:
-            print('   (falta datos/experimento_citas.json: sin la figura de la racha)')
         diagrama(idioma)
         print(f'figuras/{idioma}: listas')
 
