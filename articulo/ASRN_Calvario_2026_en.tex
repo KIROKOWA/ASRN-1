@@ -468,10 +468,10 @@ recurrences.
   measured here. The repository includes FSDP2 sharding and a ready-to-run kit for a 103.5M-parameter model on
   FineWeb~\cite{penedo2024fineweb} (\nolinkurl{entrenar_100m/}), whose first run is planned for v1.1.
 \item \textbf{Regulation mechanisms.} The gate, the clock and the Hawkes and streak signals are non-intrusive on
-  pure-copy tasks, where they have no occasion to act, and their active role is validated in one controlled synthetic
-  experiment (Section~\ref{sec:quote}: two seeds, $d=64$, mechanisms evaluated jointly rather than one by one). Their
-  large-scale ablation on natural corpora with distractors and topic shifts is planned for v1.1
-  (Section~\ref{sec:future}).
+  pure-copy tasks, where every evaluated position requires a copy (their presence does not degrade accuracy, and
+  removing them does not change it), and their active role is validated in one controlled synthetic experiment
+  (Section~\ref{sec:quote}: two seeds, $d=64$, mechanisms evaluated jointly rather than one by one). Their large-scale
+  ablation on natural corpora with distractors and topic shifts is planned for v1.1 (Section~\ref{sec:future}).
 \item \textbf{Quality.} RWKV-7 models text better at this scale; ASRN's advantage is copying and long-context speed.
   On text that never repeats, earlier experiments found ASRN slightly worse than a local-only baseline.
 \item \textbf{Speed.} With short sequences the Transformer trains faster (1.16$\times$ uncompiled, 1.27$\times$

@@ -462,21 +462,24 @@ and when to stop. The A100 ablation (report §5.7, 3 seeds, copy and MQAR) reads
   construction); with them ASRN reaches 99.9% ± 0.2 on copy at 4× the training length and 98.5% ± 1.8 on MQAR with 4×
   the pairs. The exact suffix, the confirmation and the number of tables are retrieval refinements whose individual
   contribution is not separable on these saturated tasks (MQAR 99.26% without the suffix and 99.57% without the
-  confirmation; two tables instead of eight learned copy in 1 of 3 seeds, which is suggestive). Mixing the tables by
-  logsumexp (`mezcla_lse`) left the copy plateau 600–800 steps earlier without generalizing better, at ~3× the run time
-  in its PyTorch-only form: a candidate, **not** adopted in 1.0.
+  confirmation; two tables instead of eight learned copy in 1 of 3 seeds, which is suggestive but not conclusive).
+  Mixing the tables by logsumexp (`mezcla_lse`) left the copy plateau 600–800 steps earlier without generalizing
+  better, at ~3× the run time in its PyTorch-only form: a candidate, **not** adopted in 1.0.
 - **Regulation, non-intrusive on pure-copy tasks.** Copy and MQAR evaluate only positions where copying is correct
   (100% of them require a copy), so the retrieval core is sufficient on its own. The presence of the gate, its
   signals, the clock and Hawkes/streak does not degrade exact retrieval, and removing them does not change it either:
-  every variant that left the copy plateau scores ≥ 99.06% at 4×, and the MQAR means with 4× the pairs are 98.51% for
-  the base, 98.88% without the gate (`sin_puerta`), 98.49% without its signals (`puerta_sin_senales`), 99.25% without
-  the clock (`sin_reloj`) and 97.81% without Hawkes and the streak (`sin_hawkes_racha`).
+  every variant that left the copy plateau scores ≥ 99.06% at 4× (one of three seeds without the gate and one without
+  the clock did not leave the plateau within 2,000 steps, a difference that three seeds cannot separate from chance),
+  and the MQAR means with 4× the pairs are 98.51% for the base, 98.88% without the gate (`sin_puerta`), 98.49% without
+  its signals (`puerta_sin_senales`), 99.25% without the clock (`sin_reloj`) and 97.81% without Hawkes and the streak
+  (`sin_hawkes_racha`).
 - **Regulation, validated in controlled open-ended generation.** In the controlled synthetic bounded-quotation
-  experiment ([whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md) §4, §6; d = 64, 2 seeds), the gate learned from the
-  language-modelling loss alone, without explicit supervision, to push copying when a quotation starts and to stop it
-  past the data's maximum quotation length (the streak response f(ℓ) forms a "cliff"). This brakes state aliasing:
-  with default sampling, the longest written repetition streak fell from 63 tokens (v85) to 12 (v86) and to 10–11
-  (v87), with unchanged validation loss.
+  experiment ([whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md) §4, §6; d = 64, 2 seeds; the clock, Hawkes and the
+  streak with a non-monotone response, introduced together in v86, evaluated jointly against v85, whose gate already
+  read the seen flags and candidate signals), the gate learned from the language-modelling loss alone, without
+  explicit supervision, to push copying when a quotation starts and to stop it past the data's maximum quotation
+  length (the streak response f(ℓ) forms a "cliff"). This brakes state aliasing: with default sampling, the longest
+  written repetition streak fell from 63 tokens (v85) to 12 (v86) and to 10–11 (v87), with unchanged validation loss.
 - **Protection group B** is off by default and showed no measurable cost or effect.
 
 The large-scale ablation of the regulation mechanisms on natural corpora with distractors and topic shifts, and the

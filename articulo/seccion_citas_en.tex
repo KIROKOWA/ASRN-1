@@ -49,27 +49,27 @@ rises and then falls.
 Text & quoted & mean streak & max streak & streaks $>9$ & max streak\\
 \midrule
 Real continuation & 15.6\% & 5.6 & 10 & 0.9\% & 10\\
-v85 (saturating signals) & 19.2\% & 11.1 & 63 & 46.5\% & 19\\
+v85 (saturating signals)$^{\ast}$ & 19.2\% & 11.1 & 63 & 46.5\% & 19\\
 v86 (clock, Hawkes, streak) & 14.4\% & 7.1 & 12 & 13.2\% & 12\\
 \bottomrule
 \end{tabular}
 \caption{Writing 128 tokens from 128-token prompts in the bounded-quotation experiment (seeds 0 and 1 pooled, memory of
 the other on). \emph{Quoted}: fraction of written tokens that close an already-seen 4-gram; \emph{streak}: a run of
-such tokens; streaks $>9$: share of streaks longer than 9 tokens. Validation loss: 3.8875 / 3.8879 (v85),
-3.8951 / 3.8856 (v86).}
+such tokens; streaks $>9$: share of streaks longer than 9 tokens. $^{\ast}$v85 with seen-flag weight 1.0, without its
+writing heuristic (see text). Validation loss: 3.8875 / 3.8879 (v85), 3.8951 / 3.8856 (v86).}
 \label{tab:quote}
 \end{table}
 
 \paragraph{Effect on writing.} With the default sampling ($T=0.8$, top-$k=40$), v86 brings the written text close to
-the real continuation without any sampling knob (Table~\ref{tab:quote}): the maximum written streak falls from 63 to 12
-(real text: 10), streaks longer than 9 from 46.5\% to 13.2\% (real: 0.9\%), the mean streak from 11.1 to 7.1 (real:
+the real continuation without any sampling knob (Table~\ref{tab:quote}): the maximum written streak falls from 63 to
+12 (real text: 10), streaks longer than 9 from 46.5\% to 13.2\% (real: 0.9\%), the mean streak from 11.1 to 7.1 (real:
 5.6) and the quoted fraction from 19.2\% to 14.4\% (real: 15.6\%). At $T=1$ the maximum falls from 19 to 12. v85
-relied on a fixed writing heuristic that halves the weight of the seen flags in its gate; with it, v85 quotes only
-4.1\% of the tokens, but its maximum streak is still 51 and 55.8\% of its streaks exceed 9: the heuristic lowered how
-often the model quotes, not how long. Validation loss is unchanged: 3.8875 and 3.8879 for v85, 3.8951 and 3.8856 for
-v86 (seeds 0 and 1). In v87 the maximum written streak is 10--11 in all conditions, and the quotation-preserving
-temperature (Section~\ref{sec:method}, \emph{Generation}) lowers the share of streaks longer than 9 at $T=0.8$ from
-3.5--6.0\% to 0.5--1.0\% (real text: 0.9\%).
+relied on a fixed writing heuristic that halves the weight of the seen flags in its gate; with it, at $T=0.8$, v85
+quotes only 4.1\% of the tokens, but its maximum streak is still 51 and 55.8\% of its streaks exceed 9: the heuristic
+lowered how often the model quotes, not how long. Validation loss is unchanged: 3.8875 and 3.8879 for v85, 3.8951 and
+3.8856 for v86 (seeds 0 and 1). In v87 the maximum written streak is 10--11 in all conditions, and the
+quotation-preserving temperature (Section~\ref{sec:method}, \emph{Generation}) lowers the share of streaks longer than
+9 at $T=0.8$ from 3.5--6.0\% to 0.5--1.0\% (real text: 0.9\%).
 
 \paragraph{Reading.} These mechanisms fix \emph{state aliasing}: without the streak, a quotation of 5 tokens and one of
 50 are the same state for the gate, which can then apply only one average continuation rate. Making the quotation state

@@ -45,9 +45,9 @@ comments and most of the development documents are in Spanish.
     MQAR with 2× and 4× the pairs). WikiText-103 perplexity at this small budget.
   - **Where it did not:** short inputs (a ~12 ms floor per layer), memory per layer, generation (slowest of the four),
     learning copy quickly within the training length, and how reliably it learns copy at all.
-- **Flat throughput with length, and ready to scale.** A ~50 M-parameter model trains at a flat 170–173k tokens/s from
-  1,024 to 32,768 tokens per sequence on a single A100. To go beyond 100 M parameters, the release includes
-  `entrenar_100m/`, a ready-to-run Colab kit for a 103.5 M-parameter model on FineWeb, and FSDP2 sharding
+- **Flat throughput with length, and the tooling to scale.** A ~50 M-parameter model trains at a flat 170–173k
+  tokens/s from 1,024 to 32,768 tokens per sequence on a single A100. To go beyond 100 M parameters, the release
+  includes `entrenar_100m/`, a ready-to-run Colab kit for a 103.5 M-parameter model on FineWeb, and FSDP2 sharding
   (`repartir_fsdp`), covered by a two-process FSDP test on CPU and a one-process NCCL check on the A100.
 - **A clear map of the evidence.** The layer separates *where to copy* (bucketed sparse attention: learned hash tables,
   candidate windows, and scores with exact suffix, confirmation and the time term) from *whether to copy and when to
@@ -302,7 +302,7 @@ TF32 on the clock projection.
 |---|---|---|
 | `FlopCounterMode` miscounts the backward pass of a grouped convolution (Mamba-2's depthwise conv, 1,152 groups) | It assigned 10.7 MFLOP per token to that convolution, about 1,000× the real cost. The first cost table gave Mamba-2 22.1 MFLOP/token | `banco_asrn.py` uses a formula that accounts for groups (it matches PyTorch on a dense convolution). Mamba-2: **22.1 → 11.48 MFLOP/token**; the other rows are unchanged |
 | The RWKV-7 wrapper built a one-layer model, and `flash-linear-attention` divides by (layers − 1) at initialization | `ZeroDivisionError` stopped RWKV-7 in every section of the 9 October run | RWKV-7 is built with at least 2 layers (the single-layer figure is the first layer of a two-layer model). The 11 October run added RWKV-7 to all six sections |
-| `mezcla_lse` ablation variant (experimental, not part of 1.0) | Loss became NaN on MQAR from step 400, because of an implementation error in that variant | The mask is applied before `exp`, and there is no softmax over rows without candidates. The MQAR row of this variant is excluded from the results |
+| `mezcla_lse` ablation variant (experimental, not part of 1.0) | Loss became NaN on MQAR from step 400, because of an implementation error in that variant | The mask is applied before `exp`, and there is no softmax over rows without candidates. The MQAR row of this variant (0.0% in `resultados/banco_a100/`) does not count in the analysis |
 | Transformer++ prefix in the generation benchmark | The wrapper computed logits for every prefix position (65,536 × 32,768 logits, 4.3 GB in bf16), while the other models computed only the last. This inflates its prefix time and generation memory; its per-token time is unaffected | Only the last position is computed now |
 | `test_convertir_guardar_cargar` on the A100 | Failed: the loaded model went to the GPU and was compared on the CPU (a bug in the test, not the library) | The test loads on `'cpu'` |
 | The stable layer's clock projection could go through TF32 (first A100 run) | The protection was weaker than intended on GPU | `_ProyeccionIEEE` (second run: 1.2·10⁻¹⁰) |
@@ -438,10 +438,12 @@ generation. The ablation ran on the A100 with 3 seeds.
   at 4× the training length and 98.5% ± 1.8 on MQAR with 4× the pairs.
 - **Regulation mechanisms: non-intrusive on copy and MQAR.** In these tasks 100% of the evaluated positions require
   copying, so the retrieval core is sufficient on its own. The presence of the regulation mechanisms does not degrade
-  exact retrieval, and removing them does not change it either: every variant that left the copy plateau scores
-  ≥ 99.06% at 4×, and the MQAR means with 4× the pairs are 98.51% for the base, 98.88% without the gate
-  (`sin_puerta`), 98.49% with the gate but without its signals (`puerta_sin_senales`), 99.25% without the clock
-  (`sin_reloj`) and 97.81% without Hawkes and the streak (`sin_hawkes_racha`).
+  exact retrieval, and removing them does not change it either: every variant that left the copy plateau scores ≥
+  99.06% at 4× (one of three seeds without the gate and one without the clock did not leave the plateau within 2,000
+  steps, a difference that three seeds cannot separate from chance), and the MQAR means with 4× the pairs are 98.51%
+  for the base, 98.88% without the gate (`sin_puerta`), 98.49% with the gate but without its signals
+  (`puerta_sin_senales`), 99.25% without the clock (`sin_reloj`) and 97.81% without Hawkes and the streak
+  (`sin_hawkes_racha`).
 - **Regulation mechanisms: validated in controlled open-ended generation.** In the controlled synthetic
   bounded-quotation experiment of v86–v87 (whitepaper §4 and §6: random tokens with occasional quotations of 6–12
   tokens; d = 64, 2 layers, seeds 0 and 1), the clock, Hawkes and the streak with a non-monotone gate response,
@@ -453,7 +455,8 @@ generation. The ablation ran on the A100 with 3 seeds.
   *start* of a quotation is not calibrated below T = 1 (quoted fraction 20.5–23.4%, against 15.6% in the real text).
 - **Retrieval refinements: not separable on these saturated tasks.** The exact suffix (`sin_sufijo`, MQAR 99.26%), the
   confirmation (`sin_confirmacion`, 99.57%) and the number of tables refine retrieval; their individual contribution
-  cannot be separated on copy and MQAR. `dos_tablas` (1 + 1 tables) learned copy in 1 of 3 seeds, which is suggestive.
+  cannot be separated on copy and MQAR. `dos_tablas` (1 + 1 tables) learned copy in 1 of 3 seeds, which is
+  suggestive, not conclusive.
 - **Candidate, not adopted: `mezcla_lse`.** Mixing tables by log-sum-exp leaves the copy plateau 600–800 steps earlier,
   but does not generalize better at 16× (74.7% against 67.6%, p = 0.70) and is about 3× slower (PyTorch only).
 - **Group B: off by default.** It showed no measurable cost or effect in the ablation.

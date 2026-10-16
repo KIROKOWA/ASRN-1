@@ -50,27 +50,28 @@ falta una respuesta que suba y después baje.
 Texto & citado & racha media & racha máx. & rachas $>9$ & racha máx.\\
 \midrule
 Continuación real & 15.6\% & 5.6 & 10 & 0.9\% & 10\\
-v85 (señales que se saturan) & 19.2\% & 11.1 & 63 & 46.5\% & 19\\
+v85 (señales que se saturan)$^{\ast}$ & 19.2\% & 11.1 & 63 & 46.5\% & 19\\
 v86 (reloj, Hawkes y racha) & 14.4\% & 7.1 & 12 & 13.2\% & 12\\
 \bottomrule
 \end{tabular}
 \caption{Escritura de 128 piezas a partir de 128 de inicio en el experimento de citas acotadas (semillas 0 y 1 juntas,
 memoria de lo ajeno activada). \emph{Citado}: fracción de piezas escritas que cierran un grupo de 4 ya visto;
-\emph{racha}: una serie seguida de esas piezas; rachas $>9$: porcentaje de rachas de más de 9 piezas. Pérdida de
-validación: 3.8875 / 3.8879 (v85) y 3.8951 / 3.8856 (v86).}
+\emph{racha}: una serie seguida de esas piezas; rachas $>9$: porcentaje de rachas de más de 9 piezas.
+$^{\ast}$v85 con peso de los vistos 1.0, sin su heurística al escribir (ver el texto). Pérdida de validación:
+3.8875 / 3.8879 (v85) y 3.8951 / 3.8856 (v86).}
 \label{tab:quote}
 \end{table}
 
 \paragraph{Efecto al escribir.} Con el muestreo por omisión ($T=0.8$, top-$k=40$), v86 acerca lo escrito a la
 continuación real sin ninguna perilla al escribir (tabla~\ref{tab:quote}): la racha máxima escrita baja de 63 a 12
-(texto real: 10), las rachas de más de 9 de 46.5\% a 13.2\% (real: 0.9\%), la racha media de 11.1 a 7.1 (real: 5.6) y la
-fracción citada de 19.2\% a 14.4\% (real: 15.6\%). Con $T=1$ la racha máxima baja de 19 a 12. v85 dependía de una
-heurística fija al escribir que reduce a la mitad el peso de los vistos en su puerta; con ella, v85 cita solo el 4.1\%
-de las piezas, pero su racha máxima sigue en 51 y el 55.8\% de sus rachas pasa de 9: la heurística bajaba cuánto se
-cita, no lo largo de las citas. La pérdida de validación no cambia: 3.8875 y 3.8879 en v85, 3.8951 y 3.8856 en v86
-(semillas 0 y 1). En v87 la racha máxima escrita es 10--11 en todas las condiciones, y la temperatura que conserva la
-cita (sección~\ref{sec:method}, \emph{Al escribir}) baja las rachas de más de 9 con $T=0.8$ de 3.5--6.0\% a 0.5--1.0\%
-(texto real: 0.9\%).
+(texto real: 10), las rachas de más de 9 de 46.5\% a 13.2\% (real: 0.9\%), la racha media de 11.1 a 7.1 (real: 5.6) y
+la fracción citada de 19.2\% a 14.4\% (real: 15.6\%). Con $T=1$ la racha máxima baja de 19 a 12. v85 dependía de una
+heurística fija al escribir que reduce a la mitad el peso de los vistos en su puerta; con ella, con $T=0.8$, v85 cita
+solo el 4.1\% de las piezas, pero su racha máxima sigue en 51 y el 55.8\% de sus rachas pasa de 9: la heurística
+bajaba cuánto se cita, no lo largo de las citas. La pérdida de validación no cambia: 3.8875 y 3.8879 en v85, 3.8951 y
+3.8856 en v86 (semillas 0 y 1). En v87 la racha máxima escrita es 10--11 en todas las condiciones, y la temperatura
+que conserva la cita (sección~\ref{sec:method}, \emph{Al escribir}) baja las rachas de más de 9 con $T=0.8$ de
+3.5--6.0\% a 0.5--1.0\% (texto real: 0.9\%).
 
 \paragraph{Lectura.} Estos mecanismos corrigen un \emph{aliasing de estado}: sin la racha, una cita de 5 piezas y una
 de 50 son el mismo estado para la puerta, que entonces solo puede aplicar una tasa promedio de continuación. Hacer

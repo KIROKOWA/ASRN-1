@@ -48,9 +48,9 @@ v89 y el registro de velocidad).
     este presupuesto chico.
   - **Dónde no:** textos cortos (un piso de ~12 ms por capa), memoria por capa, escritura (la más lenta de las cuatro),
     aprender la copia rápido dentro del largo entrenado y la seguridad con que la aprende.
-- **Velocidad plana con el largo, y listo para escalar.** Un modelo de ~50 M de parámetros entrena a 170–173 mil
-  piezas/s, plano de 1 024 a 32 768 piezas por texto, en una sola A100. Para pasar de 100 M de parámetros, el
-  lanzamiento trae `entrenar_100m/`, un kit de Colab listo para correr para un modelo de 103.5 M de parámetros con
+- **Velocidad plana con el largo, y las herramientas para escalar.** Un modelo de ~50 M de parámetros entrena a
+  170–173 mil piezas/s, plano de 1 024 a 32 768 piezas por texto, en una sola A100. Para pasar de 100 M de parámetros,
+  el lanzamiento trae `entrenar_100m/`, un kit de Colab listo para correr para un modelo de 103.5 M de parámetros con
   FineWeb, y el reparto con FSDP2 (`repartir_fsdp`), cubierto por una prueba de FSDP con dos procesos en CPU y una
   comprobación con un proceso NCCL en la A100.
 - **Un mapa claro de la evidencia.** La capa separa *dónde copiar* (la atención dispersa por casilleros: tablas de hash
@@ -308,7 +308,7 @@ del reloj de 32 bits y su detención, la cancelación en el puntaje, β sin tech
 |---|---|---|
 | `FlopCounterMode` cuenta mal la vuelta de una convolución por grupos (la de Mamba-2 es por canales, 1 152 grupos) | Le asignaba 10.7 MFLOP por pieza a esa convolución, unas 1 000 veces lo real. La primera tabla de costo le daba a Mamba-2 22.1 MFLOP por pieza | `banco_asrn.py` usa una fórmula que tiene en cuenta los grupos (con una convolución densa da lo mismo que PyTorch). Mamba-2: **22.1 → 11.48 MFLOP por pieza**; las demás filas no cambian |
 | El envoltorio de RWKV-7 armaba un modelo de una capa, y `flash-linear-attention` divide por (capas − 1) al inicializar | Un `ZeroDivisionError` detuvo a RWKV-7 en todas las secciones de la ejecución del 9 de octubre | RWKV-7 se arma con al menos 2 capas (la cifra de capa sola es la primera de un modelo de dos). La ejecución del 11 de octubre agregó RWKV-7 en las seis secciones |
-| La variante `mezcla_lse` de la ablación (experimental, no forma parte de 1.0) | La pérdida se volvió NaN en MQAR desde el paso 400, por un error de implementación en esa variante | La máscara se aplica antes de `exp` y no hay softmax sobre filas sin candidatos. La fila de MQAR de esta variante queda fuera de los resultados |
+| La variante `mezcla_lse` de la ablación (experimental, no forma parte de 1.0) | La pérdida se volvió NaN en MQAR desde el paso 400, por un error de implementación en esa variante | La máscara se aplica antes de `exp` y no hay softmax sobre filas sin candidatos. La fila de MQAR de esta variante (0.0% en `resultados/banco_a100/`) no cuenta en el análisis |
 | El prefijo del Transformer++ en la medición de escritura | El envoltorio calculaba los logits de todas las posiciones del prefijo (65 536 × 32 768 logits, 4.3 GB en bf16), y los otros modelos solo los de la última. Eso infla su tiempo de prefijo y su memoria al escribir; su tiempo por pieza no cambia | Ahora solo se calcula la última posición |
 | `test_convertir_guardar_cargar` en la A100 | Fallaba: el modelo cargado iba a la GPU y se comparaba en la CPU (un error de la prueba, no de la biblioteca) | La prueba carga en `'cpu'` |
 | La proyección del reloj de la capa estable podía pasar por TF32 (primera ejecución en la A100) | La protección era más débil de lo previsto en GPU | `_ProyeccionIEEE` (segunda ejecución: 1.2·10⁻¹⁰) |
@@ -449,12 +449,13 @@ copia al escribir libremente. La ablación corrió en la A100 con 3 semillas.
 - **Núcleo de recuperación: validado en copia y MQAR.** Sin la capa ASRN (`solo_local`) las dos tareas quedan en el
   azar en 3 de 3 semillas (por construcción: los bloques locales solo ven las últimas 13 piezas). Con ella, ASRN llega a
   99.9% ± 0.2 en copia con 4× el largo entrenado y a 98.5% ± 1.8 en MQAR con 4× los pares.
-- **Mecanismos de regulación: no interfieren en copia ni en MQAR.** En estas tareas el 100% de las posiciones evaluadas
-  pide copiar, así que el núcleo de recuperación basta por sí solo. La presencia de los mecanismos de regulación no
-  degrada la recuperación exacta, y quitarlos tampoco la cambia: cada variante que salió de la meseta de la copia da
-  ≥ 99.06% con 4×, y las medias de MQAR con 4× los pares son 98.51% la base, 98.88% sin la puerta (`sin_puerta`),
-  98.49% con la puerta pero sin sus señales (`puerta_sin_senales`), 99.25% sin el reloj (`sin_reloj`) y 97.81% sin
-  Hawkes ni la racha (`sin_hawkes_racha`).
+- **Mecanismos de regulación: no interfieren en copia ni en MQAR.** En estas tareas el 100% de las posiciones
+  evaluadas pide copiar, así que el núcleo de recuperación basta por sí solo. La presencia de los mecanismos de
+  regulación no degrada la recuperación exacta, y quitarlos tampoco la cambia: cada variante que salió de la meseta de
+  la copia da ≥ 99.06% con 4× (una de tres semillas sin la puerta y una sin el reloj no salieron de la meseta en 2 000
+  pasos, una diferencia que tres semillas no distinguen del azar), y las medias de MQAR con 4× los pares son 98.51% la
+  base, 98.88% sin la puerta (`sin_puerta`), 98.49% con la puerta pero sin sus señales (`puerta_sin_senales`), 99.25%
+  sin el reloj (`sin_reloj`) y 97.81% sin Hawkes ni la racha (`sin_hawkes_racha`).
 - **Mecanismos de regulación: validados al escribir libremente, en condiciones controladas.** En el experimento
   sintético controlado de citas de largo acotado de v86–v87 (whitepaper §4 y §6: piezas al azar con citas de 6 a 12
   piezas de vez en cuando; d = 64, 2 capas, semillas 0 y 1), el reloj, Hawkes y la racha con una respuesta no monótona
@@ -468,7 +469,7 @@ copia al escribir libremente. La ablación corrió en la A100 con 3 semillas.
 - **Refinamientos de la recuperación: no se pueden separar en estas tareas saturadas.** El sufijo exacto (`sin_sufijo`,
   MQAR 99.26%), la confirmación (`sin_confirmacion`, 99.57%) y el número de tablas refinan la recuperación; su aporte
   individual no se puede separar en copia y MQAR. `dos_tablas` (1 + 1 tablas) aprendió la copia en 1 de 3 semillas, lo
-  que sugiere un efecto.
+  que lo sugiere, sin ser concluyente.
 - **Candidata, no adoptada: `mezcla_lse`.** Mezclar las tablas por log-suma-exp sale de la meseta de la copia 600–800
   pasos antes, pero no generaliza mejor con 16× (74.7% contra 67.6%, p = 0.70) y es unas 3 veces más lenta (solo existe
   en PyTorch).

@@ -4,7 +4,7 @@
 
 **Alexis Calvario** (independent researcher)
 Version 1.0.0 — October 2026
-Code: the `asrn` package in this repository [Calvario, 2026] (Apache License 2.0). Raw results: [`resultados/`](resultados/LEEME.md). Development history: [`archive_v89/`](archive_v89/README.md).
+Code: the `asrn` package in this repository [Calvario, 2026] (Apache License 2.0). Raw results: [`resultados/`](resultados/LEEME.md). Development history: [`archive_v89/`](archive_v89/README.md). [Versión en español](ASRN_Technical_Report_es.md).
 
 ---
 
@@ -929,7 +929,8 @@ compilation or autotuning of fla kernels for each new shape.
 | Transformer | 1e-3 | 609,920 | 100.0% ± 0.0 | 0.7% ± 0.0 | 0.8% ± 0.1 |
 | Mamba-2 (reimplementation) | 1e-3 | 721,608 | 0.9% ± 0.2 | 0.8% ± 0.0 | 0.8% ± 0.1 |
 
-RWKV-7 reached 5.3% in its single CPU run (step by step it takes 10 minutes per run, and the CPU battery stopped there).
+RWKV-7 reached 5.3% in its single CPU run (step by step it takes 10 minutes per run, and the CPU benchmark run stopped
+there).
 
 **A100, 3 seeds, selected learning rate** [A100-Oct9; RWKV-7 Oct11]:
 

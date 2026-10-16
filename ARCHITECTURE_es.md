@@ -465,22 +465,26 @@ cuándo parar. La ablación en la A100 (informe §5.7, 3 semillas, copia y MQAR)
 - **Recuperación.** Sin capas ASRN no se resuelve ninguna de las dos tareas (`solo_local`, en el azar en 3 de 3
   semillas, por construcción); con ellas ASRN llega a 99.9% ± 0.2 en copia con 4× el largo entrenado y a 98.5% ± 1.8
   en MQAR con 4× los pares. El sufijo exacto, la confirmación y el número de tablas son refinamientos de la
-  recuperación cuyo aporte individual no se puede separar en estas tareas saturadas (MQAR 99.26% sin el sufijo y 99.57%
-  sin la confirmación; dos tablas en vez de ocho aprendieron la copia en 1 de 3 semillas, lo que sugiere un efecto).
-  Mezclar las tablas por logsumexp (`mezcla_lse`) salió de la meseta de la copia 600–800 pasos antes sin generalizar
-  mejor, con ~3 veces el tiempo por corrida en su forma solo de PyTorch: es una candidata, **no** adoptada en 1.0.
+  recuperación cuyo aporte individual no se puede separar en estas tareas saturadas (MQAR 99.26% sin el sufijo y
+  99.57% sin la confirmación; dos tablas en vez de ocho aprendieron la copia en 1 de 3 semillas, lo que lo sugiere,
+  sin ser concluyente). Mezclar las tablas por logsumexp (`mezcla_lse`) salió de la meseta de la copia 600–800 pasos
+  antes sin generalizar mejor, con ~3 veces el tiempo por corrida en su forma solo de PyTorch: es una candidata,
+  **no** adoptada en 1.0.
 - **Regulación: no interfiere en las tareas de copia pura.** Copia y MQAR solo evalúan posiciones donde copiar es
   correcto (el 100% pide una copia), así que el núcleo de recuperación basta por sí solo. La presencia de la puerta,
   sus señales, el reloj y Hawkes y la racha no degrada la recuperación exacta, y quitarlos tampoco la cambia: cada
-  variante que salió de la meseta de la copia da ≥ 99.06% con 4×, y las medias de MQAR con 4× los pares son 98.51% la
-  base, 98.88% sin la puerta (`sin_puerta`), 98.49% sin sus señales (`puerta_sin_senales`), 99.25% sin el reloj
-  (`sin_reloj`) y 97.81% sin Hawkes ni la racha (`sin_hawkes_racha`).
+  variante que salió de la meseta de la copia da ≥ 99.06% con 4× (una de tres semillas sin la puerta y una sin el reloj
+  no salieron de la meseta en 2 000 pasos, una diferencia que tres semillas no distinguen del azar), y las medias de
+  MQAR con 4× los pares son 98.51% la base, 98.88% sin la puerta (`sin_puerta`), 98.49% sin sus señales
+  (`puerta_sin_senales`), 99.25% sin el reloj (`sin_reloj`) y 97.81% sin Hawkes ni la racha (`sin_hawkes_racha`).
 - **Regulación: validada al escribir libremente, en condiciones controladas.** En el experimento sintético controlado
-  de citas de largo acotado ([whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md) §4, §6; d = 64, 2 semillas), la
-  puerta aprendió solo con la pérdida del modelo de lenguaje, sin supervisión explícita, a empujar la copia cuando
-  empieza una cita y a cortarla pasado el largo máximo de cita de los datos (la respuesta a la racha f(ℓ) forma un
-  "acantilado"). Así frena el aliasing de estado: con el muestreo por omisión, la racha de repetición escrita más larga
-  bajó de 63 piezas (v85) a 12 (v86) y a 10–11 (v87), con la misma pérdida de validación.
+  de citas de largo acotado ([whitepaper](archive_v89/docs/ASRN_v89_Whitepaper.md) §4, §6; d = 64, 2 semillas; el
+  reloj, Hawkes y la racha con una respuesta no monótona, que llegaron juntos en v86, evaluados en conjunto frente a
+  v85, cuya puerta ya leía los vistos y las señales de los candidatos), la puerta aprendió solo con la pérdida del
+  modelo de lenguaje, sin supervisión explícita, a empujar la copia cuando empieza una cita y a cortarla pasado el
+  largo máximo de cita de los datos (la respuesta a la racha f(ℓ) forma un "acantilado"). Así frena el aliasing de
+  estado: con el muestreo por omisión, la racha de repetición escrita más larga bajó de 63 piezas (v85) a 12 (v86) y a
+  10–11 (v87), con la misma pérdida de validación.
 - **El grupo B de protecciones** está apagado por omisión y no tuvo costo ni efecto medible.
 
 La ablación a gran escala de los mecanismos de regulación en corpus naturales con distractores y cambios de tema, y los

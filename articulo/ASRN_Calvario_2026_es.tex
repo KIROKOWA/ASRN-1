@@ -483,11 +483,11 @@ de repetición.
   comportamiento a mayor escala no se mide aquí. El repositorio incluye el reparto de pesos con FSDP2 y un kit listo
   para entrenar un modelo de 103.5 millones de parámetros con FineWeb~\cite{penedo2024fineweb}
   (\nolinkurl{entrenar_100m/}), cuya primera corrida está planeada para v1.1.
-\item \textbf{Mecanismos de regulación.} La puerta, el reloj y las señales de Hawkes y de racha no son intrusivos en las
-  tareas de copia pura, donde no tienen ocasión de actuar, y su papel activo se valida en un experimento sintético
-  controlado (sección~\ref{sec:quote}: dos semillas, $d=64$, mecanismos evaluados en conjunto y no uno por uno). Su
-  ablación a gran escala en corpus naturales con distractores y cambios de tema está planeada para v1.1
-  (sección~\ref{sec:future}).
+\item \textbf{Mecanismos de regulación.} La puerta, el reloj y las señales de Hawkes y de racha no son intrusivos en
+  las tareas de copia pura, donde toda posición evaluada pide copiar (su presencia no degrada la exactitud y quitarlos
+  tampoco la cambia), y su papel activo se valida en un experimento sintético controlado (sección~\ref{sec:quote}: dos
+  semillas, $d=64$, mecanismos evaluados en conjunto y no uno por uno). Su ablación a gran escala en corpus naturales
+  con distractores y cambios de tema está planeada para v1.1 (sección~\ref{sec:future}).
 \item \textbf{Calidad.} RWKV-7 modela mejor el texto a esta escala; la ventaja de ASRN es la copia y la velocidad con
   contextos largos. En texto que nunca se repite, experimentos anteriores midieron a ASRN un poco peor que una línea base
   solo local.
