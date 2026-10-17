@@ -15,7 +15,7 @@
 
 La capa calcula lo mismo que CapaASRN de asrn.nucleo (mismos parametros y mismos nombres: los modelos guardados cargan
 tal cual), reescrita parte por parte con la forma de cada tensor y con estas protecciones
-(ASRN_Technical_Report.md, seccion del reloj, explica cada una y lo que se midio):
+(docs/TECHNICAL_REPORT.md, seccion del reloj, explica cada una y lo que se midio):
 
   Grupo A, sin efecto en el regimen normal (mismas cuentas que v89 salvo el redondeo), encendidas por omision:
     mascara_exacta  las llaves no validas pesan 0 exacto. En v89 la mascara es un puntaje de -1e9: si todos los

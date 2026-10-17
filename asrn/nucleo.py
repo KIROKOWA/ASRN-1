@@ -922,7 +922,7 @@ _MEZCLAS = ('conv', 'memoria')
 class BloqueLocal(nn.Module):
     """Contexto local causal: convolucion sobre las k-1 palabras anteriores y la actual, mas una capa densa.
 
-    Variantes (las de por omision son la receta final; las otras se midieron en archive_v89/docs/RENDIMIENTO.md):
+    Variantes (las de por omision son la receta final; las otras se midieron en history/docs/RENDIMIENTO.md):
       mezcla='conv'     convolucion densa (d x d x k): la mitad de los parametros del bloque, para ver k piezas
       mezcla='memoria'  convolucion por canal (d x k, casi gratis: el presupuesto liberado va a la capa densa) mas una
                         memoria con olvido por canal: m_t = f_t m_{t-1} + (1 - f_t) u_t, con u y f
@@ -931,7 +931,7 @@ class BloqueLocal(nn.Module):
                         estado se ve igual con cualquier largo de texto. Cada canal arranca con su propia escala de
                         tiempo, de 1 a memoria_max piezas en un espectro geometrico (como las tasas de Hawkes de la
                         capa ASRN). Usa el mismo escaneo que la capa ASRN.
-    (Se probaron y se quitaron, archive_v89/resultados/bloques_1: la convolucion por canal sin memoria, que da lo mismo que la
+    (Se probaron y se quitaron, history/results/bloques_1: la convolucion por canal sin memoria, que da lo mismo que la
     receta, y la capa densa con puerta, que empeora.)"""
 
     def __init__(self, d, k=4, ff=128, dropout=0.0, mezcla='conv', memoria_max=1024):

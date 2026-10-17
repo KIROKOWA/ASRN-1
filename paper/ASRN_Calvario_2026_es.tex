@@ -1,0 +1,568 @@
+% ASRN: Adaptive Sparse Recurrence Network -- preprint para Zenodo (version en espanol)
+% Autor: Alexis Calvario. Texto y figuras: CC BY 4.0. Codigo: Apache 2.0.
+% Compilar: latexmk -pdf ASRN_Calvario_2026_es.tex   (figuras: python articulo/hacer_figuras.py)
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands,es-tabla]{babel}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{microtype}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+\graphicspath{{figuras/es/}}
+\decimalpoint
+
+% DOI de Zenodo: se llena despues de reservarlo en Zenodo ("Reserve DOI"); vacio, no se imprime.
+\def\zenododoi{}
+
+\newcommand{\Nset}{\mathcal{N}}
+\DeclareMathOperator{\softplus}{softplus}
+\DeclareMathOperator{\LN}{LN}
+\DeclareMathOperator{\GELU}{GELU}
+\DeclareMathOperator{\softmax}{softmax}
+
+\title{\textbf{ASRN: Redes de Recurrencia Dispersa Adaptativa}\\[4pt]
+\large Copia a larga distancia con memoria lineal, un reloj de tiempo propio aprendido\\ y una puerta de copia
+guiada por un proceso de Hawkes}
+\author{Alexis Calvario\\ \small Investigador independiente}
+\date{\small Preprint, versión 1.0 --- octubre de 2026%
+\ifx\zenododoi\empty\else\\ DOI: \href{https://doi.org/\zenododoi}{\zenododoi}\fi}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent La autoatención compara cada pieza de texto con todas las anteriores, así que su tiempo crece al cuadrado
+con el largo del texto. Las alternativas de costo lineal, como los modelos selectivos de espacio de estados y las redes
+recurrentes modernas, eliminan ese costo comprimiendo el pasado en un estado de tamaño fijo, y con ello pierden la
+capacidad de recuperar y copiar trozos exactos de muy atrás. Presentamos \emph{ASRN} (Adaptive Sparse Recurrence
+Network, red de recurrencia dispersa adaptativa), una capa que conserva la recuperación exacta a larga distancia con
+memoria $O(N)$ y tiempo $O(N\log N)$. ASRN (i) agrupa las posiciones en casilleros con hashes de signo aprendidos y deja
+que cada pieza atienda solo a sus $C$ compañeros de casillero más recientes, copiando la pieza que \emph{vino después}
+de cada coincidencia; (ii) mide el tiempo con un \emph{reloj de tiempo propio} que depende de los datos,
+$B_t=\sum_{u\le t}\beta_u$, el cual fija el olvido de un núcleo continuo de memoria $\alpha_s e^{-\kappa(B_t-B_s)}$
+compartido por los puntajes de búsqueda y por una intensidad autoexcitada (de Hawkes) sobre grupos de piezas
+repetidos; y (iii) controla la copia con una puerta que lee esas intensidades de Hawkes y un contador de racha de
+repetición mediante una respuesta \emph{no monótona} aprendida, de modo que la puerta aprende de los datos cuándo debe
+terminar una cita. Todas las recurrencias se calculan con un solo escaneo asociativo segmentado. En una GPU A100, una
+capa ASRN procesa 262{,}144 piezas en 60\,ms (FlashAttention 1{,}485\,ms, Mamba-2 216\,ms, RWKV-7 547\,ms), y un ASRN de
+50 millones de parámetros entrena a $\approx$200 mil piezas/s con cualquier largo de 1 mil a 32 mil (Transformer: 232
+mil con 1 mil, 96 mil con 32 mil). En una tarea de copia a larga distancia, ASRN aprende a copiar al pie de la letra en
+todas las semillas y es el único modelo de la comparación que sigue copiando en textos 4 veces más largos que los de
+entrenamiento (99.3\%; Transformer, Mamba-2 y RWKV-7: $\le$0.25\%). En WikiText-103, con $\approx$45 millones de
+parámetros, ASRN (perplejidad 57.0) mejora a un Transformer del mismo tamaño (64.3) y a Mamba-2 (59.5) y sigue
+mejorando con textos 4 veces más largos, mientras que RWKV-7 es mejor (47.9). En un experimento sintético controlado con
+citas de largo acotado, la puerta aprende esa regla de parada sin supervisión explícita: la racha de repetición más larga
+que escribe baja de 63 a 10--12 piezas (texto real: 10) con la misma pérdida de validación. El código, las pruebas y
+todas las mediciones son públicos.
+\end{abstract}
+
+\section{Introducción}
+
+Los Transformers~\cite{vaswani2017attention} calculan, para cada posición, un softmax sobre todas las posiciones
+anteriores. La memoria de ese cálculo puede volverse lineal recalculando~\cite{dao2022flashattention}, pero el trabajo
+no: en una A100, el tiempo de una capa de FlashAttention crece con un exponente ajustado de 1.90 en el largo del texto
+(sección~\ref{sec:layer}), y la capa que tarda 1.5\,ms con 1 mil piezas tarda 1.5\,s con 262 mil. Ese término
+cuadrático es el \emph{cuello de botella} que limita el largo del contexto al entrenar y al usar el modelo.
+
+Los modelos de costo lineal lo eliminan manteniendo un estado de tamaño fijo: la atención
+lineal~\cite{katharopoulos2020transformers}, los espacios de estados selectivos (Mamba,
+Mamba-2)~\cite{gu2023mamba,dao2024transformers} y redes recurrentes modernas como RWKV-7~\cite{peng2025rwkv7}. Pero un
+estado fijo no puede guardar al pie de la letra un trozo largo arbitrario: está demostrado, en teoría y en la práctica,
+que estos modelos copian y recuerdan peor~\cite{jelassi2024repeat,arora2023zoology}. Copiar no es una habilidad
+menor: es como un modelo de lenguaje reutiliza nombres, números, identificadores de código y citas de su contexto; es
+lo que hacen las \emph{cabezas de inducción} dentro de los Transformers~\cite{olsson2022induction}.
+
+ASRN toma un tercer camino. Conserva el acceso \emph{exacto} a piezas pasadas individuales, como la atención, pero solo
+a un número constante de candidatos por pieza, elegidos con hash aprendido; y agrega un modelo pequeño y explícito de
+la \emph{repetición} ---cuántas veces y cuán recientemente apareció el grupo de piezas actual, y cuánto lleva la cita en
+curso--- para que una puerta decida si conviene copiar. Las dos partes comparten una sola noción de tiempo: un reloj de
+tiempo propio aprendido.
+
+\paragraph{Aportes.} Hasta donde sabemos, este trabajo introduce lo siguiente:
+\begin{enumerate}[label=(\arabic*)]
+\item \textbf{Un reloj de tiempo propio aprendido para una capa de búsqueda dispersa.} Cada pieza adelanta un reloj en
+  una cantidad $\beta_t\ge0$ que depende de los datos; el tiempo propio acumulado $B_t$ define un núcleo continuo de
+  memoria $K_\kappa(t,s)=\alpha_s e^{-\kappa(B_t-B_s)}$ que se usa en dos papeles a la vez: \emph{normalizado}, como un
+  término de recencia por tabla en los puntajes de búsqueda, y \emph{sin normalizar}, como el núcleo de excitación de
+  una intensidad de Hawkes.
+\item \textbf{Copia guiada por Hawkes con una respuesta de freno no monótona aprendida.} Una intensidad de
+  Hawkes~\cite{hawkes1971spectra} por grupo de piezas y un contador de racha que se desvanece, ambos calculados con un
+  escaneo paralelo, alimentan la puerta de copia; la racha entra por una respuesta lineal por tramos parametrizada con
+  incrementos, que permite a la puerta aprender ``seguir copiando hasta el largo normal de una cita y entonces parar'' y
+  extrapolar ese freno de forma plana más allá de los datos.
+\item \textbf{Una capa de copia con hash}: casilleros de hash de signo aprendidos, una ventana constante de los $C$
+  compañeros de casillero más recientes, confirmación por sufijo exacto y valores de \emph{copiar lo siguiente} (el
+  vector de la pieza que siguió a la coincidencia), apilada con bloques locales de convolución corta (una capa ASRN cada
+  dos bloques) e inicializada de modo que cada parte nueva empieza sin efecto.
+\item \textbf{Una implementación eficiente}: un solo escaneo asociativo segmentado para todas las recurrencias (trabajo
+  $O(N)$, profundidad $O(\log N)$) y kernels Triton~\cite{tillet2019triton} para la atención por casilleros que
+  recalculan en la vuelta y no usan sumas atómicas; con la forma final y la compilación, el entrenamiento es 4.8 veces
+  más rápido que la primera versión.
+\item \textbf{Una evaluación} contra un Transformer con FlashAttention, Mamba-2 y RWKV-7 con el mismo ancho y número de
+  parámetros, que informa dónde gana ASRN y dónde no.
+\end{enumerate}
+
+\section{La capa ASRN}
+\label{sec:method}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{capa_diagrama.pdf}
+\caption{Dentro de una capa ASRN. Verde: \emph{dónde copiar} ---casilleros de hash aprendido, búsqueda de candidatos y
+puntaje. Naranja: \emph{si conviene copiar} ---memoria de repetición de grupos de piezas (vistos, intensidad de Hawkes,
+racha) calculada con un escaneo asociativo y leída por la puerta. El reloj de tiempo propio alimenta a las dos.}
+\label{fig:diagram}
+\end{figure}
+
+Las piezas $x_t\in\{0,\dots,V-1\}$ se convierten en vectores $E_t=\mathrm{Emb}[x_t]\in\mathbb{R}^d$. El modelo alterna
+\emph{bloques locales} causales, cada uno una convolución causal corta sobre la posición actual y las $k-1=3$
+anteriores seguida de una capa densa,
+\begin{equation}
+h\leftarrow h+\GELU\!\big(\mathrm{Conv}^{\mathrm{causal}}_k(\LN_1 h)\big),\qquad
+h\leftarrow h+W_2\,\GELU(W_1\LN_2 h),
+\end{equation}
+con capas ASRN, una después de cada dos bloques locales. La salida reutiliza la matriz del vocabulario,
+$p(x_{t+1}\mid x_{\le t})=\softmax(\mathrm{Emb}\,\LN_f h_t)$. No hay tabla de posiciones: el orden entra por las
+convoluciones y por el reloj. Una capa ASRN transforma el estado $h$ en
+\begin{equation}
+\boxed{\;h'_t=h_t+g_t\,W_o\,c_t\;}
+\label{eq:layer}
+\end{equation}
+donde $c_t$ es \emph{lo copiado} (sección~\ref{sec:search}) y $g_t\in(0,1)$ es la \emph{puerta} de copia
+(sección~\ref{sec:gate}). La figura~\ref{fig:diagram} muestra el flujo. Tamaños por defecto: $T=8$ tablas de $b=14$
+bits, $C=32$ candidatos, una confirmación de 16 dimensiones, sufijos de hasta 4 piezas y grupos de 1 a 4 piezas.
+
+\subsection{Reloj de tiempo propio}
+\label{sec:clock}
+Desde el estado normalizado $\hat h_t=\LN(h_t)$, cada capa calcula dos números por pieza:
+\begin{equation}
+\beta_t=\softplus(w_\beta^\top\hat h_t+b_\beta)\ge0,\qquad
+\alpha_t=2\,\sigma(w_\alpha^\top\hat h_t)\in(0,2),\qquad
+B_t=\sum_{u\le t}\beta_u .
+\label{eq:clock}
+\end{equation}
+$B_t$ es una reparametrización monótona del tiempo que depende de los datos: una pieza puede adelantar mucho el reloj
+(un cambio de tema) o casi nada (relleno), y $\alpha_s$ dice cuán memorable es la aparición $s$. La memoria se
+desvanece con el núcleo continuo
+\begin{equation}
+K_\kappa(t,s)=\alpha_s\,e^{-\kappa\,(B_t-B_s)},
+\label{eq:kernel}
+\end{equation}
+es decir, un núcleo exponencial $\alpha e^{-\kappa n}$ cuya ``distancia'' $n$ es tiempo propio y no número de piezas.
+Al empezar, $\beta_t=1$ y $\alpha_t=1$: el reloj cuenta piezas.
+
+\subsection{Dónde copiar: búsqueda dispersa con hash}
+\label{sec:search}
+Dos redes pequeñas producen $T\cdot b$ coordenadas de hash por pieza; la mitad de las tablas ven también la pieza
+anterior:
+\begin{equation}
+\varphi_t=\big[f_{\mathrm{palabra}}(E_t)\,;\,f_{\mathrm{contexto}}([E_t;E_{t-1}])\big]\in\mathbb{R}^{Tb},\qquad
+\kappa_\tau(t)=\sum_{j=0}^{b-1}2^j\,\mathbf{1}[\varphi_{t,\tau,j}>0].
+\end{equation}
+En la tabla $\tau$, la pieza $t$ solo considera piezas anteriores de su propio casillero, a lo sumo las $C$ más
+recientes: $\Nset_\tau(t)=\{$los $C$ valores más grandes de $s<t$ con $\kappa_\tau(s)=\kappa_\tau(t)\}$. Se obtienen
+ordenando las posiciones por casillero (orden estable) y mirando una ventana fija, así que el trabajo por pieza es
+constante y la causalidad se cumple por construcción ($s<t$). Cada candidato recibe el puntaje
+\begin{equation}
+\mathrm{puntaje}_\tau(t,s)=
+\underbrace{\frac{\langle\varphi_t,\varphi_s\rangle}{\sqrt{Tb}}}_{\text{parecido del hash}}
++\underbrace{\frac{\langle W_q\hat h_t,W_k\hat h_s\rangle}{\sqrt{16}}}_{\text{confirmación}}
++\underbrace{w^{\mathrm{suf}}_{\ell(t,s)}}_{\text{sufijo exacto}}
++\underbrace{\log\alpha_s-\frac{\gamma_\tau}{C}\,(B_t-B_s)}_{\text{núcleo de tiempo propio}},
+\label{eq:score}
+\end{equation}
+donde $\ell(t,s)\in\{0,\dots,4\}$ es el largo del sufijo exacto común ($x_{t-1}=x_{s-1}$, $x_{t-2}=x_{s-2}$, \dots)
+y $\gamma_\tau\ge0$ es una escala de tiempo aprendida por tabla. El último término es el logaritmo del
+núcleo~\eqref{eq:kernel}: después del softmax es un núcleo de tiempo propio \emph{normalizado}. La capa copia la pieza
+que vino \emph{después} de cada coincidencia:
+\begin{equation}
+a_\tau(t,s)=\softmax_{s\in\Nset_\tau(t)}\mathrm{puntaje}_\tau(t,s),\qquad
+o_\tau(t)=\sum_{s\in\Nset_\tau(t)}a_\tau(t,s)\,W_vE_{s+1},\qquad
+c_t=\frac{\sum_\tau o_\tau(t)}{\max(1,n_t)},
+\end{equation}
+con $n_t$ el número de tablas en las que $t$ tiene al menos un candidato ($o_\tau(t)=0$ si no tiene).
+
+\subsection{Si conviene copiar: intensidad de Hawkes y racha de repetición}
+\label{sec:repetition}
+La búsqueda dice \emph{de dónde} podría venir la continuación, pero no si el texto está citando ahora. Para el grupo de
+piezas que termina en $t$, $G_n(t)=(x_{t-n+1},\dots,x_t)$, $n=1,\dots,4$, la capa calcula
+\begin{align}
+v_n(t)&=\mathbf{1}\big[\exists\,s<t:\,G_n(s)=G_n(t)\big] &&\text{(visto)}\\
+\lambda_n(t)&=\sum_{s<t,\;G_n(s)=G_n(t)}\alpha_s\,e^{-\kappa_n(B_t-B_s)} &&\text{(intensidad de Hawkes)}\label{eq:hawkes}\\
+\ell_t&=v_4(t)\,\big(e^{-\kappa_r\beta_t}\,\ell_{t-1}+1\big),\quad\ell_0=0 &&\text{(racha de repetición)}\label{eq:streak}
+\end{align}
+La ecuación~\eqref{eq:hawkes} es la intensidad de un proceso puntual autoexcitado~\cite{hawkes1971spectra} cuyos eventos
+son las apariciones anteriores del mismo grupo de piezas, con el núcleo de tiempo propio \emph{sin normalizar}
+\eqref{eq:kernel} como excitación: crece con cuántas veces, cuán recientemente (en tiempo propio) y cuán memorables
+fueron las apariciones anteriores. La racha $\ell_t$ mide el largo de la cita en curso. Las tasas $\kappa_n,\kappa_r>0$
+se aprenden, empezando en el espectro geométrico $\kappa_n=1/(C\,4^{\,n-1})$ y $\kappa_r=1/(8C)$: los grupos cortos
+olvidan rápido y los largos recuerdan más.
+
+\subsection{La puerta y su respuesta no monótona}
+\label{sec:gate}
+\begin{equation}
+g_t=\sigma\Big(w_g^\top h_t+w_{\mathrm{conf}}^\top\mathrm{conf}_t+b
++\sum_{n=1}^{4}w_n\,v_n(t)+\sum_{n=1}^{4}u_n\log\!\big(1+\lambda_n(t)\big)+f(\ell_t)\Big),
+\end{equation}
+donde $\mathrm{conf}_t$ son cuatro señales de confianza de la búsqueda (fracción de tablas con candidatos, mejor
+puntaje, atención más alta y fracción de tablas de contexto con candidatos). La respuesta a la racha $f$ es lineal por
+tramos sobre 16 nodos equiespaciados en $\log(1+\ell)$ hasta $\ell=256$, parametrizada por \emph{incrementos}:
+\begin{equation}
+z=\frac{\log(1+\ell)}{\Delta},\;\;\Delta=\frac{\log 257}{15},\;\;i=\lfloor z\rfloor,\qquad
+f(\ell)=U_i+(z-i)(U_{i+1}-U_i),\qquad U_i=\sum_{j\le i}\delta_j .
+\label{eq:response}
+\end{equation}
+Una respuesta monótona (por ejemplo $u\log(1+\ell)$) no puede expresar ``seguir hasta el largo normal de una cita y
+entonces parar''. Con~\eqref{eq:response} sí, y como los nodos que nunca ven datos reciben gradiente cero, sus
+incrementos se quedan en cero y la curva se extiende \emph{plana} desde el último nodo con datos: el freno aprendido no
+desaparece en rachas más largas que cualquiera vista al entrenar.
+
+\paragraph{Por qué importa.} Con \emph{teacher forcing}, una puerta que solo ve señales que se saturan (vistos, sufijos
+de hasta 4 piezas) no distingue una cita de 5 piezas de una de 50. Aplica una sola probabilidad promedio de continuar,
+así que al escribir libremente los largos de las citas se vuelven geométricos, con una cola larga. Hacer observable el
+estado de la cita (Hawkes y racha) y no monótona la respuesta basta para que la regla de parada se \emph{aprenda}; la
+sección~\ref{sec:quote} lo mide.
+
+\subsection{Un escaneo asociativo para todas las recurrencias}
+\label{sec:scan}
+Vistos, intensidades de Hawkes y racha son recurrencias lineales $S_i=a_iS_{i-1}+b_i$ con $a_i\in[0,1]$. Las funciones
+afines se componen de forma asociativa, $(a_1,b_1)\circ(a_2,b_2)=(a_1a_2,\,a_2b_1+b_2)$, así que todas las posiciones se
+resuelven en paralelo con un escaneo par-impar~\cite{blelloch1990prefix,martin2018parallelizing}: trabajo $O(N)$,
+profundidad $O(\log N)$, memoria guardada constante por elemento y solo productos en $[0,1]$ y sumas (estable en fp32 y
+bf16). Un $a_i=0$ reinicia la recurrencia, así que muchos segmentos independientes se escanean a la vez. La intensidad
+de Hawkes reutiliza el orden de los vistos: ordenadas por la clave del grupo de piezas, la aparición anterior del mismo
+grupo es el elemento anterior y
+\begin{equation}
+S_i=a_i\,(S_{i-1}+\alpha_{i-1}),\qquad
+a_i=\begin{cases}e^{-\kappa_n(B_i-B_{i-1})}&\text{mismo grupo que }i-1\\0&\text{si no.}\end{cases}
+\end{equation}
+Vista como grafo, cada tabla y cada orden de grupo parten las posiciones en clases cuyas apariciones forman cadenas en
+el tiempo; la memoria de la capa es un bosque de cadenas y el escaneo hace paso de mensajes exacto sobre todas a la
+vez: la ``recurrencia dispersa'' del nombre.
+
+\paragraph{Arranque neutro.} $w_\alpha$, $\gamma$, $w_n$, $u_n$, $\delta_j$, $w^{\mathrm{suf}}$, $w_{\mathrm{conf}}$ y
+$W_q$ empiezan en cero, así que una capa nueva calcula al principio exactamente la capa base más simple y usa cada
+parte solo si el entrenamiento la encuentra útil. Por eso los modelos guardados con versiones anteriores cargan y dan
+la misma salida.
+
+\subsection{Complejidad}
+Por pieza y por tabla, ASRN puntúa a lo sumo $C$ candidatos de dimensión $Tb+16$ y promedia $C$ vectores de dimensión
+$d$: trabajo constante. El único paso más que lineal es ordenar las posiciones por casillero, $O(N\log N)$; la memoria
+guardada es $O(N)$ (unos 31 números por pieza y por unidad de $d$ en cada capa después de quitar copias redundantes,
+44\% menos que la primera versión). La atención necesita tiempo $O(N^2)$.
+
+\paragraph{Al escribir.} Cada capa guarda casilleros, valores, reloj, claves de los grupos y racha (un solo número por
+capa), y procesa cada pieza nueva contra esa memoria con las mismas fórmulas. Por defecto los candidatos se limitan a
+las posiciones cuya continuación está dentro del texto de inicio (\emph{memoria de lo ajeno}), para que el modelo no
+quede atrapado copiándose a sí mismo. La temperatura se aplica sin deformar la ley de largos de cita aprendida: si
+$\mathcal{C}_t$ es el conjunto de piezas que cerrarían un grupo de 4 ya visto, $p$ la distribución del modelo con $T=1$ y
+$q$ la distribución después de la temperatura y el recorte top-$k$, se muestrea con $q'_w=q_w\,p(\mathcal{C}_t)/q(\mathcal{C}_t)$
+para $w\in\mathcal{C}_t$ y $q'_w=q_w\,(1-p(\mathcal{C}_t))/(1-q(\mathcal{C}_t))$ fuera (\emph{temperatura que conserva la
+cita}): la probabilidad de seguir una cita es la del propio modelo y la temperatura solo afina la elección dentro de cada
+parte.
+
+\section{Experimentos}
+\label{sec:experiments}
+
+\paragraph{Montaje.} Todas las mediciones en GPU se hicieron en GPUs NVIDIA A100 de Google Colab con autocast en bf16
+(PyTorch 2.11; la medición de la historia de velocidad usó PyTorch 2.14, que \texttt{torch.compile} necesita). Los
+modelos de comparación tienen el mismo ancho y casi el mismo número de parámetros que ASRN: un Transformer pre-norma con
+RoPE~\cite{su2024roformer} y FlashAttention (SDPA de PyTorch), y nuestras reimplementaciones de Mamba-2 y RWKV-7, que
+usan los kernels Triton de flash-linear-attention~\cite{yang2024fla} para su recurrencia (el resto es PyTorch sin
+fusionar, así que su velocidad aquí no representa a sus versiones oficiales optimizadas). Todos usan el mismo bucle de
+entrenamiento: AdamW (decaimiento 0.1 en las matrices), calentamiento y coseno hasta 1/10, recorte del gradiente en 1.0 y
+los mismos lotes. Para cada modelo se elige la mejor de dos tasas de aprendizaje ($10^{-3}$, $3\cdot10^{-3}$) con la
+semilla 0 y se repite con 3 semillas; se informa media $\pm$ desviación estándar. ``ASRN (cada 2)'' es la forma por
+omisión (una capa ASRN cada dos bloques locales); ``ASRN (cada 1)'' es la forma anterior, con una capa ASRN por bloque.
+Las comparaciones con los otros modelos (secciones~\ref{sec:layer} a~\ref{sec:lm}) son la quinta corrida en GPU del
+desarrollo (resultados crudos en \nolinkurl{archive_v89/resultados/corrida_5}), salvo donde se indica otro montaje; la
+sección~\ref{sec:quote} cita además el banco de pruebas del paquete \texttt{asrn} 1.0
+(\nolinkurl{resultados/banco_a100}).
+
+\subsection{El cuello de botella: una capa de 1 mil a 262 mil piezas}
+\label{sec:layer}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{capa.pdf}
+\caption{Una capa ($d=512$, 8 cabezas, lote 1, ida y vuelta, bf16, A100 de 80\,GB). Izquierda: tiempo; derecha: memoria
+máxima; los dos ejes en escala logarítmica. La atención ingenua (matriz $N\times N$ explícita) se queda sin memoria
+desde 32{,}768 piezas.}
+\label{fig:layer}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrrrrr}
+\toprule
+& \multicolumn{3}{c}{tiempo (ms)} & \multicolumn{2}{c}{memoria (GB)} & exponente \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+Capa & 1{,}024 & 32{,}768 & 262{,}144 & 32{,}768 & 262{,}144 & del tiempo\\
+\midrule
+ASRN & 11.1 & \textbf{12.8} & \textbf{59.7} & 1.29 & 10.34 & \textbf{0.60}\\
+FlashAttention & \textbf{1.5} & 25.9 & 1{,}484.7 & \textbf{0.51} & \textbf{4.05} & 1.90\\
+Mamba-2 & 5.1 & 17.5 & 215.9 & 1.62 & 12.89 & 1.15\\
+RWKV-7 & 9.1 & 72.1 & 546.8 & 2.61 & 20.83 & 0.97\\
+\bottomrule
+\end{tabular}
+\caption{Una capa, ida y vuelta. El exponente se ajusta con los textos más largos (1 = lineal, 2 = cuadrático). ASRN
+es la capa más rápida desde 32 mil piezas y 24.9 veces más rápida que FlashAttention con 262 mil.}
+\label{tab:layer}
+\end{table}
+
+La figura~\ref{fig:layer} y la tabla~\ref{tab:layer} muestran el cuello de botella directamente. FlashAttention tiene
+memoria lineal pero tiempo cuadrático (exponente ajustado 1.90). El tiempo de ASRN es casi plano hasta 16 mil piezas
+---domina un costo fijo de $\approx$11\,ms por llamada--- y después crece de forma lineal: con 262{,}144 piezas tarda
+59.7\,ms, 24.9 veces menos que FlashAttention, 3.6 menos que Mamba-2 y 9.2 menos que RWKV-7. Con textos cortos,
+FlashAttention y Mamba-2 son más rápidas. La memoria de ASRN es lineal pero unas 2.6 veces la de FlashAttention (por
+debajo de Mamba-2 y RWKV-7 en nuestras implementaciones).
+
+\subsection{Velocidad de entrenamiento}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.72\linewidth]{modelo.pdf}
+\caption{Velocidad de entrenamiento de modelos de $\approx$50 millones de parámetros con 32{,}768 piezas por paso (lote
+$\times$ largo), bf16, sin compilar, A100 de 80\,GB. La velocidad de ASRN no depende del largo del texto.}
+\label{fig:throughput}
+\end{figure}
+
+Con el número de piezas por paso fijo, un modelo cuyo costo por pieza no depende del largo debería procesar piezas al
+mismo ritmo con cualquier largo. ASRN lo hace (figura~\ref{fig:throughput}): 200.3, 201.5, 199.2 y 199.9 mil piezas/s
+con 1, 4, 16 y 32 mil piezas. El Transformer es 1.16 veces más rápido con 1{,}024 piezas, empata con 4{,}096 y es 1.45 y
+2.08 veces más lento con 16 y 32 mil. Compilando los dos con \texttt{torch.compile} (A100 de 40\,GB, PyTorch 2.14), ASRN
+entrena a 214.5 mil piezas/s y el Transformer a 271.6 mil con 1{,}024 piezas, pero a 103.9 mil con 32{,}768 (ASRN 212.4
+mil, 2.04 veces más rápido). Memoria con 32 mil: ASRN 22.1\,GB, Transformer 22.3\,GB, Mamba-2 34.1\,GB, RWKV-7
+31.9\,GB.
+
+\subsection{Copia a larga distancia y generalización a textos más largos}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{copia.pdf}
+\caption{Aciertos al copiar (media de 3 semillas). Cada texto de entrenamiento de 1{,}024 piezas es una mitad al azar
+seguida de su repetición exacta, así que la segunda mitad solo se puede predecir copiando desde 512 piezas atrás. Se
+evalúa también con textos 4 y 16 veces más largos, nunca vistos al entrenar. Al azar: 0.2\%.}
+\label{fig:copy}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+Modelo ($\approx$2.2--2.8 millones de parámetros) & 1{,}024 (1$\times$) & 4{,}096 (4$\times$) & 16{,}384 (16$\times$)\\
+\midrule
+ASRN (cada 2) & $\mathbf{99.97\pm0.03}$ & $\mathbf{99.3\pm0.8}$ & $\mathbf{76.9\pm22.9}$\\
+ASRN (cada 1) & $\mathbf{99.98\pm0.01}$ & $\mathbf{99.6\pm0.7}$ & $\mathbf{79.9\pm33.4}$\\
+Transformer (RoPE, FlashAttention) & $70.8\pm47.3$ & $0.19\pm0.00$ & $0.19\pm0.01$\\
+Mamba-2 & $0.24\pm0.05$ & $0.20\pm0.02$ & $0.20\pm0.01$\\
+RWKV-7 & $2.4\pm2.1$ & $0.25\pm0.05$ & $0.18\pm0.01$\\
+Solo bloques locales (ASRN sin sus capas ASRN) & $0.20\pm0.05$ & $0.19\pm0.02$ & $0.20\pm0.01$\\
+\bottomrule
+\end{tabular}
+\caption{Aciertos al copiar (\%), 2{,}000 pasos de entrenamiento, vocabulario de 512, media $\pm$ desviación en 3
+semillas.}
+\label{tab:copy}
+\end{table}
+
+Es la tarea para la que se diseñó ASRN (figura~\ref{fig:copy}, tabla~\ref{tab:copy}). ASRN la aprende en todas las
+semillas y sigue copiando con textos 4 veces más largos (99.3\%); con 16 veces el resultado varía entre semillas. El
+Transformer la aprende en algunas semillas pero falla por completo más allá de su largo de entrenamiento, porque sus
+posiciones no se extrapolan~\cite{press2022alibi}. Mamba-2 y RWKV-7 se quedan al azar: un estado de tamaño fijo no puede
+guardar 512 piezas al azar al pie de la letra~\cite{jelassi2024repeat}. Quitar las capas ASRN quita por completo la
+capacidad: la copia viene de ellas.
+
+\subsection{Modelado de lenguaje}
+\label{sec:lm}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{texto.pdf}
+\caption{Perplejidad de validación en WikiText-103 (más bajo es mejor) después de entrenar con los mismos 30 millones
+de piezas y textos de 1{,}024; evaluada con 1{,}024 y 4{,}096 piezas. Punto: media de 3 semillas; raya: $\pm1$
+desviación.}
+\label{fig:text}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+Modelo & Parámetros & Perplejidad con 1{,}024 & Perplejidad con 4{,}096 & Minutos por corrida\\
+\midrule
+ASRN (cada 2) & 45.1 M & $57.02\pm0.32$ & $53.06\pm0.36$ & 3.5\\
+ASRN (cada 1) & 44.3 M & $56.48\pm0.86$ & $52.46\pm0.91$ & 3.9\\
+Transformer & 44.6 M & $64.26\pm1.23$ & $122.6\pm2.5$ & 2.8\\
+Mamba-2 & 43.9 M & $59.46\pm0.50$ & $58.34\pm0.60$ & 4.8\\
+RWKV-7 & 43.0 M & $\mathbf{47.87\pm0.15}$ & $\mathbf{45.83\pm0.11}$ & 7.5\\
+\bottomrule
+\end{tabular}
+\caption{WikiText-103~\cite{merity2016pointer} (tokenizador de GPT-2), $d=512$, 30 millones de piezas de
+entrenamiento, 3 semillas.}
+\label{tab:text}
+\end{table}
+
+Con los mismos datos y el mismo tamaño (figura~\ref{fig:text}, tabla~\ref{tab:text}), ASRN llega a una perplejidad de
+57.0, 11\% por debajo del Transformer (64.3) y 4\% por debajo de Mamba-2 (59.5). RWKV-7 es claramente mejor (47.9). Todos
+los modelos de costo lineal mejoran con textos 4 veces más largos (usan el contexto extra), mientras que el Transformer
+empeora hasta 122.6. La comparación es a igual cantidad de datos, no a igual cómputo.
+
+\subsection{Aprender cuándo dejar de copiar}
+\label{sec:quote}
+
+\input{seccion_citas_es.tex}
+
+\subsection{Forma e ingeniería}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\linewidth]{historia.pdf}
+\caption{Velocidad de entrenamiento del modelo de 50 millones (1{,}024 piezas, lote 32, A100 de 40\,GB, PyTorch 2.14),
+todo medido en la misma sesión: la primera versión, después del trabajo de ingeniería, con una capa ASRN cada dos
+bloques y con \texttt{torch.compile}; el Transformer como referencia. Miles de piezas por segundo.}
+\label{fig:history}
+\end{figure}
+
+\paragraph{Una capa ASRN cada dos bloques.} Gastar los mismos parámetros en más bloques locales y la mitad de capas
+ASRN mantiene la calidad dentro de la variación entre semillas (tablas~\ref{tab:copy} y~\ref{tab:text}) y entrena
+13--18\% más rápido; es la forma por omisión. \paragraph{Bloques locales.} Cambiar la convolución local por una memoria
+que se desvanece por canal, calculada con el mismo escaneo, baja la perplejidad 5.7\% (56.2\,$\to$\,53.1, una semilla)
+pero rompe la generalización de la copia a textos más largos (35\% con 4 veces en lugar de 100\%), así que la
+convolución sigue por omisión. \paragraph{Kernels.} Un kernel para el escaneo segmentado, kernels fusionados para la
+atención por casilleros que recalculan en la vuelta, una vuelta sin sumas atómicas y menos conversiones de tipo (43\%
+menos números convertidos por capa), junto con la forma de cada dos y la compilación, llevaron el entrenamiento de 44.9
+mil a 214.5 mil piezas/s (figura~\ref{fig:history}), con salidas iguales a la implementación de referencia salvo el
+redondeo.
+
+\section{Trabajo relacionado}
+
+\paragraph{Atención eficiente.} La atención dispersa por hash sensible a la localidad
+(Reformer~\cite{kitaev2020reformer}) o por agrupamiento (Routing Transformer~\cite{roy2021routing}) también limita
+cada pregunta a llaves parecidas. ASRN difiere en lo que calcula: los valores son los vectores de las piezas
+\emph{siguientes} (una operación de copia, como en las cabezas de inducción~\cite{olsson2022induction}), los candidatos
+son los compañeros de casillero más recientes bajo un hash de signo aprendido, los puntajes incluyen coincidencias de
+sufijo exacto y un olvido en tiempo propio, y la salida pasa por una puerta que conoce la repetición.
+FlashAttention~\cite{dao2022flashattention} hace que la atención exacta use memoria lineal, pero su tiempo sigue siendo
+cuadrático.
+
+\paragraph{Modelos de costo lineal.} La atención lineal~\cite{katharopoulos2020transformers}, los espacios de estados
+selectivos~\cite{gu2023mamba,dao2024transformers} y RWKV-7~\cite{peng2025rwkv7} usan un estado de tamaño fijo. El olvido
+que depende de los datos es central en ellos (el paso de tiempo de Mamba que depende de la entrada, el olvido dinámico
+de RWKV). El reloj de ASRN se parece en espíritu pero se usa distinto: los incrementos aprendidos se acumulan en un solo
+tiempo propio por capa, compartido por todas las memorias de esa capa, y se aplican a \emph{coincidencias exactas y
+dispersas} ---como sesgo de búsqueda normalizado y como núcleo de la intensidad de un proceso puntual--- y no a la
+transición de un estado denso. Los modelos de estado fijo están limitados al copiar y
+recordar~\cite{jelassi2024repeat,arora2023zoology}; nuestros resultados de copia coinciden.
+
+\paragraph{Mecanismos de copia y procesos puntuales.} Los mecanismos de puntero y de
+copia~\cite{vinyals2015pointer,gu2016copynet,see2017pointergen} mezclan generar y copiar desde una fuente codificada.
+Los procesos de Hawkes~\cite{hawkes1971spectra} se han combinado con redes neuronales para modelar secuencias de
+eventos~\cite{mei2017neural,zuo2020transformer}. En ASRN la intensidad de Hawkes no es la salida del modelo: es una
+señal interna de repetición dentro de un modelo de lenguaje, calculada sobre las apariciones de grupos de piezas en
+tiempo propio, que le dice a la puerta de copia cuán establecida está la repetición actual.
+
+\paragraph{Escaneos paralelos.} Los escaneos asociativos~\cite{blelloch1990prefix} paralelizan las recurrencias
+lineales~\cite{martin2018parallelizing,smith2023s5}; ASRN usa un solo escaneo segmentado para todas sus recurrencias
+de repetición.
+
+\section{Limitaciones}
+
+\begin{itemize}
+\item \textbf{Escala.} Modelos de hasta $\approx$50 millones de parámetros y 30 millones de piezas de entrenamiento; el
+  comportamiento a mayor escala no se mide aquí. El repositorio incluye el reparto de pesos con FSDP2 y un kit listo
+  para entrenar un modelo de 103.5 millones de parámetros con FineWeb~\cite{penedo2024fineweb}
+  (\nolinkurl{entrenar_100m/}), cuya primera corrida está planeada para v1.1.
+\item \textbf{Mecanismos de regulación.} La puerta, el reloj y las señales de Hawkes y de racha no son intrusivos en
+  las tareas de copia pura, donde toda posición evaluada pide copiar (su presencia no degrada la exactitud y quitarlos
+  tampoco la cambia), y su papel activo se valida en un experimento sintético controlado (sección~\ref{sec:quote}: dos
+  semillas, $d=64$, mecanismos evaluados en conjunto y no uno por uno). Su ablación a gran escala en corpus naturales
+  con distractores y cambios de tema está planeada para v1.1 (sección~\ref{sec:future}).
+\item \textbf{Calidad.} RWKV-7 modela mejor el texto a esta escala; la ventaja de ASRN es la copia y la velocidad con
+  contextos largos. En texto que nunca se repite, experimentos anteriores midieron a ASRN un poco peor que una línea base
+  solo local.
+\item \textbf{Velocidad.} Con textos cortos el Transformer entrena más rápido (1.16 veces sin compilar y 1.27 compilado,
+  con 1 mil piezas); ahí domina el costo fijo de ASRN por llamada ($\approx$11\,ms por capa). Su memoria es
+  $\approx$2.6 veces la de FlashAttention.
+\item \textbf{Comparación.} Mamba-2 y RWKV-7 son reimplementaciones con solo la recurrencia optimizada; las
+  comparaciones son a igual cantidad de datos, no a igual cómputo; se probaron solo dos tasas de aprendizaje por modelo;
+  la generalización de la copia a 16 veces el largo varía entre semillas.
+\end{itemize}
+
+\section{Hoja de ruta / Trabajo futuro (v1.1+)}
+\label{sec:future}
+
+ASRN 1.0 entrena un modelo de $\approx$50 millones de parámetros a una velocidad que no depende del largo del texto en una
+sola A100 ($\approx$200 mil piezas/s de 1 mil a 32 mil piezas en la figura~\ref{fig:throughput}; 170--173 mil piezas/s
+de 1{,}024 a 32{,}768 piezas en el banco de pruebas del paquete \texttt{asrn} 1.0). Para escalar más allá de 100
+millones de parámetros, el lanzamiento incluye el reparto de pesos con FSDP2 (\texttt{repartir\_fsdp}) y
+\nolinkurl{entrenar_100m/}, un kit listo para entrenar un modelo de 103.5 millones de parámetros con FineWeb. Los
+siguientes pasos son:
+\begin{itemize}
+\item \textbf{La ablación a gran escala de los mecanismos de regulación} (la puerta y sus señales, el reloj, Hawkes y
+  la racha) en corpus naturales con distractores y cambios de tema.
+\item \textbf{La primera corrida de 100 millones de parámetros} con FineWeb, con \nolinkurl{entrenar_100m/}.
+\item \textbf{Escritura en tiempo $O(1)$ por pieza}: un anillo por casillero con sus $C$ posiciones más recientes y una
+  tabla hash por grupo de piezas con el estado de Hawkes de su última aparición, para que cada pieza nueva lea un número
+  constante de posiciones.
+\item \textbf{Mezcla de las tablas por su normalizador logarítmico}: un kernel Triton para esta mejora candidata de la
+  búsqueda, que no forma parte de 1.0, y repetir su medición en MQAR.
+\item \textbf{Grillas de tasas de aprendizaje más anchas} para todos los modelos, incluidas $3\cdot10^{-4}$ y
+  $6\cdot10^{-4}$ para el Transformer.
+\item \textbf{Comparaciones compiladas y con implementaciones fusionadas}: todos los modelos compilados (PyTorch
+  $\ge$ 2.14) y Mamba-2 con \texttt{causal-conv1d}.
+\item \textbf{Propuestas de kernel}, ninguna de las cuales cambia el modelo: una ventana deslizante persistente que lee
+  cada llave una vez, un solo ordenamiento de grupos de piezas compartido entre capas, un ordenamiento radix de 14 bits
+  para el orden por casillero y un escaneo paralelo en rejilla.
+\end{itemize}
+
+\section{Conclusión}
+
+ASRN elimina el término cuadrático de la atención para el trabajo que más necesita acceso exacto al pasado ---encontrar
+y reutilizar lo que ya apareció--- sin perder esa exactitud. Su diseño separa responsabilidades: la búsqueda dispersa con
+hash decide de dónde copiar y hace la recuperación exacta; una puerta que lee intensidades de Hawkes y una racha de
+repetición con una respuesta no monótona aprendida decide si conviene copiar y cuándo parar; y un reloj de tiempo propio
+aprendido les da a las dos una sola noción de tiempo, dependiente de los datos. En las tareas de copia pura el núcleo de
+búsqueda basta por sí solo y los mecanismos de regulación no son intrusivos; en un experimento sintético controlado con
+citas acotadas aprenden, sin supervisión explícita, a frenar el aliasing de estado: la racha más larga que escriben baja
+de 63 a 10--12 piezas con la misma pérdida de validación. A la escala probada, ASRN es la capa más rápida con textos
+largos, entrena a una velocidad que no depende del largo del texto y es el único modelo de la comparación que copia
+desde muy atrás y generaliza esa habilidad a textos más largos. La ablación a gran escala de los mecanismos de
+regulación en corpus naturales y la primera corrida de 100 millones de parámetros son los siguientes pasos
+(sección~\ref{sec:future}).
+
+\section*{Reproducibilidad}
+La implementación completa (el código de v89, ahora \nolinkurl{asrn/nucleo.py} en el paquete \texttt{asrn}), sus pruebas
+automáticas, los cuadernos de GPU que produjeron cada número de este artículo, los resultados crudos
+(\nolinkurl{archive_v89/resultados/*/resultados.json}) y los programas que dibujan las figuras son
+públicos~\cite{calvario2026asrncode} con licencia Apache 2.0 y están archivados junto con este preprint. El experimento
+sintético de citas es \nolinkurl{archive_v89/experimentos/experimento_cita_v87.py}; la comparación en GPU es
+\nolinkurl{experimentos/pruebas_gpu_a100.ipynb}; el banco de pruebas que cita la sección~\ref{sec:quote} es
+\nolinkurl{experimentos/banco_a100.ipynb}, con sus resultados en \nolinkurl{resultados/banco_a100}.
+
+\section*{Contribuciones del autor}
+Alexis Calvario concibió, diseñó, implementó y dirigió ASRN: la idea de una capa de copia que encuentra dónde apareció
+antes el contexto actual, el reloj de tiempo propio, el uso de una intensidad de Hawkes y una racha para decidir cuándo
+copiar, la implementación y los experimentos, y la dirección de cada versión (qué probar, qué resultados conservar y
+cuáles descartar). Cada afirmación está respaldada por código que se puede correr y por las mediciones publicadas.
+
+\section*{Licencia y cómo citar}
+Este preprint (texto y figuras) se distribuye con licencia CC BY 4.0: se puede compartir y adaptar dando crédito al
+autor. El código se distribuye con licencia Apache 2.0. Cítese como: A.~Calvario, \emph{ASRN: Adaptive Sparse
+Recurrence Networks---linear-memory long-range copying with a learned proper-time clock and a Hawkes-gated copy gate},
+preprint, Zenodo, 2026\ifx\zenododoi\empty\else, doi:\zenododoi\fi.
+
+\bibliographystyle{unsrtnat}
+\bibliography{referencias}
+
+\end{document}

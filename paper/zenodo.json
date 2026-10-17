@@ -1,0 +1,36 @@
+{
+  "title": "ASRN: Adaptive Sparse Recurrence Networks — Linear-memory long-range copying with a learned proper-time clock and a Hawkes-gated copy gate",
+  "upload_type": "publication",
+  "publication_type": "preprint",
+  "version": "1.0",
+  "language": "eng",
+  "license": "cc-by-4.0",
+  "access_right": "open",
+  "creators": [
+    {
+      "name": "Calvario, Alexis",
+      "affiliation": "Independent researcher"
+    }
+  ],
+  "description": "<p>Self-attention compares every token with every previous one, so its time grows quadratically with sequence length. Linear-time alternatives (selective state-space models, modern RNNs) compress the past into a fixed-size state and lose the ability to copy exact spans from far back.</p><p><b>ASRN</b> (Adaptive Sparse Recurrence Network) is a layer that keeps exact long-range retrieval with O(N) memory and O(N log N) time. It (i) groups positions into buckets with learned sign hashes and lets each token attend only to its C most recent bucket mates, copying the token that followed each match; (ii) measures time on a learned, data-dependent <b>proper-time clock</b> B<sub>t</sub> = Σ β<sub>u</sub> that sets the decay of a continuous memory kernel α<sub>s</sub> e<sup>−κ(B<sub>t</sub>−B<sub>s</sub>)</sup>, shared by the retrieval scores and by a <b>Hawkes (self-exciting) intensity</b> over repeated n-grams; and (iii) controls copying with a gate that reads those intensities and a repetition streak through a learned <b>non-monotonic response</b>, so that the gate learns from data when a quotation should stop. All recurrences run as one segmented associative scan.</p><p>On an A100 GPU one ASRN layer processes 262,144 tokens in 60 ms (FlashAttention 1,485 ms, Mamba-2 216 ms, RWKV-7 547 ms); a 50M-parameter ASRN trains at about 200k tokens/s at every sequence length from 1k to 32k; ASRN is the only model of the comparison that copies from far back on inputs 4× longer than in training (99.3%); on WikiText-103 (~45M parameters) it reaches perplexity 57.0 versus 64.3 (Transformer) and 59.5 (Mamba-2), while RWKV-7 is better (47.9).</p><p>Includes the English and Spanish versions of the preprint. Code, tests and all measurements: https://github.com/KIROKOWA/ASRN-1 (Apache 2.0).</p>",
+  "keywords": [
+    "language models",
+    "efficient attention",
+    "sparse attention",
+    "long context",
+    "copying",
+    "Hawkes process",
+    "proper time",
+    "associative scan",
+    "linear memory",
+    "ASRN"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/KIROKOWA/ASRN-1",
+      "relation": "isSupplementedBy",
+      "resource_type": "software"
+    }
+  ],
+  "notes": "Author: Alexis Calvario (conception, architecture, implementation, experiments and direction). Code: Apache 2.0; text and figures: CC BY 4.0."
+}

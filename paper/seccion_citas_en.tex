@@ -1,0 +1,86 @@
+% Body of Section "Learning when to stop copying" (\input from ASRN_Calvario_2026_en.tex).
+% Sources: archive_v89/docs/ASRN_v89_Whitepaper.md (Sections 3--4 and 6), resultados/banco_a100/RESUMEN.md and
+% archive_v89/docs/ESTABILIDAD_Y_BANCO.md (Section 5.7).
+
+ASRN separates two responsibilities. Hashed sparse retrieval decides \emph{where} to copy from---learned hash tables,
+candidate windows, and scores with exact suffix, confirmation and the proper-time term---and performs exact recall. The
+gate, the proper-time clock and the Hawkes and streak signals decide \emph{whether} to copy and when to stop: they are
+regulation mechanisms for open-ended generation. Pure-copy tasks cannot exercise them, because every evaluated position
+requires a copy. On such tasks the retrieval core is sufficient on its own and the regulation mechanisms are
+non-intrusive: in the release benchmark of the \texttt{asrn} 1.0 package (\nolinkurl{resultados/banco_a100}; A100,
+3 seeds, the package's default layer), ASRN reaches $99.9\pm0.2$\% on copy at 4$\times$ the training length and
+$98.5\pm1.8$\% on multi-query associative recall (MQAR)~\cite{arora2023zoology} with 4$\times$ the key--value pairs, and
+removing these mechanisms one at a time leaves accuracy within seed variation. On MQAR at 2{,}048 tokens the means are
+98.51\% for the full layer, 98.88\% without the gate, 98.49\% with the gate but without its signals, 99.25\% without the
+clock and 97.81\% without Hawkes and streak; on copy, among the runs that left the initial plateau, every variant stays
+at or above 99.06\% at 4$\times$ (one of three seeds without the gate and one without the clock did not leave it within
+the 2{,}000-step budget, a difference that three seeds cannot separate from chance). Only removing the ASRN layers
+altogether fails both tasks (chance level in 3 of 3 seeds). The active role of the regulation mechanisms is therefore
+tested where they are meant to act: free generation of text whose quotations have a bounded length.
+
+\paragraph{Setup.} The training text consists of random, unpredictable tokens with occasional quotations of an earlier
+span of uniform length 6--12, so quotations always end, and in the real text no run of already-seen 4-grams exceeds
+$\approx$9--10 tokens. The experiment comes from the development of the layer. v85 is the layer without the clock, the
+Hawkes intensities and the streak: its gate sees only saturating signals (seen flags and suffixes up to 4 tokens). v86
+introduced those three together, with a learned non-monotonic streak response that had one free value per node; v87
+parametrizes that response by increments, as in Eq.~\eqref{eq:response}. The experiment therefore evaluates the
+regulation mechanisms jointly against v85, not one by one. All models have $d=64$, 2 layers and sequences of $L=256$
+tokens, with seeds 0 and 1; v85 and v86 were trained for 3{,}000 steps on 400k tokens, each seen about 30 times, and v87
+for 6{,}000 steps on fresh data. Each model writes 128 tokens from 128-token prompts of 64 validation texts, with memory
+of the other on (the default), and its writing is compared with the real continuation: the fraction of written tokens
+that close an already-seen 4-gram (\emph{quoted}) and the lengths of the runs of such tokens (\emph{streaks}), pooling
+both seeds.
+
+\paragraph{The gate learns a cliff.} From the language-modeling loss alone, with no explicit supervision, both seeds
+learn almost the same streak response $f(\ell)$: it pushes to copy when a quotation starts ($+4$ at
+$\ell\approx0.5$--1) and closes hard just beyond the longest quotation in the data ($-3.9$ and $-3.6$ at $\ell\approx12$
+in v86). In v86 the nodes at $\ell\ge18$ never saw data and stayed at zero, so the brake vanished for longer streaks
+(without memory of the other, one sample got stuck copying its own output for 85 tokens). With increments (v87) those
+nodes inherit the last learned value: the brake reaches $-8.3$ and $-9.0$ and stays flat up to $\ell=256$. A monotone
+response, $u_r\log(1+\ell)$, did not brake long quotations (it learned $u_r=+0.28$): stopping requires a response that
+rises and then falls.
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{lrrrrr}
+\toprule
+& \multicolumn{4}{c}{$T=0.8$, top-$k=40$ (default sampling)} & $T=1$\\
+\cmidrule(lr){2-5}\cmidrule(lr){6-6}
+Text & quoted & mean streak & max streak & streaks $>9$ & max streak\\
+\midrule
+Real continuation & 15.6\% & 5.6 & 10 & 0.9\% & 10\\
+v85 (saturating signals)$^{\ast}$ & 19.2\% & 11.1 & 63 & 46.5\% & 19\\
+v86 (clock, Hawkes, streak) & 14.4\% & 7.1 & 12 & 13.2\% & 12\\
+\bottomrule
+\end{tabular}
+\caption{Writing 128 tokens from 128-token prompts in the bounded-quotation experiment (seeds 0 and 1 pooled, memory of
+the other on). \emph{Quoted}: fraction of written tokens that close an already-seen 4-gram; \emph{streak}: a run of
+such tokens; streaks $>9$: share of streaks longer than 9 tokens. $^{\ast}$v85 with seen-flag weight 1.0, without its
+writing heuristic (see text). Validation loss: 3.8875 / 3.8879 (v85), 3.8951 / 3.8856 (v86).}
+\label{tab:quote}
+\end{table}
+
+\paragraph{Effect on writing.} With the default sampling ($T=0.8$, top-$k=40$), v86 brings the written text close to
+the real continuation without any sampling knob (Table~\ref{tab:quote}): the maximum written streak falls from 63 to
+12 (real text: 10), streaks longer than 9 from 46.5\% to 13.2\% (real: 0.9\%), the mean streak from 11.1 to 7.1 (real:
+5.6) and the quoted fraction from 19.2\% to 14.4\% (real: 15.6\%). At $T=1$ the maximum falls from 19 to 12. v85
+relied on a fixed writing heuristic that halves the weight of the seen flags in its gate; with it, at $T=0.8$, v85
+quotes only 4.1\% of the tokens, but its maximum streak is still 51 and 55.8\% of its streaks exceed 9: the heuristic
+lowered how often the model quotes, not how long. Validation loss is unchanged: 3.8875 and 3.8879 for v85, 3.8951 and
+3.8856 for v86 (seeds 0 and 1). In v87 the maximum written streak is 10--11 in all conditions, and the
+quotation-preserving temperature (Section~\ref{sec:method}, \emph{Generation}) lowers the share of streaks longer than
+9 at $T=0.8$ from 3.5--6.0\% to 0.5--1.0\% (real text: 0.9\%).
+
+\paragraph{Reading.} These mechanisms fix \emph{state aliasing}: without the streak, a quotation of 5 tokens and one of
+50 are the same state for the gate, which can then apply only one average continuation rate. Making the quotation state
+observable and the response non-monotonic is enough for the stopping rule to emerge from training, at no cost in
+validation loss.
+
+\paragraph{Scope.} This is a controlled synthetic experiment: one task, two seeds, $d=64$, and the v85/v86 comparison
+comes from a regime in which each training token was seen about 30 times. It validates the regulation mechanisms
+jointly, together with the comparison of monotone and non-monotonic responses, not each mechanism on its own. One known
+limit remains: the quotation-preserving temperature does not cover the \emph{start} of a quotation, so at $T<1$ the
+model quotes more often than the real text (20.5--23.4\% of written tokens, against 15.6\%). The ablation of these
+mechanisms at scale, on natural corpora with distractors and topic shifts, is planned for v1.1
+(Section~\ref{sec:future}). The archived script \nolinkurl{archive_v89/experimentos/experimento_cita_v87.py} compares
+v85 with v87 and uses fresh data by default; v86 is not archived.
