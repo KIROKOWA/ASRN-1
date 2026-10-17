@@ -36,8 +36,9 @@ Uso:
     python benchmarks/experimento_citas.py --semillas 0 1 2              # una corrida por semilla -> semilla_<s>.json
     python benchmarks/experimento_citas.py --resumir                     # junta las semillas -> resultados.json y
                                                                          # RESUMEN.md
-Cada modelo tardo 39-87 min en CPU con un hilo (6 000 pasos, 4 nucleos compartidos); las semillas se pueden correr en procesos separados. Si
-una corrida se corta, volver a lanzarla retoma desde el ultimo modelo terminado de cada semilla."""
+Cada modelo tardo 39-87 min en CPU con un hilo (6 000 pasos, 4 nucleos compartidos); las semillas se pueden correr en
+procesos separados. Con --dispositivo cuda corre en la GPU (lo usa benchmarks/asrn_colab.ipynb). Si una corrida se corta,
+volver a lanzarla retoma desde el ultimo modelo terminado de cada semilla."""
 import argparse
 import datetime
 import glob
@@ -126,7 +127,7 @@ def modo_clave(t, k, ajeno):
     return f"T={t}, top_k={k}, memoria_de_lo_ajeno={ajeno}"
 
 
-def entorno():
+def entorno(dispositivo='cpu'):
     try:
         commit = subprocess.run(['git', '-C', _RAIZ, 'rev-parse', '--short', 'HEAD'], capture_output=True,
                                 text=True).stdout.strip()
@@ -134,15 +135,17 @@ def entorno():
         commit = ''
     return {'fecha': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),
             'torch': torch.__version__, 'python': platform.python_version(), 'hilos': torch.get_num_threads(),
+            'dispositivo': str(dispositivo),
+            'gpu': torch.cuda.get_device_name(0) if str(dispositivo).startswith('cuda') else None,
             'cpu': platform.processor() or platform.machine(), 'commit': commit}
 
 
-def correr_semilla(semilla, pasos, salida):
+def correr_semilla(semilla, pasos, salida, dispositivo='cpu'):
     datos = texto_con_citas(pasos * LOTE * (LARGO + 1) + LARGO, semilla=1)     # texto fresco: no se repite
     val = texto_con_citas(64 * LARGO, semilla=2)
     docs, L0 = val.view(64, LARGO), LARGO // 2
     frac_real, rachas_real = rachas_de_cita(docs, L0)
-    res = {'semilla': semilla, 'pasos': pasos, 'entorno': entorno(),
+    res = {'semilla': semilla, 'pasos': pasos, 'entorno': entorno(dispositivo),
            'receta': {'V': V, 'largo': LARGO, 'd': D, 'capas': CAPAS, 'lote': LOTE, 'lr': LR, 'inicio': L0,
                       'n_nuevos': LARGO - L0, 'textos': 64, 'citas': '6-12 piezas, p = 0.04, de las ultimas 200'},
            'texto_real': {'fraccion': frac_real, 'rachas': dict(Counter(rachas_real))}, 'modelos': {}}
@@ -156,7 +159,7 @@ def correr_semilla(semilla, pasos, salida):
         if nombre in res['modelos']:
             print(f"semilla {semilla} | {nombre}: ya estaba", flush=True)
             continue
-        m = banco_modelos.asrn_variante(variante, V, D, CAPAS, semilla, largo=LARGO)
+        m = banco_modelos.asrn_variante(variante, V, D, CAPAS, semilla, largo=LARGO).to(dispositivo)
         t0 = time.time()
         nucleo.entrenar(m, datos, largo=LARGO, lote=LOTE, pasos=pasos, lr=LR, semilla=semilla,
                         registrar_cada=pasos, registro=lambda *_: None)
@@ -227,8 +230,9 @@ def resumir(salida):
 def _resumen_md(r):
     e = r['entornos'][0]
     lineas = [f"# Experimento de citas acotadas (ASRN 1.0)", '',
-              f"Semillas {', '.join(map(str, r['semillas']))}; {r['pasos']} pasos; CPU, PyTorch {e['torch']}, "
-              f"{e['hilos']} hilo(s); commit {e['commit']}; {r['entornos'][-1]['fecha']}. Generado por "
+              f"Semillas {', '.join(map(str, r['semillas']))}; {r['pasos']} pasos; "
+              f"{('GPU ' + e['gpu']) if e.get('gpu') else 'CPU, ' + str(e['hilos']) + ' hilo(s)'}, PyTorch {e['torch']}; "
+              f"commit {e['commit']}; {r['entornos'][-1]['fecha']}. Generado por "
               "`benchmarks/experimento_citas.py --resumir` desde `semilla_*.json` (los datos crudos).", '',
               'Rachas: posiciones seguidas cuyo grupo de 4 piezas ya salio antes. En el texto real duran a lo sumo ~9 '
               '(citas de 6 a 12 piezas). Las rachas se juntan de todas las semillas; "max por semilla" es el maximo de '
@@ -256,6 +260,7 @@ def main():
     a.add_argument('--pasos', type=int, default=6000)
     a.add_argument('--semillas', type=int, nargs='+', default=[0, 1, 2])
     a.add_argument('--hilos', type=int, default=0, help='hilos de CPU (0: los de PyTorch por omision)')
+    a.add_argument('--dispositivo', default='cpu', help="'cpu' o 'cuda' (la GPU)")
     a.add_argument('--salida', default=SALIDA)
     a.add_argument('--resumir', action='store_true', help='solo juntar las semillas ya corridas')
     o = a.parse_args()
@@ -264,7 +269,7 @@ def main():
     if o.resumir:
         return resumir(o.salida)
     for s in o.semillas:
-        correr_semilla(s, o.pasos, o.salida)
+        correr_semilla(s, o.pasos, o.salida, o.dispositivo)
 
 
 if __name__ == '__main__':

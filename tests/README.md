@@ -22,8 +22,8 @@ python tests/test_estable.py             # all 18 stable-layer tests (same name 
 python tests/verificar_gpu.py [--rapido] [--json resultados.json]   # on a GPU (e.g. Colab)
 ```
 
-Without a GPU, `verificar_gpu.py` runs on the CPU with small sizes, only to check the script itself. The Colab
-notebooks `benchmarks/pruebas_gpu_a100.ipynb` and `benchmarks/banco_a100.ipynb` run these suites on the A100.
+Without a GPU, `verificar_gpu.py` runs on the CPU with small sizes, only to check the script itself. The Colab notebook `benchmarks/asrn_colab.ipynb` runs these suites and the GPU checks on an A100 with PyTorch 2.14
+(where the two `torch.compile` tests of the core also run).
 
 **Runtime on CPU:** the core suite takes a few minutes, the stable suite under a minute (more on a busy machine).
 
@@ -62,8 +62,9 @@ python tests/test_estable.py             # las 18 pruebas de la capa estable (mi
 python tests/verificar_gpu.py [--rapido] [--json resultados.json]   # en una GPU (por ejemplo, Colab)
 ```
 
-Sin GPU, `verificar_gpu.py` corre en la CPU con tamaños chicos, solo para revisar el programa. Los cuadernos de Colab
-`benchmarks/pruebas_gpu_a100.ipynb` y `benchmarks/banco_a100.ipynb` corren estas pruebas en la A100.
+Sin GPU, `verificar_gpu.py` corre en la CPU con tamaños chicos, solo para revisar el programa. El cuaderno de Colab
+`benchmarks/asrn_colab.ipynb` corre estas pruebas y las comprobaciones en GPU en una A100 con PyTorch 2.14 (donde también
+corren las dos pruebas de `torch.compile` del núcleo).
 
 **Tiempo en CPU:** el núcleo tarda unos minutos y la capa estable menos de un minuto (más en una máquina ocupada).
 

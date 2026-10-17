@@ -76,10 +76,10 @@ asrn/                         el paquete de producción (pip install .)
                               guardar/cargar, FSDP, compilar_partes, PasoGrafado, línea de comandos (_principal)
 tests/                        test_nucleo.py (55 pruebas del núcleo), test_estable.py (18 pruebas de la capa estable
                               y de la API del paquete), verificar_gpu.py (7 comprobaciones en GPU)
-benchmarks/                   el banco de 1.0: banco_a100.ipynb (A100 en Colab), banco_asrn.py, banco_gpu.py,
-                              banco_modelos.py, modelos_oficiales.py (rivales), rivales_lineales.py,
-                              pruebas_gpu_a100.ipynb (comprobaciones en GPU de v89), builders/ (arman los cuadernos);
-                              experimento_citas.py (experimento de citas acotadas con la capa estable, en CPU)
+benchmarks/                   el banco de 1.0: asrn_colab.ipynb (el cuaderno de Colab: pruebas, banco en A100 y
+                              experimento de citas, PyTorch 2.14), banco_asrn.py, banco_gpu.py, banco_modelos.py,
+                              modelos_oficiales.py (rivales), rivales_lineales.py, builders/ (arman los cuadernos);
+                              experimento_citas.py (experimento de citas acotadas con la capa estable, en CPU o GPU)
 results/                      banco_a100/ (corridas en A100 del 9 y el 11 de octubre de 2026), banco_cpu/ (costo
                               exacto), citas/ (experimento de citas acotadas)
 examples/train_100m/          kit de Colab listo para correr que entrena un modelo de 103.5 M de parámetros con
@@ -97,8 +97,7 @@ línea de comandos de `__main__.py` es `_principal()` del núcleo con `preparar=
 `python -m asrn` entrena la capa estable y `python -m asrn.nucleo` la capa sin protecciones. Nada del paquete, de sus
 pruebas ni del banco de 1.0 lee `history/`: es material de referencia. Fuera de eso, el programa de las figuras del
 artículo, `paper/hacer_figuras.py`, lee las corridas en GPU de v89 de `history/results/` y el diagrama de la capa de
-`history/docs/`, y el cuaderno anterior para GPU, `benchmarks/pruebas_gpu_a100.ipynb`, corre
-`history/results/hacer_graficas.py`.
+`history/docs/`.
 
 **Dependencias.** Python ≥ 3.11, PyTorch ≥ 2.9, NumPy (`pyproject.toml`). Triton es opcional: sin él, o en CPU, cada
 kernel tiene un camino de referencia en PyTorch que calcula lo mismo salvo el redondeo. `torch.compile`

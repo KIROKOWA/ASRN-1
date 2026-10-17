@@ -16,7 +16,8 @@ Código: el paquete `asrn` de este repositorio [Calvario, 2026] (Licencia Apache
 > - **[CPU]**: una CPU de 4 núcleos sin GPU, PyTorch 2.14.1. Conteos exactos de operaciones y de memoria, latencia y
 >   calidad a escala chica. Ahí los kernels Triton corren en el intérprete de Triton, que comprueba la aritmética, no la
 >   velocidad (`results/banco_cpu/`).
-> - **[A100-Oct9]** y **[A100-Oct11]**: las dos ejecuciones de `benchmarks/banco_a100.ipynb` en una NVIDIA
+> - **[A100-Oct9]** y **[A100-Oct11]**: las dos ejecuciones del cuaderno de la A100 de entonces (`banco_a100.ipynb`, hoy reemplazado por
+>   `benchmarks/asrn_colab.ipynb`) en una NVIDIA
 >   A100-SXM4-80GB en Google Colab (PyTorch 2.11.0, CUDA 13.0, Python 3.13, **sin `torch.compile`**;
 >   `results/banco_a100/`). La ejecución del 11 de octubre (huella del código `176cfe250773`) agregó RWKV-7 a cada
 >   sección y repitió las sondas de estabilidad con TF32 desactivado; todas las demás filas, incluida la ablación, son
@@ -1484,8 +1485,9 @@ python benchmarks/experimento_citas.py --semillas 0 1 2           # experimento 
 python benchmarks/experimento_citas.py --resumir                  # results/citas/resultados.json y RESUMEN.md
 ```
 
-El banco de la A100 es `benchmarks/banco_a100.ipynb` (Colab; guarda cada sección en Drive y retoma después de una
-desconexión).
+El banco de la A100 es `benchmarks/asrn_colab.ipynb` (Colab, PyTorch 2.14; también corre todas las pruebas y el experimento
+de citas, guarda cada sección en Drive y retoma después de una desconexión). Los resultados de `results/banco_a100/` salieron
+del cuaderno de entonces, `banco_a100.ipynb`, con PyTorch 2.11.
 
 | Fuente | Contenido |
 |---|---|

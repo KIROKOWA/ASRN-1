@@ -13,7 +13,7 @@ se cita una medición anterior del proyecto en GPU (para dimensionar una propues
   una primera batería de calidad con modelos de ~0.7 M de parámetros. Los kernels Triton corrieron en el intérprete de
   Triton (`TRITON_INTERPRET=1`), que comprueba las cuentas, no la velocidad.
 - **Una NVIDIA A100-SXM4-80GB** (Colab, 9 y 11 de octubre de 2026; PyTorch 2.11 con CUDA 13.0, sin `torch.compile`, que
-  este modelo necesita en 2.14) con el cuaderno [`banco_a100.ipynb`](../../benchmarks/banco_a100.ipynb): la estabilidad
+  este modelo necesita en 2.14) con el cuaderno `banco_a100.ipynb` (retirado en 1.0; hoy [`asrn_colab.ipynb`](../../benchmarks/asrn_colab.ipynb)): la estabilidad
   en la GPU de verdad, velocidad y memoria contra los rivales en su mejor versión disponible (Mamba-2 original de `mamba_ssm`, RWKV-7
   original de `flash-linear-attention`; Transformer++, la receta de Llama con FlashAttention-2) y calidad con 2.5–45 M de parámetros. Resultados en
   [`results/banco_a100/`](../../results/banco_a100/RESUMEN.md).
@@ -983,14 +983,16 @@ python history/probes/reloj.py                  # las sondas de la sección 1.2:
 La tarea de texto en CPU lee la documentación de Vim 9.1 de `/usr/share/vim/vim91/doc` (paquete `vim-runtime`;
 *Opticks*, opcional, se busca en `/usr/local`); sin ella, use `--tareas copia,mqar`.
 
-**En una A100 (Colab):** [`benchmarks/banco_a100.ipynb`](../../benchmarks/banco_a100.ipynb) corre el banco a escala de
-GPU (`--perfil a100` de `banco_asrn.py`, más `banco_gpu.py`; el costo exacto de la sección 5.2 queda para la CPU)
-contra los rivales de [`modelos_oficiales.py`](../../benchmarks/modelos_oficiales.py): Transformer++ (nuestra receta de
-Llama con FlashAttention-2), Mamba-2 de `mamba_ssm` y RWKV-7 de `flash-linear-attention`. Primero comprueba que cada
-original entrena y escribe en esa GPU: si uno no entrena, usa en su lugar la reimplementación de
-`rivales_lineales.py` (y lo anota en la columna `implementacion` de cada fila); si solo falla al escribir, no mide su
-escritura. Guarda cada resultado en Drive apenas termina, y si Colab se desconecta retoma solo lo que falta. La corrida
-completa se estimó en ~3 h 20 min (~43 unidades de Colab); la primera tardó 2 h 40 min sin RWKV-7, y la segunda, solo con RWKV-7 y la estabilidad, 1 h 30 min.
+**En una A100 (Colab):** `benchmarks/banco_a100.ipynb` (retirado en 1.0; hoy
+[`benchmarks/asrn_colab.ipynb`](../../benchmarks/asrn_colab.ipynb)) corre el banco a escala de GPU (`--perfil a100` de
+`banco_asrn.py`, más `banco_gpu.py`; el costo exacto de la sección 5.2 queda para la CPU) contra los rivales de
+[`modelos_oficiales.py`](../../benchmarks/modelos_oficiales.py): Transformer++ (nuestra receta de Llama con
+FlashAttention-2), Mamba-2 de `mamba_ssm` y RWKV-7 de `flash-linear-attention`. Primero comprueba que cada original
+entrena y escribe en esa GPU: si uno no entrena, usa en su lugar la reimplementación de `rivales_lineales.py` (y lo
+anota en la columna `implementacion` de cada fila); si solo falla al escribir, no mide su escritura. Guarda cada
+resultado en Drive apenas termina, y si Colab se desconecta retoma solo lo que falta. La corrida completa se estimó en
+~3 h 20 min (~43 unidades de Colab); la primera tardó 2 h 40 min sin RWKV-7, y la segunda, solo con RWKV-7 y la
+estabilidad, 1 h 30 min.
 
 **Para completar lo que queda** (sección 5.10), con la misma carpeta de Drive, la rama actualizada y, en la celda de
 configuración, **todo** esto (en la segunda ejecución no se pusieron `REHACER` ni `TASAS_EXTRA`, y sin ellos no hay

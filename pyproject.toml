@@ -20,7 +20,7 @@ classifiers = [
 
 [project.optional-dependencies]
 # Benchmarks against the original rivals (benchmarks/); mamba-ssm is installed separately (the A100 notebook
-# benchmarks/banco_a100.ipynb installs it; see benchmarks/README.md)
+# benchmarks/asrn_colab.ipynb installs it; see benchmarks/README.md)
 bench = ["flash-linear-attention", "datasets", "tiktoken", "einops", "matplotlib"]
 
 [project.urls]

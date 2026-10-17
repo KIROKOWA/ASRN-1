@@ -79,7 +79,7 @@ development documents are in Spanish.
 | `asrn/__main__.py` | `python -m asrn` and the `asrn-train` console script: the core command line with the stable layer |
 | `pyproject.toml`, `requirements.txt` | `pip install .`; Python ≥ 3.11, `torch>=2.9`, `numpy`; extra `[bench]` |
 | `tests/` | `test_nucleo.py` (55 tests of the core), `test_estable.py` (18 tests of the stable layer, the package API and the English aliases), `verificar_gpu.py` (7 GPU checks) |
-| [`benchmarks/`](../benchmarks/README.md) | The benchmark: `banco_a100.ipynb` (Colab A100 notebook), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (the rivals), `rivales_lineales.py` (fallback reimplementations), `pruebas_gpu_a100.ipynb`, `builders/` (notebook builders). Also `experimento_citas.py`: the bounded-quotation experiment ported to the 1.0 stable layer (full layer against `sin_hawkes_racha`, `puerta_sin_senales` and `sin_puerta`; 3 seeds, CPU) |
+| [`benchmarks/`](../benchmarks/README.md) | The benchmark: `asrn_colab.ipynb` (the one Colab notebook: every test, the A100 benchmark and the quotation experiment, with PyTorch 2.14), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (the rivals), `rivales_lineales.py` (fallback reimplementations), `builders/` (notebook builders). Also `experimento_citas.py`: the bounded-quotation experiment ported to the 1.0 stable layer (full layer against `sin_hawkes_racha`, `puerta_sin_senales`, `sin_puerta` and `sin_reloj`; 3 seeds, CPU or GPU) |
 | [`results/`](../results/README.md) | `banco_a100/` (A100 runs of 9 and 11 October 2026: `resultados.json`, `RESUMEN.md`, charts), `banco_cpu/` (exact cost, CPU latency and generation, small-scale copy) and `citas/` (per-seed logs and results of `benchmarks/experimento_citas.py`) |
 | [`examples/train_100m/`](../examples/train_100m/README.md) | A ready-to-run kit to train a 103.5 M-parameter ASRN on FineWeb in Colab with `import asrn`; its first run is on the [roadmap](#roadmap--future-work-v11) |
 | [`paper/`](../paper/README.md) | LaTeX paper drafts (English and Spanish); their figures use the v89 GPU runs |
@@ -399,7 +399,8 @@ loading files from earlier versions is not covered by the 1.0 tests.
 **No `torch.compile` before PyTorch 2.14.** Inductor fails on this model with earlier versions: invalid C++ on CPU, and
 a Triton internal error on an A100 with 2.11. `entrenar()` warns, and with `compilar='partes'` it continues
 uncompiled. Every A100 number in `results/banco_a100/` is uncompiled. The compiled throughputs from the v89 cycle
-are for the core layer; compiling the stable layer has not been measured.
+are for the core layer; compiling the stable layer has not been measured yet: `benchmarks/asrn_colab.ipynb` (PyTorch
+2.14) measures it in its training-speed section.
 
 **Copy learning starts on a plateau.** A model first sits at the copy loss of ln 63 ≈ 4.14 and leaves it at a step
 that depends on the seed, the learning rate and even the order of floating-point sums. In the ablation, 3 of 24 light
@@ -541,5 +542,5 @@ one-process NCCL check on the A100. The next versions build on this:
 command line and English aliases) and the copy test at its new learning rate.
 
 The test suites run from the repository checkout: they import `asrn` from the root, and the core suite also uses
-`benchmarks/rivales_lineales.py`. To reproduce the A100 benchmark, run `benchmarks/banco_a100.ipynb` in Colab. It saves
-to Drive and resumes where it left off.
+`benchmarks/rivales_lineales.py`. To reproduce the A100 benchmark, run `benchmarks/asrn_colab.ipynb` in Colab (PyTorch 2.14; it also runs every test and the
+bounded-quotation experiment). It saves to Drive and resumes where it left off.

@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Las secciones del banco que solo tienen sentido en una GPU (banco_a100.ipynb). Cada una agrega su parte a `res`
+"""Las secciones del banco que solo tienen sentido en una GPU (asrn_colab.ipynb). Cada una agrega su parte a `res`
 (el diccionario que se guarda en resultados.json):
 
   estabilidad_gpu  lo del informe de estabilidad (docs/TECHNICAL_REPORT.md, secciones 3 y 5), ahora en la GPU de

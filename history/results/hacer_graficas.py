@@ -25,7 +25,7 @@ Escribe (en history/results/, o en --salida):
 Lee history/results/corrida_5 (ASRN contra Transformer, Mamba-2 y RWKV-7; otra corrida completa del cuaderno grande
 con --corrida), history/results/bloques_1 (variantes del bloque local) y
 history/results/velocidad/velocidad_compilada.json (la velocidad de ASRN paso a paso, en una misma sesion). El
-cuaderno benchmarks/pruebas_gpu_a100.ipynb lo corre al final con su propia corrida.
+cuaderno de verificacion de v89 (pruebas_gpu_a100.ipynb, retirado en 1.0) lo corria al final con su propia corrida.
 Necesita matplotlib."""
 import argparse
 import json
