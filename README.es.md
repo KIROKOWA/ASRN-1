@@ -177,21 +177,23 @@ pieza, una a la vez, en copia y MQAR, con 3 semillas.
    (`sin_confirmacion`). El aprendizaje de la copia es bimodal: 3 de las 24 corridas de la base y de las variantes
    livianas no salieron de la meseta en 2 000 pasos (una sin la puerta, una sin el reloj y una sin el sufijo), y con 3
    semillas una sola falla no distingue una variante de la base.
-3. **Su papel activo se valida en escritura libre, en condiciones controladas.** En un experimento sintético
-   controlado con citas de largo acotado ([`benchmarks/experimento_citas.py`](benchmarks/experimento_citas.py): piezas
-   al azar con citas de 6 a 12 piezas de vez en cuando; 2 capas, d = 64, 6 000 pasos, 3 semillas;
+3. **Su papel activo se valida en escritura libre, en condiciones controladas.** En un experimento sintético controlado
+   con citas de largo acotado ([`benchmarks/experimento_citas.py`](benchmarks/experimento_citas.py): piezas al azar con
+   citas de 6 a 12 piezas de vez en cuando; 2 capas, d = 64, 6 000 pasos, 3 semillas;
    [resultados](results/citas/RESUMEN.md)), la capa completa de 1.0 se comparó con la misma capa sin las señales de
-   Hawkes y de racha, con una puerta que solo ve el estado oculto y sin puerta. Solo con la pérdida del modelo de
-   lenguaje y sin supervisión explícita, la puerta de la capa completa aprendió a empujar la copia cuando empieza una
-   cita (+0.6 a +0.8 con una racha de una pieza) y a cerrarse con fuerza cuando la racha supera las citas de los datos
-   (−7.7 a −9.2 desde 12 piezas). Así frena el *aliasing de estado*: sin la racha, una cita de 5 piezas y una de 50 son
-   el mismo estado. Con el muestreo por omisión (T = 0.8, top-k 40), la racha de repetición escrita más larga es de 10
-   piezas con la capa completa (texto real: 10), contra 21 sin las señales de Hawkes y de racha, 27 con una puerta que
-   no ve las señales y 23 sin puerta; las rachas de más de 9 piezas son el 0.3% de todas (texto real: 0.9%), contra
-   7.2%, 9.3% y 11.8%. Quitar solo las señales de Hawkes y de racha casi no cambia la pérdida de validación (3.703–3.706
-   contra 3.707–3.708): el efecto se ve en lo que el modelo escribe, no en su pérdida. Un límite conocido: cuán seguido
-   empiezan las citas no está calibrado (fracción citada 20.9% con T = 0.8 y 9.3% con T = 1, contra 15.6% del texto
-   real).
+   Hawkes y de racha, con una puerta que solo ve el estado oculto, sin puerta y sin el reloj de tiempo propio. Solo con
+   la pérdida del modelo de lenguaje y sin supervisión explícita, la puerta de la capa completa aprendió a empujar la
+   copia cuando empieza una cita (+0.6 a +0.8 con una racha de una pieza) y a cerrarse con fuerza cuando la racha supera
+   las citas de los datos (−7.7 a −9.2 desde 12 piezas). Así frena el *aliasing de estado*: sin la racha, una cita de 5
+   piezas y una de 50 son el mismo estado. Con el muestreo por omisión (T = 0.8, top-k 40), la racha de repetición
+   escrita más larga es de 10 piezas con la capa completa (texto real: 10), contra 21 sin las señales de Hawkes y de
+   racha, 27 con una puerta que no ve las señales y 23 sin puerta; las rachas de más de 9 piezas son el 0.3% de todas
+   (texto real: 0.9%), contra 7.2%, 9.3% y 11.8%. Quitar solo las señales de Hawkes y de racha casi no cambia la pérdida
+   de validación (3.703–3.706 contra 3.707–3.708): el efecto se ve en lo que el modelo escribe, no en su pérdida. Sin el
+   reloj, la capa escribe como la completa (racha más larga 10, 0.2% de rachas de más de 9, la misma pérdida): esta
+   tarea no tiene cambios de tema, que es para lo que está el reloj, así que su papel falta probarlo. Un límite
+   conocido: cuán seguido empiezan las citas no está calibrado (fracción citada 20.9% con T = 0.8 y 9.3% con T = 1,
+   contra 15.6% del texto real).
 4. **Refinamientos de la recuperación.** El sufijo exacto, la confirmación y el número de tablas refinan la
    recuperación; su aporte individual no se puede separar en estas tareas saturadas. Con solo dos tablas, la copia se
    aprendió en 1 de 3 semillas, lo que sugiere un efecto. Mezclar las tablas por log-suma-exp (`mezcla_lse`) salió de la
@@ -506,10 +508,11 @@ Guías de cada carpeta, con qué hay, cómo correrlo y dónde quedan sus salidas
   pieza que la atención. La escritura es la más lenta de los cuatro modelos y es O(t) por pieza; la escritura en tiempo
   O(1) está en la hoja de ruta.
 - **Mecanismos de regulación en texto natural.** La puerta, el reloj y las señales de Hawkes y de racha no interfieren
-  en copia ni en MQAR, y su papel activo se valida en un experimento sintético controlado (3 semillas, d = 64; ahí no se
-  quitó el reloj). Su ablación en corpus naturales con distractores y cambios de tema está prevista para v1.1. El sufijo
-  y la confirmación son refinamientos de la recuperación cuyo aporte individual no se puede separar en estas tareas
-  saturadas.
+  en copia ni en MQAR. El papel activo de la puerta y de las señales de Hawkes y de racha se valida en un experimento
+  sintético controlado (3 semillas, d = 64); el reloj no tuvo un efecto medible ahí, y su papel previsto (los cambios de
+  tema) no está probado. Su ablación en corpus naturales con distractores y cambios de tema está prevista para v1.1. El
+  sufijo y la confirmación son refinamientos de la recuperación cuyo aporte individual no se puede separar en estas
+  tareas saturadas.
 - **Ingeniería.** FSDP se probó con dos procesos en CPU y con un proceso en GPU (NCCL), pero todavía no entre varias
   GPUs. `RecorteDinamico` no se probó con FSDP y vuelve a calentar después de reanudar. fp16 con FSDP se rechaza (usar
   bf16). Guardar un modelo repartido junta los pesos completos y el estado de AdamW en la RAM del proceso 0, unos 12

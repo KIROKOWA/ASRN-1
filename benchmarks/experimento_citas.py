@@ -36,7 +36,7 @@ Uso:
     python benchmarks/experimento_citas.py --semillas 0 1 2              # una corrida por semilla -> semilla_<s>.json
     python benchmarks/experimento_citas.py --resumir                     # junta las semillas -> resultados.json y
                                                                          # RESUMEN.md
-Cada modelo tarda ~35 min en CPU con un hilo (6 000 pasos); las semillas se pueden correr en procesos separados. Si
+Cada modelo tardo 39-87 min en CPU con un hilo (6 000 pasos, 4 nucleos compartidos); las semillas se pueden correr en procesos separados. Si
 una corrida se corta, volver a lanzarla retoma desde el ultimo modelo terminado de cada semilla."""
 import argparse
 import datetime

@@ -50,10 +50,12 @@ regulation mechanisms are non-intrusive: with them ASRN reaches 99.9% and 98.5%,
 accuracy of the runs that learned within seed variation (lowest learned copy run at 4×: 99.42% among the regulation
 variants, 99.06% across all ablation variants; one seed without the gate and one without the clock stayed on the initial
 copy plateau, which three seeds cannot attribute to the removed mechanism; MQAR means 97.81–99.25% with 4× the pairs,
-against 98.51% for the base), and removing the ASRN layer drops both tasks to chance. Their active role is validated in
-a controlled synthetic bounded-quotation experiment, where, without explicit supervision, they learn to brake state
-aliasing and cut the maximum repetition streak in free generation from 63 to 10–12 tokens with unchanged validation
-loss. Their large-scale ablation on natural corpora is planned for v1.1.
+against 98.51% for the base), and removing the ASRN layer drops both tasks to chance. The active role of the gate and of
+the Hawkes and streak signals is validated in a controlled synthetic bounded-quotation experiment with the 1.0 layer (3
+seeds): without explicit supervision the gate learns to brake state aliasing, and the longest repetition streak in free
+generation stays at 10 tokens, as in the real text, against 21–27 without those signals, without the gate's signals or
+without a gate; the proper-time clock has no measurable effect in that task, which has no topic shifts. Their
+large-scale ablation on natural corpora is planned for v1.1.
 
 ## 1. Introduction
 
@@ -105,13 +107,14 @@ This report documents release 1.0 of ASRN: the v89 core (`asrn/nucleo.py`) plus 
 3. **An evaluation against the original Mamba-2 (`mamba_ssm`), the original RWKV-7 (`flash-linear-attention`) and a
    Llama-style Transformer** at matched width and approximately matched parameter count (Section 6), reporting where ASRN is ahead, where it
    is behind, and which conclusions this scale does not support.
-4. **An ablation, a per-component evidence audit and a controlled generation experiment** (Section 7). On copy and
-   MQAR the retrieval core is necessary and sufficient, and the regulation mechanisms are non-intrusive: their presence
-   does not degrade exact retrieval, and removing them leaves the accuracy of the runs that learned within seed
-   variation (without the gate or without the clock, one of three seeds stayed on the copy plateau, which three seeds
-   cannot attribute to the removed mechanism). Their active role is validated in a controlled synthetic experiment of
-   bounded quotations, where they learn without explicit supervision to brake state aliasing in free generation. The
-   roadmap of release 1.1 (Section 10) names the experiment that extends each result to larger scale.
+4. **An ablation, a per-component evidence audit and a controlled generation experiment** (Section 7). On copy and MQAR
+   the retrieval core is necessary and sufficient, and the regulation mechanisms are non-intrusive: their presence does
+   not degrade exact retrieval, and removing them leaves the accuracy of the runs that learned within seed variation
+   (without the gate or without the clock, one of three seeds stayed on the copy plateau, which three seeds cannot
+   attribute to the removed mechanism). The active role of the gate and of the Hawkes and streak signals is validated in
+   a controlled synthetic experiment of bounded quotations with the 1.0 layer, where the gate learns without explicit
+   supervision to brake state aliasing in free generation; the clock has no measurable effect in that task. The roadmap
+   of release 1.1 (Section 10) names the experiment that extends each result to larger scale.
 
 To our knowledge, the combination of one learned proper-time clock shared by a sparse exact-retrieval layer and by an
 $n$-gram Hawkes intensity, read by a copy gate through a learned non-monotone response to the repetition streak, has not
@@ -665,7 +668,8 @@ $$
 
 so that the probability of continuing a quotation is the model's own and temperature only sharpens the choice within
 each part (unchanged if $q$ zeroes one of the parts). It does not cover the start of a quotation: in the synthetic
-experiment (Section 7.2), at $T<1$ the model quoted more often than the real text (20.5–23.4% against 15.6%).
+experiment (Section 7.2), the full layer quotes 20.9–22.2% of tokens at $T=0.8$ and 9.3–11.2% at $T=1$, against 15.6% in
+the real text.
 
 ### 4.8 Dynamic gradient clipping
 
@@ -1147,54 +1151,63 @@ or effect.
 ### 7.2 Validation in controlled open-ended generation: the bounded-quotation experiment
 
 Copy and MQAR cannot exercise the regulation mechanisms, so their active role was tested where it matters: free
-generation of text that contains quotations of bounded length. The experiment is a controlled synthetic task of the
-v86–v87 development (whitepaper in `history/docs/`, Sections 3–4 and 6).
+generation of text that contains quotations of bounded length. The experiment runs on the stable layer of ASRN 1.0
+(`benchmarks/experimento_citas.py`; the raw per-seed data and the summary are in `results/citas/`).
 
-**Setup.** Text is random, unpredictable tokens with occasional quotations of an earlier span of uniform length 6–12,
-so that in the real text runs of already-seen 4-grams rarely exceed 9 (0.9% do; the maximum is 10). v86 introduced
-together the proper-time clock, the per-$n$-gram Hawkes intensities and the repetition streak with a learned
-non-monotone gate response; the experiment evaluates them jointly against v85, whose signals saturate (seen flags, and
-suffixes up to 4 tokens). Both were trained with $d=64$, 2 layers, $L=256$, 3,000 steps and seeds 0 and 1, in the
-original setup: 400k training tokens, each seen about 30 times (a memorizing regime). v87 (streak response parametrized
-by increments, quotation-preserving temperature) was trained for 6,000 steps on fresh data. Each model wrote 128 tokens
-from 128-token prompts of 64 validation texts, with prompt-only copy memory (the default); the runs of both seeds are
-pooled. v86 is not in the repository, and the v85-vs-v87 script archived with v89 was removed in the 1.0
-reorganization; `benchmarks/experimento_citas.py` repeats the experiment on the stable layer of ASRN 1.0 (results in
-`results/citas/`), so its numbers are not the ones in the table below.
+**Setup.** Text is random, unpredictable tokens ($V=64$) in which, with probability 0.04 per position, a span of the
+last 200 tokens of uniform length 6–12 is quoted. In the real continuation, runs of already-seen 4-grams therefore rarely
+exceed 9 tokens (0.9% do; the longest is 10), and 15.6% of tokens are quoted. Five models are trained with the same seed,
+data and recipe ($d=64$, 2 layers, $L=256$, batch 16, learning rate $3\cdot10^{-3}$, 6,000 steps on fresh text, CPU):
+the full 1.0 layer; the same layer without the Hawkes and streak signals (`sin_hawkes_racha`: $u^{\mathrm{hk}}$, $d_r$
+and both decay rates frozen at their neutral initial values, so the gate does not see repetition); a gate that sees only
+the hidden state (`puerta_sin_senales`); no gate (`sin_puerta`, the gate fixed at 1); and no proper-time clock
+(`sin_reloj`: $\beta=1$, $\alpha=1$, $\gamma=0$, so time counts tokens). Each model writes 128 tokens after 128-token
+prompts of 64 validation texts, at $T=0.8$ with top-$k$=40 (the default) and at $T=1$, with and without prompt-only copy
+memory; the full layer also writes with the quotation-preserving temperature off. Seeds 0, 1 and 2; streaks are pooled
+over the three seeds.
 
-| Sampling: $T=0.8$, top-$k$=40 (default) | quoted | mean run | max run | runs > 9 |
-|---|---|---|---|---|
-| real continuation | 15.6% | 5.6 | 10 | 0.9% |
-| v85, `escala_vistos=1.0` | 19.2% | 11.1 | 63 | 46.5% |
-| v85, `escala_vistos=0.5` (hand-tuned brake) | 4.1% | 12.8 | 51 | 55.8% |
-| **v86** | **14.4%** | **7.1** | **12** | **13.2%** |
+| Default sampling: $T=0.8$, top-$k$=40, seeds 0–2 | quoted | mean run | max run (per seed) | runs > 9 | validation loss |
+|---|---|---|---|---|---|
+| real continuation | 15.6% | 5.60 | 10 | 0.9% | — |
+| **ASRN 1.0 (full layer)** | **20.9%** | **5.24** | **10 (9 / 10 / 10)** | **0.3%** | **3.7027–3.7056** |
+| without Hawkes and streak (`sin_hawkes_racha`) | 19.0% | 5.22 | 21 (21 / 20 / 20) | 7.2% | 3.7070–3.7079 |
+| gate without signals (`puerta_sin_senales`) | 13.9% | 4.69 | 27 (17 / 23 / 27) | 9.3% | 3.7290–3.7586 |
+| no gate (`sin_puerta`) | 14.7% | 4.91 | 23 (19 / 21 / 23) | 11.8% | 3.7320–3.7396 |
+| no clock (`sin_reloj`) | 20.2% | 5.25 | 10 (10 / 10 / 9) | 0.2% | 3.7042–3.7053 |
 
-**What the gate learns.** Without any explicit supervision — from the language-modelling loss alone — both seeds learned
-almost the same response to the streak: a push to copy when a quotation starts (+4 at $\rho\approx0.5$–1) and a hard
-brake just beyond the maximum quotation length of the data (−3.9 and −3.6 at $\rho\approx12$ in v86): a "cliff". In
-v87, with the increment parametrization, the brake reaches −8.3 / −9.0 and stays flat up to $\rho=256$, so it does not
-vanish for streaks longer than any seen in training.
+**What the gate learns.** Without any explicit supervision — from the language-modelling loss alone — the full layer's
+gate learns almost the same response to the streak in the three seeds: a push to copy when a quotation starts (+0.62 to
++0.76 at $\rho\approx1$), turning negative by $\rho\approx5$ (−0.50 to −0.66), −2.0 to −2.4 at $\rho\approx8$, and a hard
+brake from $\rho\approx12$ on (−7.7 to −9.2), flat up to $\rho=256$: a "cliff" just past the longest streak the data
+contains, which does not vanish for streaks longer than any seen in training.
 
-**Effect on writing.** With the default sampling ($T=0.8$, top-$k$=40, prompt-only copy memory on), v86 brings the
-written text close to the real continuation without any sampling knob: the maximum written streak falls from 63 (v85)
-to 12 (real text: 10), runs longer than 9 from 46.5% to 13.2% (real: 0.9%), the mean streak from 11.1 to 7.1 (real:
-5.6), and the quoted fraction from 19.2% to 14.4% (real: 15.6%). At $T=1$ the maximum written streak falls from 19 to 12.
-The hand-tuned brake of v85 (`escala_vistos=0.5`) lowered how much is quoted, not how long quotations last. In v87 the
-maximum written streak is 10–11 in all conditions, and the quotation-preserving temperature (Section 4.7) reduces the
-runs > 9 at $T=0.8$ from 3.5–6.0% to 0.5–1.0% (real: 0.9%). Validation loss is unchanged (3.8875 / 3.8879 for v85,
-3.8951 / 3.8856 for v86).
+**Effect on writing.** With the default sampling, the full layer writes repetition streaks like the real text's: the
+longest is 10 (real: 10), and 0.3% of streaks exceed 9 tokens (real: 0.9%). Without the Hawkes and streak signals the
+longest written streak doubles to 20–21 per seed and 7.2% of streaks exceed 9 tokens, although the model quotes about as
+often (19.0% against 20.9%) and its validation loss is practically the same (0.002–0.005 higher): the brake is invisible
+in the loss and visible only in what the model writes. With a gate that does not see the signals, or with no gate, the
+model quotes less (13.9–14.7%), still cannot stop (longest 17–27 per seed, 9.3–11.8% of streaks above 9), and the
+validation loss worsens by 0.03–0.05. Without the clock the layer writes like the full one (longest 10, 0.2% above 9)
+with the same validation loss. The same ordering holds in every condition: at $T=0.8$ and $T=1$, with and without
+prompt-only copy memory, the full layer's longest streak per seed is 9–10 (up to 11 with the quotation-preserving
+temperature off at $T=0.8$), against 15–36 without the Hawkes and streak signals, without the gate's signals or without
+a gate. The quotation-preserving temperature (Section 4.7) matters at $T=0.8$: turning it off raises the quoted fraction
+from 20.9% to 27.6% and the streaks above 9 tokens from 0.3% to 2.8% (prompt-only copy memory on).
 
 **Why a non-monotone response.** These mechanisms fix *state aliasing* (Section 2.8): without the streak, a 5-token and
-a 50-token quotation are the same state, and the gate can only apply one average continuation rate. A first version with
-the monotone response $u_r\log(1+\rho)$ did not brake long quotations (it learned $u_r=+0.28$): the cliff needs a
-response that rises and then falls.
+a 50-token quotation are the same state, and the gate can only apply one average continuation rate. The learned response
+rises and then falls, which a monotone function of the streak cannot express.
 
-**Scope.** This is a controlled synthetic experiment: one task, two seeds, $d=64$, and the v85/v86 table comes from a
-memorizing regime. The mechanisms are evaluated jointly (v85 and v86 differ in several components at once), so it
-validates the regulation machinery as a whole, plus the monotone-vs-non-monotone comparison, not the clock or Hawkes
-individually. One known limit remains: the quotation-preserving temperature does not cover the *start* of a quotation,
-so at $T<1$ the model quotes more often than the real text (20.5–23.4% against 15.6%). The ablation of each mechanism
-at scale on natural corpora is the main experiment planned for v1.1 (Section 10).
+**Scope.** This is a controlled synthetic experiment: one task, three seeds, $d=64$, 2 layers, CPU. It removes the
+Hawkes and streak signals together and the gate's inputs as a whole, so it validates the gate and its repetition
+signals, not each signal separately. The proper-time clock has no measurable effect here, as expected for a task without
+topic shifts; whether the clock helps when the text changes topic is hypothesis 7 of the roadmap (Section 10). One known
+limit remains: how often a quotation *starts* is not calibrated — the full layer quotes 20.9–22.2% of tokens at $T=0.8$
+and 9.3–11.2% at $T=1$, against 15.6% in the real text (the quotation-preserving temperature covers only the
+continuation of a quotation). The ablation of each mechanism at scale on natural corpora is the main experiment planned
+for v1.1. An earlier version of this experiment, run during development against the pre-v89 layer, is described in the
+v89 whitepaper in `history/docs/`; its implementations are no longer part of the repository and its figures are not used
+here.
 
 ### 7.3 Per-component evidence audit
 
@@ -1210,9 +1223,9 @@ controlled open-ended generation (Section 7.2). MQAR figures are means at 2,048 
 | Window of $C=32$ most recent bucket mates | Retrieval | Bounded work; FLOPs/token flat in $L$ [CPU]; exact retrieval on copy and MQAR | No ablation of $C$; truncated recency for frequent tokens | **Validated** for efficiency and retrieval; $C$ not swept |
 | Exact suffix ($w^{\mathrm{suf}}$) | Retrieval refinement | Designed for exact copying | `sin_sufijo` 2/3 learned (n.s.); MQAR 99.26% | Refinement; individual contribution not separable on these saturated tasks |
 | Confirmation $Q_c/K_c$ | Retrieval refinement | — | `sin_confirmacion` 3/3 learned; MQAR 99.57% | Refinement; individual contribution not separable on these saturated tasks |
-| Proper-time clock ($\beta,\alpha,\gamma$) | Regulation (also the time term of the score) | Neutral at init; part of the v86 set validated jointly in the quotation experiment | `sin_reloj` 2/3 learned (n.s.); MQAR 99.25%; no isolated test with topic shifts | Non-intrusive on copy and MQAR; validated jointly in the controlled quotation experiment; large-scale ablation planned for v1.1 |
-| Hawkes + streak + non-monotone response | Regulation | Quotation experiment: maximum written streak 63 → 12 (v87: 10–11) with unchanged validation loss; a monotone response failed to brake | `sin_hawkes_racha` 3/3 learned; MQAR 97.81%, within seed variation; synthetic task, two seeds | Non-intrusive on copy and MQAR; **validated** in the controlled quotation experiment; large-scale ablation planned for v1.1 |
-| Gate and its signals | Regulation | Learns the quotation "cliff" without explicit supervision (Section 7.2) | `sin_puerta` 2/3, `puerta_sin_senales` 3/3, no measurable difference on copy and MQAR (98.88% and 98.49%); cost 17% / 14% of a copy run | Non-intrusive on copy and MQAR (cost measured); validated jointly in the controlled quotation experiment; large-scale ablation planned for v1.1 |
+| Proper-time clock ($\beta,\alpha,\gamma$) | Regulation (also the time term of the score) | Neutral at init; non-intrusive on copy and MQAR | `sin_reloj` 2/3 learned copy (n.s.); MQAR 99.25%; in the quotation experiment `sin_reloj` writes like the full layer (longest streak 10, same loss); no test with topic shifts | Non-intrusive; no measurable effect in the quotation task, which has no topic shifts; its intended role is hypothesis 7 of the roadmap (v1.1) |
+| Hawkes + streak + non-monotone response | Regulation | Quotation experiment (1.0 layer, 3 seeds): longest written streak 10 with them (real text: 10) against 20–21 per seed without them, with practically the same validation loss; the learned response is a non-monotone "cliff" | `sin_hawkes_racha` 3/3 learned copy; MQAR 97.81%, within seed variation; synthetic task, $d=64$ | Non-intrusive on copy and MQAR; **validated** in the controlled quotation experiment; large-scale ablation planned for v1.1 |
+| Gate and its signals | Regulation | Learns the quotation "cliff" without explicit supervision; a gate without signals or no gate writes streaks up to 17–27 per seed and loses 0.03–0.05 in validation loss (Section 7.2) | `sin_puerta` 2/3, `puerta_sin_senales` 3/3, no measurable difference on copy and MQAR (98.88% and 98.49%); cost 17% / 14% of a copy run | Non-intrusive on copy and MQAR (cost measured); **validated** in the controlled quotation experiment; large-scale ablation planned for v1.1 |
 | Per-table softmax + uniform average | Retrieval | Adopted baseline | `mezcla_lse` exits the plateau earlier but does not generalize better and is 3× slower (PyTorch only) | Adopted; log-normalizer mixing (`mezcla_lse`) is a candidate, not adopted |
 | One ASRN layer every two blocks (`largo_cada=2`) | Model recipe | Same quality within seed variation and 13–18% faster [A100-dev, A100-run5] | Measured at ≤ 50M only | **Justified** at this scale |
 | Dense local convolution (vs fading memory) | Model recipe | Keeps copy generalization (100% / 100% / 99.2%) [A100-dev] | Fading memory gives −5.7% perplexity (one seed) | **Justified** for length generalization; a trade-off |
@@ -1296,10 +1309,11 @@ The kernel proposals that address these limits, estimated from the code, are col
   measured (41 ms/token, most likely launch-bound; not profiled) and $O(t)$ per token (the $O(1)$ design is in Section
   10); memory per layer is about twice attention's.
 - **Regulation mechanisms.** On copy and MQAR, where every evaluated position requires copying, the gate, its signals,
-  the clock and the Hawkes/streak signals are non-intrusive but have no occasion to act. Their active role is validated
-  in one controlled synthetic experiment (two seeds, $d=64$), jointly rather than one by one; their large-scale ablation
-  on natural corpora with distractors and topic shifts is planned for v1.1. The suffix, the confirmation and the number
-  of tables are retrieval refinements whose individual contribution is not separable on these saturated tasks.
+  the clock and the Hawkes/streak signals are non-intrusive but have no occasion to act. The active role of the gate and
+  of the Hawkes and streak signals is validated in one controlled synthetic experiment (three seeds, $d=64$); the clock
+  had no measurable effect there, and its intended role (topic shifts) is untested. Their large-scale ablation on
+  natural corpora with distractors and topic shifts is planned for v1.1. The suffix, the confirmation and the number of
+  tables are retrieval refinements whose individual contribution is not separable on these saturated tasks.
 - **Engineering gaps.** `log_alfa_min` and `mejor_max` have no dedicated tests; `RecorteDinamico` is untested with FSDP;
   `torch.compile` requires PyTorch ≥ 2.14 for this model.
 
@@ -1320,11 +1334,12 @@ but against RWKV-7 the result is not significant and contradicts an earlier run.
 The ablation and the controlled generation experiment support a clear division of labour. The retrieval core is
 necessary and sufficient for exact retrieval on copy and MQAR, where the regulation mechanisms are non-intrusive: their
 presence does not degrade accuracy and removing them leaves it, in the runs that learned, within seed variation. In
-controlled open-ended generation, those mechanisms learn without explicit supervision to brake state aliasing, cutting
-the maximum repetition streak from 63 to 10–12 tokens with unchanged validation loss. With release 1.0, a ~50M-parameter
-model trains at a flat 170–173k tokens/s on a single A100; the release includes a ready-to-run kit to scale beyond 100M
-parameters (`examples/train_100m/`) and supports FSDP2 sharding. The large-scale ablation of the regulation mechanisms
-and the other next steps are listed in Section 10.
+controlled open-ended generation, the gate and the Hawkes and streak signals learn without explicit supervision to brake
+state aliasing: the longest written repetition streak stays at 10 tokens, as in the real text, against 21–27 without
+them, with practically the same validation loss. With release 1.0, a ~50M-parameter model trains at a flat 170–173k
+tokens/s on a single A100; the release includes a ready-to-run kit to scale beyond 100M parameters
+(`examples/train_100m/`) and supports FSDP2 sharding. The large-scale ablation of the regulation mechanisms and the
+other next steps are listed in Section 10.
 
 The expected results below are **predictions**, each with the experiment that would confirm or refute it.
 

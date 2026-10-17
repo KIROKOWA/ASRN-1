@@ -178,16 +178,18 @@ on copy and MQAR, with 3 seeds.
    bounded quotations ([`benchmarks/experimento_citas.py`](benchmarks/experimento_citas.py): random tokens with
    occasional quotations of 6–12 tokens; 2 layers, d = 64, 6,000 steps, 3 seeds; [results](results/citas/RESUMEN.md)),
    the full 1.0 layer was compared with the same layer without the Hawkes and streak signals, with a gate that sees only
-   the hidden state, and with no gate. From the language-modelling loss alone, without explicit supervision, the full
-   layer's gate learned to push copying when a quotation starts (+0.6 to +0.8 at a streak of one token) and to close
-   hard once a streak outgrows the quotations in the data (−7.7 to −9.2 from 12 tokens on). This brakes *state
-   aliasing*: without the streak, a 5-token and a 50-token quotation are the same state. With default sampling
-   (T = 0.8, top-k 40), the longest written repetition streak is 10 tokens with the full layer (real text: 10), against
-   21 without the Hawkes and streak signals, 27 with a signal-blind gate and 23 with no gate; streaks longer than 9
-   tokens are 0.3% of all streaks (real text: 0.9%), against 7.2%, 9.3% and 11.8%. Removing only the Hawkes and streak
-   signals leaves the validation loss practically unchanged (3.703–3.706 against 3.707–3.708), so the effect shows in
-   what the model writes, not in its loss. A known limit: how often quotations start is not calibrated (quoted fraction
-   20.9% at T = 0.8 and 9.3% at T = 1, against 15.6% in the real text).
+   the hidden state, with no gate, and without the proper-time clock. From the language-modelling loss alone, without
+   explicit supervision, the full layer's gate learned to push copying when a quotation starts (+0.6 to +0.8 at a streak
+   of one token) and to close hard once a streak outgrows the quotations in the data (−7.7 to −9.2 from 12 tokens on).
+   This brakes *state aliasing*: without the streak, a 5-token and a 50-token quotation are the same state. With default
+   sampling (T = 0.8, top-k 40), the longest written repetition streak is 10 tokens with the full layer (real text: 10),
+   against 21 without the Hawkes and streak signals, 27 with a signal-blind gate and 23 with no gate; streaks longer
+   than 9 tokens are 0.3% of all streaks (real text: 0.9%), against 7.2%, 9.3% and 11.8%. Removing only the Hawkes and
+   streak signals leaves the validation loss practically unchanged (3.703–3.706 against 3.707–3.708), so the effect
+   shows in what the model writes, not in its loss. Without the clock the layer writes like the full one (longest streak
+   10, 0.2% of streaks above 9, same loss): this task has no topic shifts, which is what the clock is for, so its role
+   is still to be tested. A known limit: how often quotations start is not calibrated (quoted fraction 20.9% at T = 0.8
+   and 9.3% at T = 1, against 15.6% in the real text).
 4. **Retrieval refinements.** The exact suffix, the confirmation and the number of tables refine retrieval; their
    individual contribution is not separable on these saturated tasks. With only two tables, copy was learned in 1 of 3
    seeds, which is suggestive. Mixing the tables by log-sum-exp (`mezcla_lse`) left the copy plateau 600–800 steps
@@ -493,10 +495,10 @@ Folder guides, each with what is there, how to run it and where its outputs go: 
 - **Speed and memory.** There is a ~12 ms floor per layer on short inputs. The layer uses about twice attention's memory
   per token. Generation is the slowest of the four models and O(t) per token; O(1)-time generation is on the roadmap.
 - **Regulation mechanisms on natural text.** The gate, the clock and the Hawkes and streak signals are non-intrusive on
-  copy and MQAR, and their active role is validated in one controlled synthetic experiment (3 seeds, d = 64; the clock
-  was not ablated there). Their ablation on natural corpora with distractors and topic shifts is planned for v1.1. The
-  suffix and the confirmation are retrieval refinements whose individual contribution is not separable on these
-  saturated tasks.
+  copy and MQAR. The active role of the gate and of the Hawkes and streak signals is validated in one controlled
+  synthetic experiment (3 seeds, d = 64); the clock had no measurable effect there, and its intended role (topic shifts)
+  is untested. Their ablation on natural corpora with distractors and topic shifts is planned for v1.1. The suffix and
+  the confirmation are retrieval refinements whose individual contribution is not separable on these saturated tasks.
 - **Engineering.** FSDP has been tested with two CPU processes and with one GPU process (NCCL), but not yet across
   several GPUs. `RecorteDinamico` is untested with FSDP and re-warms after a resume. fp16 with FSDP is rejected (use
   bf16). Saving a sharded model gathers the full weights and AdamW state in the RAM of process 0, about 12 bytes per

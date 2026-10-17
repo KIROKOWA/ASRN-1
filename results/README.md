@@ -48,7 +48,7 @@ with one seed and one learning rate); MQAR, text and the ablation were left to t
 ## `citas/`
 
 The bounded-quotation experiment with the ASRN 1.0 stable layer (full layer, `sin_hawkes_racha`,
-`puerta_sin_senales`, `sin_puerta`; 3 seeds, 6,000 steps, CPU). What it measures and how to run it:
+`puerta_sin_senales`, `sin_puerta`, `sin_reloj`; 3 seeds, 6,000 steps, CPU). What it measures and how to run it:
 [`benchmarks/README.md`](../benchmarks/README.md#the-bounded-quotation-experiment-experimento_citaspy).
 
 | File | Produced by | Contents |
@@ -116,7 +116,7 @@ La sección de calidad cubre solo la copia: como dice su campo `nota`, la corrid
 ### `citas/`
 
 El experimento de citas acotadas con la capa estable de ASRN 1.0 (capa completa, `sin_hawkes_racha`,
-`puerta_sin_senales`, `sin_puerta`; 3 semillas, 6 000 pasos, CPU). Qué mide y cómo se corre:
+`puerta_sin_senales`, `sin_puerta`, `sin_reloj`; 3 semillas, 6 000 pasos, CPU). Qué mide y cómo se corre:
 [`benchmarks/README.md`](../benchmarks/README.md#el-experimento-de-citas-acotadas-experimento_citaspy).
 
 | Archivo | Lo produce | Qué hay |

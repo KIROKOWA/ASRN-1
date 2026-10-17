@@ -478,16 +478,17 @@ and when to stop. The A100 ablation (report §5.7, 3 seeds, copy and MQAR) reads
   its signals (`puerta_sin_senales`), 99.25% without the clock (`sin_reloj`) and 97.81% without Hawkes and the streak
   (`sin_hawkes_racha`).
 - **Regulation, validated in controlled open-ended generation.** In the controlled synthetic bounded-quotation
-  experiment ([`benchmarks/experimento_citas.py`](../benchmarks/experimento_citas.py); d = 64, 2 layers, 6,000 steps,
-  3 seeds; [results](../results/citas/RESUMEN.md)), the full 1.0 layer was compared with the same layer without the
-  Hawkes and streak signals, with a gate that sees only the hidden state, and with no gate. The full layer's gate
-  learned from the language-modelling loss alone, without explicit supervision, to push copying when a quotation
+  experiment ([`benchmarks/experimento_citas.py`](../benchmarks/experimento_citas.py); d = 64, 2 layers, 6,000 steps, 3
+  seeds; [results](../results/citas/RESUMEN.md)), the full 1.0 layer was compared with the same layer without the Hawkes
+  and streak signals, with a gate that sees only the hidden state, with no gate, and without the clock. The full layer's
+  gate learned from the language-modelling loss alone, without explicit supervision, to push copying when a quotation
   starts (+0.6 to +0.8 at a streak of one token) and to close hard past the data's quotation lengths (the streak
   response f(ℓ) forms a "cliff": −7.7 to −9.2 from ℓ ≈ 12 on). This brakes state aliasing: with default sampling, the
   longest written repetition streak is 10 tokens with the full layer (real text: 10), against 21 without the Hawkes and
   streak signals, 27 with a signal-blind gate and 23 with no gate, while removing only the Hawkes and streak signals
-  leaves the validation loss practically unchanged (3.703–3.706 against 3.707–3.708). The clock was not ablated in this
-  experiment.
+  leaves the validation loss practically unchanged (3.703–3.706 against 3.707–3.708). Without the clock the layer writes
+  like the full one (longest streak 10, same loss): the task has no topic shifts, so the clock's own role is still to be
+  tested.
 - **Protection group B** is off by default and showed no measurable cost or effect.
 
 The large-scale ablation of the regulation mechanisms on natural corpora with distractors and topic shifts, and the
