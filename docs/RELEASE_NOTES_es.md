@@ -84,7 +84,7 @@ v89 y el registro de velocidad).
 | `asrn/__main__.py` | `python -m asrn` y el comando `asrn-train`: la línea de comandos del núcleo con la capa estable |
 | `pyproject.toml`, `requirements.txt` | `pip install .`; Python ≥ 3.11, `torch>=2.9`, `numpy`; extra `[bench]` |
 | `tests/` | `test_nucleo.py` (55 pruebas del núcleo), `test_estable.py` (18 pruebas de la capa estable, la API del paquete y los alias en inglés), `verificar_gpu.py` (7 comprobaciones en GPU) |
-| [`benchmarks/`](../benchmarks/README.md) | El banco de pruebas: `banco_a100.ipynb` (cuaderno de Colab para la A100), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (los rivales), `rivales_lineales.py` (reimplementaciones de respaldo), `pruebas_gpu_a100.ipynb`, `builders/` (los programas que arman los cuadernos). También `experimento_citas.py`: el experimento de citas de largo acotado llevado a la capa estable de 1.0 (la capa completa contra `sin_hawkes_racha`, `puerta_sin_senales` y `sin_puerta`; 3 semillas, CPU) |
+| [`benchmarks/`](../benchmarks/README.md) | El banco de pruebas: `asrn_colab.ipynb` (el único cuaderno de Colab: todas las pruebas, el banco en A100 y el experimento de citas, con PyTorch 2.14), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (los rivales), `rivales_lineales.py` (reimplementaciones de respaldo), `builders/` (los programas que arman los cuadernos). También `experimento_citas.py`: el experimento de citas de largo acotado llevado a la capa estable de 1.0 (la capa completa contra `sin_hawkes_racha`, `puerta_sin_senales`, `sin_puerta` y `sin_reloj`; 3 semillas, CPU o GPU) |
 | [`results/`](../results/README.md) | `banco_a100/` (ejecuciones en la A100 del 9 y el 11 de octubre de 2026: `resultados.json`, `RESUMEN.md`, gráficas), `banco_cpu/` (costo exacto, latencia y escritura en CPU, copia a escala chica) y `citas/` (registros y resultados por semilla de `benchmarks/experimento_citas.py`) |
 | [`examples/train_100m/`](../examples/train_100m/README.md) | Un kit listo para correr que entrena un ASRN de 103.5 M de parámetros con FineWeb en Colab, con `import asrn`; su primera corrida está en la [hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11) |
 | [`paper/`](../paper/README.md) | Borradores del artículo en LaTeX (inglés y español); sus figuras usan las corridas de v89 en GPU |
@@ -411,7 +411,8 @@ pruebas de 1.0 no cubren la carga de archivos de versiones anteriores.
 **No hay `torch.compile` antes de PyTorch 2.14.** Con versiones anteriores, Inductor falla con este modelo: C++
 inválido en CPU y un error interno de Triton en una A100 con 2.11. `entrenar()` avisa, y con `compilar='partes'` sigue
 sin compilar. Todas las cifras de la A100 en `results/banco_a100/` son sin compilar. Las velocidades compiladas del
-ciclo de v89 son de la capa del núcleo; compilar la capa estable no se ha medido.
+ciclo de v89 son de la capa del núcleo; compilar la capa estable todavía no se ha medido: `benchmarks/asrn_colab.ipynb`
+(PyTorch 2.14) lo mide en su sección de velocidad de entrenamiento.
 
 **El aprendizaje de la copia empieza en una meseta.** Un modelo se queda primero en la pérdida de copia de ln 63 ≈ 4.14
 y sale de ella en un paso que depende de la semilla, de la tasa de aprendizaje y hasta del orden de las sumas en coma
@@ -560,5 +561,5 @@ del paquete (la API, la línea de comandos del paquete y los alias en inglés) y
 aprendizaje.
 
 Las pruebas corren desde el repositorio completo: importan `asrn` desde la raíz, y la batería del núcleo usa además
-`benchmarks/rivales_lineales.py`. Para reproducir el banco de la A100, corre `benchmarks/banco_a100.ipynb` en Colab.
-Guarda en Drive y retoma donde quedó.
+`benchmarks/rivales_lineales.py`. Para reproducir el banco de la A100, corre `benchmarks/asrn_colab.ipynb` en Colab (PyTorch 2.14; también corre todas las
+pruebas y el experimento de citas). Guarda en Drive y retoma donde quedó.

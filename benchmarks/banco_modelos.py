@@ -14,7 +14,7 @@
 """Los modelos que compara banco_asrn.py, todos con el mismo esqueleto (vocabulario atado a la salida, pre-norma):
 
   - ASRN (asrn.nucleo, receta: una capa ASRN cada dos bloques) y sus variantes de ablacion
-  - Transformer: GPT con RoPE y F.scaled_dot_product_attention (el mismo de pruebas_gpu_a100.ipynb)
+  - Transformer: GPT con RoPE y F.scaled_dot_product_attention (el mismo de las corridas de desarrollo de v89)
   - Mamba-2 y RWKV-7: los de rivales_lineales.py. Sin GPU, Mamba-2 usa aqui el algoritmo SSD por bloques
     (nucleo_ssd_bloques: la misma recurrencia que el paso a paso, en bloques de 64 con productos de matrices) en vez
     del paso a paso; RWKV-7 sigue paso a paso (su forma por bloques, con la regla delta, no esta escrita en PyTorch).
@@ -75,7 +75,7 @@ rivales.nucleo_ssd = _nucleo_ssd                               # Mamba2.forward 
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# Transformer de referencia (el de pruebas_gpu_a100.ipynb)
+# Transformer de referencia (el de las corridas de desarrollo de v89)
 # ----------------------------------------------------------------------------------------------------------------
 
 def _rope_tablas(L, dh, disp, base=10000.0):

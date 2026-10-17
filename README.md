@@ -1,6 +1,6 @@
 # ASRN — Adaptive Sparse Recurrence Network
 
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/banco_a100.ipynb)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/asrn_colab.ipynb)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-informational.svg)](docs/RELEASE_NOTES.md)
 [![Tests: 73 passed](https://img.shields.io/badge/tests-73%20passed-brightgreen.svg)](#running-the-tests)
@@ -246,10 +246,11 @@ installing. `mamba-ssm` is not part of the `bench` extra and is installed separa
 - **Compilation.** `torch.compile` of this model requires PyTorch ≥ 2.14. Compiling by parts (`compilar='partes'`,
   `--compilar` or `asrn.compilar_partes(model)`) compiles the local blocks and the small parts of each ASRN layer and
   keeps the Triton kernels. During development it was the fastest GPU setting for the core model (+26% training
-  throughput on an A100). It has not been benchmarked with the stable layer, and the 1.0 benchmark ran uncompiled.
-- **Colab.** [`benchmarks/banco_a100.ipynb`](benchmarks/banco_a100.ipynb)
-  ([open in Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/banco_a100.ipynb))
-  runs the full A100 benchmark, and [`examples/train_100m/`](examples/train_100m/README.md)
+  throughput on an A100). The 1.0 benchmark in `results/banco_a100/` ran uncompiled (PyTorch 2.11); the Colab notebook
+  below also measures the stable layer compiled, with PyTorch 2.14.
+- **Colab.** [`benchmarks/asrn_colab.ipynb`](benchmarks/asrn_colab.ipynb)
+  ([open in Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/asrn_colab.ipynb))
+  runs every test, the full A100 benchmark and the bounded-quotation experiment with PyTorch 2.14, and [`examples/train_100m/`](examples/train_100m/README.md)
   ([open in Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/examples/train_100m/entrenar_asrn_100m.ipynb))
   is a ready-to-run Colab kit to train a 103.5M-parameter model on FineWeb (its first run is on the
   [roadmap](#roadmap--future-work-v11)).
@@ -408,15 +409,18 @@ command to keep them.
 
 The CPU text task reads the Vim 9.1 documentation from `/usr/share/vim/vim91/doc` (package `vim-runtime`).
 
-**On an A100**, open [`benchmarks/banco_a100.ipynb`](benchmarks/banco_a100.ipynb) in Colab with an A100 runtime and
-choose *Run all*. The notebook installs the official rivals. If an original rival does not train on that GPU, it falls
-back to the reimplementation in `rivales_lineales.py` and records this in the `implementacion` column. It saves every
-section to Google Drive as soon as the section finishes and resumes after a disconnection. A full run was estimated at
-~3 h 20 min (~43 Colab compute units), and a quick mode takes ~1 h 20 min.
+**On an A100**, open [`benchmarks/asrn_colab.ipynb`](benchmarks/asrn_colab.ipynb) in Colab with an A100 runtime and
+choose *Run all*. This one notebook runs everything on the GPU with PyTorch 2.14: it installs PyTorch 2.14.1 (the
+session restarts once; then *Run all* again), the test suites and the 7 GPU checks, the GPU stability checks, one layer,
+the ~50M model (also compiled), generation, copy, MQAR, WikiText-103, the ablation and the bounded-quotation experiment.
+It installs the official rivals; if an original rival does not train on that GPU, it falls back to the reimplementation
+in `rivales_lineales.py` and records this in the `implementacion` column. It saves every section to Google Drive as soon
+as the section finishes and resumes after a disconnection. A full run is estimated at ~4–4.5 h (~55 Colab compute
+units), and a quick mode at ~1 h 45 min.
 
-**The bounded-quotation experiment** (CPU) trains the full 1.0 stable layer and three variants (`sin_hawkes_racha`,
-`puerta_sin_senales`, `sin_puerta`) on synthetic text with bounded quotations, and compares what each one writes with
-the real continuation:
+**The bounded-quotation experiment** (CPU; the Colab notebook also runs it on the GPU) trains the full 1.0 stable layer
+and four variants (`sin_hawkes_racha`, `puerta_sin_senales`, `sin_puerta`, `sin_reloj`) on synthetic text with bounded
+quotations, and compares what each one writes with the real continuation:
 
 ```bash
 python benchmarks/experimento_citas.py --semillas 0 1 2   # one run per seed -> results/citas/semilla_<s>.json
@@ -440,14 +444,13 @@ asrn/                     the package (pip install .)
 tests/                    the test suites: test_nucleo.py (55 tests of the core), test_estable.py (18 tests of the
                           stable layer and the API), verificar_gpu.py (7 GPU checks)
 benchmarks/               the 1.0 benchmark and the experiments, with the Colab notebooks that run them
-├── banco_a100.ipynb      the full A100 benchmark (Colab)
+├── asrn_colab.ipynb      the Colab notebook: every test, the A100 benchmark and the quotation experiment
+│                         (PyTorch 2.14)
 ├── banco_asrn.py         the benchmark entry point (CPU and A100 profiles); banco_gpu.py (GPU-only measurements),
 │                         banco_modelos.py (ASRN, its ablation variants and the reference layers)
 ├── modelos_oficiales.py  Transformer++ and the official Mamba-2 and RWKV-7; rivales_lineales.py (reimplementations)
-├── experimento_citas.py  the bounded-quotation experiment with the 1.0 stable layer (CPU)
-├── pruebas_gpu_a100.ipynb
-│                         the v89 GPU verification notebook (it produced the runs in history/results/)
-└── builders/             scripts that generate the three Colab notebooks
+├── experimento_citas.py  the bounded-quotation experiment with the 1.0 stable layer (CPU or GPU)
+└── builders/             scripts that generate the Colab notebooks (asrn_colab.ipynb and the 100M kit's)
 results/                  measured results, as they came out
 ├── banco_a100/           A100 runs, Oct 9 and 11, 2026: JSON, summary, charts
 ├── banco_cpu/            CPU runs: JSON, summary

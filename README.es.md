@@ -1,6 +1,6 @@
 # ASRN — Adaptive Sparse Recurrence Network (Red de Recurrencia Dispersa Adaptativa)
 
-[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/banco_a100.ipynb)
+[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/asrn_colab.ipynb)
 [![Licencia: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Versión 1.0.0](https://img.shields.io/badge/version-1.0.0-informational.svg)](docs/RELEASE_NOTES_es.md)
 [![Pruebas: 73 pasan](https://img.shields.io/badge/tests-73%20passed-brightgreen.svg)](#correr-las-pruebas)
@@ -251,10 +251,11 @@ instalarlo. `mamba-ssm` no forma parte del extra `bench` y se instala aparte (el
 - **Compilación.** `torch.compile` de este modelo necesita PyTorch ≥ 2.14. Compilar por partes (`compilar='partes'`,
   `--compilar` o `asrn.compilar_partes(modelo)`) compila los bloques locales y las partes chicas de cada capa ASRN, y
   conserva los kernels Triton. En el desarrollo fue lo más rápido en GPU para el modelo del núcleo (+26% de velocidad de
-  entrenamiento en una A100). No se ha medido con la capa estable, y el banco de la versión 1.0 corrió sin compilar.
-- **Colab.** [`benchmarks/banco_a100.ipynb`](benchmarks/banco_a100.ipynb)
-  ([abrir en Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/banco_a100.ipynb))
-  corre el banco completo en una A100, y [`examples/train_100m/`](examples/train_100m/README.md)
+  entrenamiento en una A100). El banco de la versión 1.0 en `results/banco_a100/` corrió sin compilar (PyTorch 2.11); el
+  cuaderno de Colab de abajo también mide la capa estable compilada, con PyTorch 2.14.
+- **Colab.** [`benchmarks/asrn_colab.ipynb`](benchmarks/asrn_colab.ipynb)
+  ([abrir en Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/asrn_colab.ipynb))
+  corre todas las pruebas, el banco completo en una A100 y el experimento de citas con PyTorch 2.14, y [`examples/train_100m/`](examples/train_100m/README.md)
   ([abrir en Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/examples/train_100m/entrenar_asrn_100m.ipynb))
   es un kit de Colab, listo para correr, para entrenar un modelo de 103.5 M de parámetros con FineWeb (su primera
   corrida está en la [hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11)).
@@ -417,15 +418,18 @@ Estos comandos escriben en `results/banco_cpu/` y reemplazan los resultados publ
 
 La tarea de texto en CPU lee la documentación de Vim 9.1 de `/usr/share/vim/vim91/doc` (paquete `vim-runtime`).
 
-**En una A100**, abre [`benchmarks/banco_a100.ipynb`](benchmarks/banco_a100.ipynb) en Colab con un entorno A100 y
-elige *Ejecutar todas*. El cuaderno instala los rivales originales. Si un rival original no entrena en esa GPU, usa en
-su lugar la reimplementación de `rivales_lineales.py` y lo anota en la columna `implementacion`. Guarda cada sección en
-Google Drive apenas termina y retoma solo si Colab se desconecta. La corrida completa se estimó en ~3 h 20 min (~43
-unidades de Colab), y un modo rápido tarda ~1 h 20 min.
+**En una A100**, abre [`benchmarks/asrn_colab.ipynb`](benchmarks/asrn_colab.ipynb) en Colab con un entorno A100 y
+elige *Ejecutar todas*. Este único cuaderno corre todo en la GPU con PyTorch 2.14: instala PyTorch 2.14.1 (la sesión se
+reinicia una vez; después, *Ejecutar todas* otra vez), las baterías de pruebas y las 7 comprobaciones en GPU, la
+estabilidad en GPU, una capa, el modelo de ~50M (también compilado), la escritura, copia, MQAR, WikiText-103, la
+ablación y el experimento de citas acotadas. Instala los rivales originales; si uno no entrena en esa GPU, usa en su
+lugar la reimplementación de `rivales_lineales.py` y lo anota en la columna `implementacion`. Guarda cada sección en
+Google Drive apenas termina y retoma solo si Colab se desconecta. La corrida completa se estima en ~4–4.5 h (~55
+unidades de Colab), y un modo rápido en ~1 h 45 min.
 
-**El experimento de citas acotadas** (en CPU) entrena la capa estable completa de 1.0 y tres variantes
-(`sin_hawkes_racha`, `puerta_sin_senales`, `sin_puerta`) con texto sintético que trae citas de largo acotado, y compara
-lo que escribe cada una con la continuación real:
+**El experimento de citas acotadas** (en CPU; el cuaderno de Colab también lo corre en la GPU) entrena la capa estable
+completa de 1.0 y cuatro variantes (`sin_hawkes_racha`, `puerta_sin_senales`, `sin_puerta`, `sin_reloj`) con texto
+sintético que trae citas de largo acotado, y compara lo que escribe cada una con la continuación real:
 
 ```bash
 python benchmarks/experimento_citas.py --semillas 0 1 2   # una corrida por semilla -> results/citas/semilla_<s>.json
@@ -449,14 +453,13 @@ asrn/                     el paquete (pip install .)
 tests/                    las baterías de pruebas: test_nucleo.py (55 pruebas del núcleo), test_estable.py (18 pruebas
                           de la capa estable y la API), verificar_gpu.py (7 comprobaciones en GPU)
 benchmarks/               el banco de la 1.0 y los experimentos, con los cuadernos de Colab que los corren
-├── banco_a100.ipynb      el banco completo en una A100 (Colab)
+├── asrn_colab.ipynb      el cuaderno de Colab: todas las pruebas, el banco en A100 y el experimento de citas
+│                         (PyTorch 2.14)
 ├── banco_asrn.py         la entrada del banco (perfiles cpu y a100); banco_gpu.py (lo que solo se mide en GPU),
 │                         banco_modelos.py (ASRN, sus variantes de ablación y las capas de referencia)
 ├── modelos_oficiales.py  el Transformer++ y Mamba-2 y RWKV-7 originales; rivales_lineales.py (reimplementaciones)
-├── experimento_citas.py  el experimento de citas acotadas con la capa estable de 1.0 (CPU)
-├── pruebas_gpu_a100.ipynb
-│                         el cuaderno de verificación en GPU de v89 (produjo las corridas de history/results/)
-└── builders/             programas que arman los tres cuadernos de Colab
+├── experimento_citas.py  el experimento de citas acotadas con la capa estable de 1.0 (CPU o GPU)
+└── builders/             programas que arman los cuadernos de Colab (asrn_colab.ipynb y el del kit de 100M)
 results/                  los resultados medidos, tal como salieron
 ├── banco_a100/           corridas en A100, 9 y 11 de octubre de 2026: JSON, resumen, gráficas
 ├── banco_cpu/            corridas en CPU: JSON, resumen

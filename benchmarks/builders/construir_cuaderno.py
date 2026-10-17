@@ -11,17 +11,19 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Arma benchmarks/banco_a100.ipynb (sin salidas). Correr desde la raiz del repositorio:
-    python benchmarks/builders/construir_banco_a100.py benchmarks/banco_a100.ipynb
+"""Arma benchmarks/asrn_colab.ipynb (sin salidas): el cuaderno unico de Google Colab que corre, en una A100 con
+PyTorch 2.14, las pruebas del repositorio, el banco de ASRN 1.0 contra los originales y el experimento de citas. Correr
+desde la raiz del repositorio:
+    python benchmarks/builders/construir_cuaderno.py benchmarks/asrn_colab.ipynb
 (sin argumento escribe ese mismo archivo). Las celdas son delgadas: todo lo que hacen esta en benchmarks/banco_asrn.py,
-banco_gpu.py y modelos_oficiales.py, que se prueban en CPU."""
+banco_gpu.py, modelos_oficiales.py y experimento_citas.py, que se prueban en CPU."""
 import os
 import sys
 
 import nbformat
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # benchmarks/builders -> raiz
-SALIDA_POR_OMISION = os.path.join(RAIZ, 'benchmarks', 'banco_a100.ipynb')
+SALIDA_POR_OMISION = os.path.join(RAIZ, 'benchmarks', 'asrn_colab.ipynb')
 
 CELDAS = []
 
@@ -36,20 +38,22 @@ def code(texto):
 
 # ------------------------------------------------------------------------------------------------------------------
 md(r'''
-# ASRN contra los originales en una A100: todas las pruebas
+# ASRN 1.0 en una A100 con PyTorch 2.14: todas las pruebas en un cuaderno
 
-Este cuaderno corre, en una **A100 de Google Colab**, todo el banco del informe técnico
-([`docs/TECHNICAL_REPORT_es.md`](../docs/TECHNICAL_REPORT_es.md); en inglés,
-[`docs/TECHNICAL_REPORT.md`](../docs/TECHNICAL_REPORT.md)) a escala de GPU: las pruebas del repositorio, las
-protecciones numéricas en la GPU de verdad, el costo por capa, la velocidad de entrenar y de escribir, la calidad en
-tres tareas y la ablación. **Nada viene de corridas anteriores.**
+Este cuaderno corre, en una **A100 de Google Colab** y con **PyTorch 2.14** (la primera versión con la que
+`torch.compile` compila la capa ASRN y sus kernels Triton), todo lo que respalda el lanzamiento de ASRN 1.0: las pruebas
+del repositorio, las protecciones numéricas en la GPU de verdad, el costo por capa, la velocidad de entrenar (también
+compilado) y de escribir, la calidad en tres tareas contra los modelos originales, la ablación y el experimento de
+citas acotadas. Lo explican el informe técnico ([`docs/TECHNICAL_REPORT_es.md`](../docs/TECHNICAL_REPORT_es.md); en
+inglés, [`docs/TECHNICAL_REPORT.md`](../docs/TECHNICAL_REPORT.md)) y [`benchmarks/README.md`](README.md).
+**Nada viene de corridas anteriores.**
 
 **Los rivales, en su versión más rápida disponible** (Mamba-2 y RWKV-7 originales; el Transformer++ es nuestro):
 
 | Modelo | Implementación | Kernels |
 |---|---|---|
-| **ASRN** | el paquete `asrn` (`asrn/estable.py`: la capa de v89 con las protecciones del grupo A; mismos pesos y cuentas) | Triton propios en modo `ESTABLE`; compilado por partes donde PyTorch lo permite |
-| **Transformer++** | La receta de Llama (RMSNorm, SwiGLU, RoPE), la referencia de los artículos de Mamba y RWKV; escrita por nosotros en `modelos_oficiales.py` | `scaled_dot_product_attention` = FlashAttention-2 en A100; caché de llaves para escribir; RMSNorm, RoPE y SwiGLU sin fusionar; compilado donde se puede |
+| **ASRN** | el paquete `asrn` (`asrn/estable.py`: la capa de v89 con las protecciones del grupo A; mismos pesos y cuentas) | Triton propios en modo `ESTABLE`; además, compilado por partes (`compilar_partes`) |
+| **Transformer++** | La receta de Llama (RMSNorm, SwiGLU, RoPE), la referencia de los artículos de Mamba y RWKV; escrita por nosotros en `modelos_oficiales.py` | `scaled_dot_product_attention` = FlashAttention-2 en A100; caché de llaves para escribir; además, compilado con `torch.compile` |
 | **Mamba-2** | `mamba_ssm` oficial (Dao y Gu): `MambaLMHeadModel` con capas `Mamba2` y sus valores por omisión | SSD de Triton de los autores; con `causal-conv1d`, el camino fusionado |
 | **RWKV-7** | `flash-linear-attention` (fla), la implementación de referencia en Hugging Face | Triton de fla (por bloques al entrenar, recurrente al escribir) |
 
@@ -58,29 +62,33 @@ los kernels de fla) y el resumen lo dice en cada fila (`implementacion`).
 
 | Sección | Qué responde | A100, `completo` | `rapido` |
 |---|---|---|---|
+| 0. PyTorch 2.14 | Instala PyTorch 2.14.1 si Colab trae otra versión (la sesión se reinicia una vez) | 2–3 min | igual |
 | 1. Preparación | Código, librerías originales y una prueba de que cada modelo corre y escribe bien | 5–12 min | igual |
-| 2. Pruebas | Las 55 pruebas del núcleo (v89), las 18 de la capa estable y las 7 comprobaciones en GPU | 10 min | 10 min |
+| 2. Pruebas | Las 55 pruebas del núcleo (con las de `torch.compile`), las 18 de la capa estable y las 7 comprobaciones en GPU | 12 min | 12 min |
 | 3. Estabilidad en GPU | ¿El reloj de 32 bits de CUDA se degrada? ¿El kernel `ESTABLE` da lo mismo que PyTorch? ¿La fuga y el reloj corrido se ven en la GPU? Una capa con 1 M de piezas | 3 min | 3 min |
 | 4. Una capa | Tiempo y memoria de ida y vuelta de 1 024 a 262 144 piezas | 4 min | 3 min |
-| 5. Entrenar ~50 M | Piezas por segundo y memoria con 1 a 32 mil piezas por texto | 10 min | 6 min |
+| 5. Entrenar ~50 M | Piezas por segundo y memoria con 1 a 32 mil piezas por texto, sin compilar y compilado (ASRN y Transformer++) | 15 min | 10 min |
 | 6. Escribir | Milisegundos por pieza nueva con 1 a 64 mil piezas de contexto | 4 min | 3 min |
 | 7. Copia | Copiar desde 512 atrás; con textos 4 y 16 veces más largos | 25 min | 8 min |
 | 8. MQAR | Recordar 64 pares llave-valor (lo más difícil de Zoology); con 2 y 4 veces más pares | 25 min | 8 min |
 | 9. WikiText-103 | Perplejidad con el mismo presupuesto (~45 M de parámetros, 20 M de piezas), con 1 024 y 4 096 | 55 min | 15 min |
 | 10. Ablación | ASRN quitando una pieza a la vez, en copia y MQAR | 55 min | 15 min |
-| 11. Resumen | Tablas, gráficas y un ZIP para descargar | 1 min | 1 min |
-| **Total** | | **≈ 3 h 20 min** (~43 unidades) | **≈ 1 h 20 min** (~17 unidades) |
+| 11. Citas acotadas | ¿La puerta y las señales de repetición enseñan cuándo dejar de copiar? 5 variantes de la capa, 6 000 pasos | 30–60 min (3 semillas) | 10–20 min (1 semilla) |
+| 12. Resumen | Tablas, gráficas y un ZIP para descargar | 1 min | 1 min |
+| **Total** | | **≈ 4–4.5 h** (~55 unidades) | **≈ 1 h 45 min** (~23 unidades) |
 
-(Unidades de Colab con una A100 a ~13 por hora; tu panel de Colab muestra la tasa exacta.)
+(Unidades de Colab con una A100 a ~13 por hora; tu panel de Colab muestra la tasa exacta. Los tiempos son estimados.)
 
 **Cómo correrlo**
 
 1. **Entorno de ejecución → Cambiar tipo de entorno de ejecución → A100 GPU** (y "RAM alta" si aparece).
 2. Revisa la celda de configuración (`MODO`, `SECCIONES`). **Entorno de ejecución → Ejecutar todas**.
-3. Acepta montar Google Drive: cada resultado se guarda ahí al terminar. **Si Colab se desconecta**, vuelve a
+3. La sección 0 instala PyTorch 2.14 y **reinicia la sesión una vez**: cuando Colab vuelva, usa otra vez
+   **Ejecutar todas** (la segunda vez ya no se reinicia).
+4. Acepta montar Google Drive: cada resultado se guarda ahí al terminar. **Si Colab se desconecta**, vuelve a
    *Ejecutar todas*: lo que ya terminó no se repite.
-4. Al final se descarga `banco_a100.zip` (resultados, tablas y gráficas). Súbelo al repositorio en
-   `results/banco_a100/` para que quede junto a los de CPU (`results/banco_cpu/`).
+5. Al final se descarga `asrn_colab.zip`: `resultados.json`, `RESUMEN.md`, las gráficas y la carpeta `citas/` con los
+   datos crudos de cada semilla.
 
 **Protocolo** (el mismo de `banco_asrn.py`): mismo ancho y casi los mismos parámetros para todos; mismos lotes en cada
 semilla; AdamW (decaimiento 0.1, betas 0.9/0.95), calentamiento 2% y coseno hasta lr/10, recorte en 1, bf16. En cada
@@ -89,10 +97,11 @@ tarea, la mejor de dos tasas (1e-3 y 3e-3) con la semilla 0 y esa tasa con las s
 
 code(r'''
 # Configuración
-MODO = 'completo'           # 'completo' (~3 h 20 min) o 'rapido' (~1 h 20 min: menos pasos y una semilla)
-SECCIONES = ['pruebas', 'estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext', 'ablacion']
+MODO = 'completo'           # 'completo' (~4-4.5 h) o 'rapido' (~1 h 45 min: menos pasos y una semilla)
+SECCIONES = ['pruebas', 'estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext', 'ablacion', 'citas']
+PYTORCH = '2.14.1'          # la version de PyTorch de la corrida (>= 2.14: torch.compile de la capa ASRN)
 GUARDAR_EN_DRIVE = True     # cada resultado se guarda en Drive al terminar; si Colab se desconecta, se sigue de ahí
-CARPETA_DRIVE = 'ASRN/banco_a100'
+CARPETA_DRIVE = 'ASRN/colab_pt214'
 MAMBA_COMPILADO = True      # intenta causal-conv1d compilado (el camino fusionado de Mamba-2); si no hay rueda para
                             # esta version de PyTorch y compilarlo tarda mas de 8 min, Mamba-2 usa conv1d de PyTorch
 REPO = 'https://github.com/KIROKOWA/ASRN-1.git'
@@ -105,16 +114,50 @@ REHACER = []                # resultados a borrar antes de correr, para rehacerl
 ''')
 
 md(r'''
+## 0. PyTorch 2.14
+
+`torch.compile` de la capa ASRN necesita PyTorch ≥ 2.14 (con versiones anteriores Inductor falla con este modelo). Si
+Colab trae otra versión, esta celda instala PyTorch 2.14.1 y reinicia la sesión; cuando vuelva, **Ejecutar todas** otra
+vez. `torchvision` y `torchaudio` de Colab quedan atados a la versión anterior y se desinstalan (este cuaderno no los
+usa).
+''')
+
+code(r'''
+import importlib.metadata, os, subprocess, sys
+if 'PYTORCH' not in globals():
+    PYTORCH = '2.14.1'
+def _version(paquete):
+    try:
+        return importlib.metadata.version(paquete)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+_actual = _version('torch')
+if _actual is None or _actual.split('+')[0] != PYTORCH:
+    print(f'PyTorch {_actual} -> {PYTORCH} (unos 2 minutos)...')
+    r = subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', f'torch=={PYTORCH}'], capture_output=True,
+                       text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f'No se pudo instalar PyTorch {PYTORCH}: {r.stderr[-1500:]}')
+    subprocess.run([sys.executable, '-m', 'pip', 'uninstall', '-y', '-q', 'torchvision', 'torchaudio'],
+                   capture_output=True)
+    if 'google.colab' in sys.modules or 'torch' in sys.modules:
+        print(f'PyTorch {_version("torch")} instalado. La sesión se reinicia ahora: cuando vuelva, '
+              'usa otra vez "Ejecutar todas".')
+        os.kill(os.getpid(), 9)
+print('PyTorch', _version('torch'), '| Triton', _version('triton'))
+''')
+
+md(r'''
 ## 1. Preparación
 ''')
 
 code(r'''
 import os, subprocess, sys
-for _n, _v in dict(MODO='completo', GUARDAR_EN_DRIVE=True, CARPETA_DRIVE='ASRN/banco_a100', MAMBA_COMPILADO=True,
+for _n, _v in dict(MODO='completo', GUARDAR_EN_DRIVE=True, CARPETA_DRIVE='ASRN/colab_pt214', MAMBA_COMPILADO=True,
                    REPO='https://github.com/KIROKOWA/ASRN-1.git', RAMA='main', SEMILLAS=None,
                    REHACER=[], TASAS_EXTRA={},
                    SECCIONES=['pruebas', 'estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext',
-                              'ablacion']).items():
+                              'ablacion', 'citas']).items():
     if _n not in globals():
         globals()[_n] = _v
         print(f'(configuración: {_n} = {_v!r}, el valor por omisión)')
@@ -125,7 +168,7 @@ except (OSError, subprocess.CalledProcessError):
           'En Colab: Entorno de ejecución → Cambiar tipo de entorno de ejecución → A100 GPU.')
 
 EN_COLAB = 'google.colab' in sys.modules
-SALIDA = os.path.abspath('resultados_banco_a100')
+SALIDA = os.path.abspath('resultados_asrn_colab')
 if EN_COLAB and GUARDAR_EN_DRIVE:
     try:
         from google.colab import drive
@@ -179,7 +222,7 @@ print('Código listo en', CARPETA, '|', VERSION_CODIGO)
 ''')
 
 code(r'''
-# Librerías de los originales. PyTorch no se toca (el de Colab).
+# Librerías de los originales (PyTorch ya quedó en la sección 0).
 import time
 def pip(*args, timeout=None, env=None):
     t = time.time()
@@ -346,9 +389,10 @@ seccion('originales', prueba_originales, siempre=True)
 md(r'''
 ## 2. Pruebas del repositorio
 
-Las 55 pruebas del núcleo (`tests/test_nucleo.py`, la capa de v89) y las 18 de la capa estable
-(`tests/test_estable.py`), en CPU (no necesitan GPU; los kernels Triton se prueban con el intérprete) y, al final, las
-7 comprobaciones en GPU de `tests/verificar_gpu.py`. Si alguna termina con fallas, la sección queda como **FALLÓ** en
+Las 55 pruebas del núcleo (`tests/test_nucleo.py`, la capa de v89; con PyTorch 2.14 también las dos de
+`torch.compile`) y las 18 de la capa estable (`tests/test_estable.py`), en CPU (no necesitan GPU; los kernels Triton se
+prueban con el intérprete) y, al final, las 7 comprobaciones en GPU de `tests/verificar_gpu.py` (bf16, checkpoint,
+FSDP con NCCL, `torch.compile`, GPU = CPU, causalidad, escribir paso a paso). Si alguna termina con fallas, la sección queda como **FALLÓ** en
 el resumen, con cada archivo que falló (los detalles quedan en `resultados.json`, en `pruebas`).
 ''')
 
@@ -409,8 +453,8 @@ seccion('capa', lambda: bg.seccion_capa_gpu(RES, largos=None if MODO_EFECTIVO ==
 md(r'''
 ## 5. Entrenar modelos de ~50 millones
 
-32 768 piezas por paso (bf16, AdamW fusionado), con textos de 1 024 a 32 768. ASRN y el Transformer++ también
-compilados (`compilar_partes` y `torch.compile`) si esta versión de PyTorch lo permite (≥ 2.14 para ASRN).
+32 768 piezas por paso (bf16, AdamW fusionado), con textos de 1 024 a 32 768. Con PyTorch 2.14, ASRN (la capa
+estable) y el Transformer++ también compilados (`compilar_partes` y `torch.compile`): filas aparte en la tabla.
 ''')
 
 code(r'''
@@ -467,22 +511,48 @@ seccion('ablacion', lambda: banco.seccion_ablacion(RES, guardar, tareas=('copia'
 ''')
 
 md(r'''
-## 11. Resumen
+## 11. El experimento de citas acotadas
+
+¿La puerta y las señales de repetición (Hawkes y racha) le enseñan al modelo cuándo dejar de copiar? Texto sintético con
+citas de 6 a 12 piezas; la capa completa de 1.0 contra la misma sin las señales de Hawkes y de racha, con una puerta que
+solo ve el estado, sin puerta y sin el reloj ([`benchmarks/experimento_citas.py`](experimento_citas.py); la corrida en
+CPU está en `results/citas/`). Aquí corre en la GPU. Cada semilla se guarda al terminar cada modelo y se retoma si Colab
+se corta.
+''')
+
+code(r'''
+def citas():
+    import experimento_citas as ec
+    carpeta = os.path.join(SALIDA, 'citas')
+    pasos = 20 if MODO_EFECTIVO == 'minimo' else 6000
+    semillas = (0, 1, 2) if MODO_EFECTIVO == 'completo' else (0,)
+    for s in semillas:
+        ec.correr_semilla(s, pasos, carpeta, dispositivo=banco.DISP)
+    ec.resumir(carpeta)
+    RES['citas'] = json.load(open(os.path.join(carpeta, 'resultados.json')))
+seccion('citas', citas)
+''')
+
+md(r'''
+## 12. Resumen
 ''')
 
 code(r'''
 from IPython.display import Image, Markdown, display
-texto = '\n\n'.join(t for t in (bg.resumir_gpu(RES), banco.resumir(RES)) if t)
+_citas = os.path.join(SALIDA, 'citas', 'RESUMEN.md')
+texto = '\n\n'.join(t for t in (bg.resumir_gpu(RES), banco.resumir(RES),
+                                 open(_citas).read() if os.path.exists(_citas) else '') if t)
 estado = '\n'.join(f"- {k}: {'listo' if v['ok'] else 'FALLÓ — ' + v.get('error', '')} ({v['minutos']} min)"
                    for k, v in RES['estado'].items())
-texto = f"## Banco ASRN en {RES['entorno']['gpu']} ({RES['entorno']['fecha']}, modo {MODO_EFECTIVO})\n\n{estado}\n\n{texto}"
+texto = (f"## ASRN 1.0 en {RES['entorno']['gpu']} con PyTorch {RES['entorno']['torch']} ({RES['entorno']['fecha']}, "
+         f"modo {MODO_EFECTIVO})\n\n{estado}\n\n{texto}")
 with open(os.path.join(SALIDA, 'RESUMEN.md'), 'w') as f:
     f.write(texto + '\n')
 display(Markdown(texto))
 for ruta in bg.graficas(RES, SALIDA):
     display(Image(ruta))
 guardar()
-archivo_zip = shutil.make_archive('/tmp/banco_a100', 'zip', SALIDA)
+archivo_zip = shutil.make_archive('/tmp/asrn_colab', 'zip', SALIDA)
 print('Todo en', SALIDA, '| ZIP:', archivo_zip)
 if EN_COLAB:
     from google.colab import files
@@ -494,12 +564,12 @@ def construir(ruta):
     nb = nbformat.v4.new_notebook()
     nb.metadata = {
         'accelerator': 'GPU',
-        'colab': {'gpuType': 'A100', 'machine_shape': 'hm', 'provenance': [], 'name': 'banco_a100.ipynb'},
+        'colab': {'gpuType': 'A100', 'machine_shape': 'hm', 'provenance': [], 'name': 'asrn_colab.ipynb'},
         'kernelspec': {'display_name': 'Python 3', 'name': 'python3'},
         'language_info': {'name': 'python'}}
     nb.cells = [nbformat.v4.new_markdown_cell(t) if k == 'md' else nbformat.v4.new_code_cell(t) for k, t in CELDAS]
     for i, c in enumerate(nb.cells):        # identificadores fijos: el mismo programa da el mismo archivo, byte a byte
-        c.id = f'banco-{i}'
+        c.id = f'asrn-{i}'
     nbformat.validate(nb)
     nbformat.write(nb, ruta)
     print(f'{ruta}: {len(nb.cells)} celdas')

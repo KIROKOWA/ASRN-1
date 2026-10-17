@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Los rivales en su version original y mas rapida, para la GPU (banco_a100.ipynb):
+"""Los rivales en su version original y mas rapida, para la GPU (asrn_colab.ipynb):
 
   - Transformer++ (la receta de Llama, la referencia de los articulos de Mamba y RWKV): RMSNorm, SwiGLU, RoPE y
     atencion causal con F.scaled_dot_product_attention, que en una A100 con bf16 es FlashAttention-2. Escribe con
@@ -59,7 +59,7 @@ def conv1d_fusionada():
     return True
 
 
-DESACTIVADOS = set()       # los que fallaron su prueba en esta GPU (banco_a100.ipynb): se usa la reimplementacion
+DESACTIVADOS = set()       # los que fallaron su prueba en esta GPU (asrn_colab.ipynb): se usa la reimplementacion
 SIN_ESCRITURA = set()      # los que entrenan bien pero cuya escritura paso a paso fallo: no se mide su escritura
 
 

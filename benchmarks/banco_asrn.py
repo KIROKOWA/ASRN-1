@@ -239,7 +239,7 @@ def seccion_escritura(res, contextos=(512, 2048, 8192, 32768), nuevos=16):
 # ----------------------------------------------------------------------------------------------------------------
 
 def tarea_copia(n, L, V, semilla):
-    """n textos de L piezas: la primera mitad al azar (1..V-1) y la segunda, la misma otra vez (pruebas_gpu_a100)."""
+    """n textos de L piezas: la primera mitad al azar (1..V-1) y la segunda, la misma otra vez (como en las corridas de v89)."""
     g = torch.Generator().manual_seed(semilla)
     mitad = torch.randint(1, V, (n, L // 2), generator=g)
     x = torch.cat([mitad, mitad], 1)
@@ -296,7 +296,7 @@ _WIKI = {}
 
 
 def corpus_wikitext(piezas_entrenar):
-    """WikiText-103 con el tokenizador de GPT-2 (como pruebas_gpu_a100.ipynb): las primeras `piezas_entrenar` piezas
+    """WikiText-103 con el tokenizador de GPT-2 (como en las corridas de desarrollo de v89): las primeras `piezas_entrenar` piezas
     de entrenamiento y la validacion entera. Necesita internet y los paquetes datasets y tiktoken."""
     if _WIKI.get('n', 0) < piezas_entrenar:
         import datasets
@@ -320,7 +320,7 @@ def corpus_wikitext(piezas_entrenar):
     return _WIKI
 
 
-# Tareas de cada perfil. 'cpu': lo que corre en esta maquina sin GPU (d = 128). 'a100': banco_a100.ipynb, las escalas
+# Tareas de cada perfil. 'cpu': lo que corre en esta maquina sin GPU (d = 128). 'a100': asrn_colab.ipynb, las escalas
 # de las corridas en A100 del proyecto (copia de 1 024, MQAR con 64 pares como el mas dificil de Zoology, WikiText-103
 # con modelos de ~45 M), con los rivales en su version original (modelos_oficiales.py).
 PERFILES = {
@@ -392,7 +392,7 @@ def lote_de(tarea, n, L, semilla):
         ini = torch.randint(0, t.numel() - L - 1, (n,), generator=g)
         w = t[ini.unsqueeze(1) + torch.arange(L + 1)]
         return w[:, :-1], w[:, 1:]
-    if tarea == 'copia':                               # como pruebas_gpu_a100: textos de L, entrada de L - 1
+    if tarea == 'copia':                               # como en las corridas de v89: textos de L, entrada de L - 1
         x, y = tarea_copia(n, L, V, semilla)
         y = y[:, 1:].clone()
         y[:, :L // 2] = -100                           # la primera mitad es azar: solo cuenta la copia (como Zoology)

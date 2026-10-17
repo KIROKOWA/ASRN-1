@@ -1,6 +1,6 @@
 # Experimento de citas acotadas (ASRN 1.0)
 
-Semillas 0, 1, 2; 6000 pasos; CPU, PyTorch 2.14.1+cu130, 1 hilo(s); commit 6d94c21; 2026-10-16 23:16 UTC. Generado por `benchmarks/experimento_citas.py --resumir` desde `semilla_*.json` (los datos crudos).
+Semillas 0, 1, 2; 6000 pasos; CPU, 1 hilo(s), PyTorch 2.14.1+cu130; commit 6d94c21; 2026-10-16 23:16 UTC. Generado por `benchmarks/experimento_citas.py --resumir` desde `semilla_*.json` (los datos crudos).
 
 Rachas: posiciones seguidas cuyo grupo de 4 piezas ya salio antes. En el texto real duran a lo sumo ~9 (citas de 6 a 12 piezas). Las rachas se juntan de todas las semillas; "max por semilla" es el maximo de cada una.
 

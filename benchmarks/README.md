@@ -7,14 +7,13 @@ measured results are in [`results/`](../results/README.md); the analysis is in t
 | File | What it does | Writes to |
 |---|---|---|
 | `banco_asrn.py` | The benchmark entry point, with a `cpu` and an `a100` profile. Sections: `costo` (exact forward + backward FLOPs and bytes saved for the backward pass, per layer), `latencia` (one layer's forward + backward time against length), `escritura` (time per generated token against context), `calidad` (copy, MQAR and text, ASRN against Transformer, Mamba-2 and RWKV-7), `ablacion` (ASRN removing one piece at a time), `resumir` (Markdown tables from the JSON) | `results/banco_cpu/` (change with `--salida`) |
-| `banco_gpu.py` | The GPU-only sections, called by `banco_a100.ipynb`: stability on the GPU (32-bit clock with CUDA `cumsum`, `ESTABLE` kernel, causal leak, shifted clock, TF32), one layer alone, a ~50 M model, generation, and the charts | the notebook's output folder |
+| `banco_gpu.py` | The GPU-only sections, called by `asrn_colab.ipynb`: stability on the GPU (32-bit clock with CUDA `cumsum`, `ESTABLE` kernel, causal leak, shifted clock, TF32), one layer alone, a ~50 M model, generation, and the charts | the notebook's output folder |
 | `banco_modelos.py` | ASRN and its ablation variants, and the reference layers used for the exact cost | — |
 | `modelos_oficiales.py` | The rivals in their original versions: Transformer++ (Llama recipe with FlashAttention-2), Mamba-2 (`mamba_ssm`) and RWKV-7 (`flash-linear-attention`), with step-by-step generation | — |
-| `rivales_lineales.py` | Reimplementations of Mamba-2 and RWKV-7 (recurrence with the flash-linear-attention kernels on a GPU, plain PyTorch otherwise). Used when an original cannot be installed, by `pruebas_gpu_a100.ipynb` and by the core tests | — |
-| `experimento_citas.py` | The bounded-quotation experiment with the ASRN 1.0 stable layer (CPU), see below | `results/citas/` |
-| `banco_a100.ipynb` | **The full A100 benchmark** (Colab) against the original rivals: GPU stability, one layer, ~50 M model, generation, copy, MQAR, WikiText-103 and the ablation. It saves every finished section to Google Drive and resumes after a disconnection | Drive folder `ASRN/banco_a100`, then `banco_a100.zip`, which goes into `results/banco_a100/` |
-| `pruebas_gpu_a100.ipynb` | The v89 GPU verification notebook (tests, GPU checks, speed, copy and WikiText against a Transformer and the reimplemented rivals). It produced the development runs in `history/results/` | `resultados_gpu.zip` |
-| `builders/` | The scripts that generate the three Colab notebooks (see below) | the `.ipynb` files |
+| `rivales_lineales.py` | Reimplementations of Mamba-2 and RWKV-7 (recurrence with the flash-linear-attention kernels on a GPU, plain PyTorch otherwise). Used when an original cannot be installed, and by the core tests | — |
+| `experimento_citas.py` | The bounded-quotation experiment with the ASRN 1.0 stable layer (CPU, or GPU with `--dispositivo cuda`), see below | `results/citas/` |
+| `asrn_colab.ipynb` | **The one Colab notebook** (A100, PyTorch 2.14): the test suites and the 7 GPU checks, GPU stability, one layer, the ~50 M model (also compiled), generation, copy, MQAR, WikiText-103, the ablation and the bounded-quotation experiment against the original rivals. It saves every finished section to Google Drive and resumes after a disconnection | Drive folder `ASRN/colab_pt214`, then `asrn_colab.zip` |
+| `builders/` | The scripts that generate the Colab notebooks: `asrn_colab.ipynb` and the 100M kit's (see below) | the `.ipynb` files |
 
 ## Running on CPU
 
@@ -31,11 +30,14 @@ elsewhere with `--salida DIR`. The CPU text task reads the Vim 9.1 documentation
 
 ## Running on an A100 (Colab)
 
-Open `banco_a100.ipynb` in Colab, choose an A100 runtime and run all cells. The configuration cell sets `MODO`
-(`'completo'` or `'rapido'`), `SECCIONES`, `REPO` and `RAMA`; the notebook clones the repository (or asks for a ZIP of
-the branch if it cannot clone). At the end it downloads `banco_a100.zip`: put its contents in `results/banco_a100/`.
+Open `asrn_colab.ipynb` in Colab, choose an A100 runtime and run all cells. Its first section installs PyTorch 2.14.1
+(the first version whose `torch.compile` handles the ASRN layer) and uninstalls Colab's `torchvision` and `torchaudio`,
+which the notebook does not use; the session then restarts once, and *Run all* again continues. The configuration cell
+sets `MODO` (`'completo'` or `'rapido'`), `SECCIONES`, `PYTORCH`, `REPO` and `RAMA`; the notebook clones the repository
+(or asks for a ZIP of the branch if it cannot clone). At the end it downloads `asrn_colab.zip` with `resultados.json`,
+`RESUMEN.md`, the charts and the `citas/` folder.
 
-**How the rivals get installed.** The notebook keeps Colab's PyTorch and installs, in this order:
+**How the rivals get installed.** After PyTorch 2.14, the notebook installs, in this order:
 `pip install -r requirements.txt`; `pip install flash-linear-attention datasets tiktoken einops ninja packaging wheel
 matplotlib` (RWKV-7 comes from `flash-linear-attention`); then `mamba-ssm` with `--no-build-isolation` and
 `MAMBA_SKIP_CUDA_BUILD=TRUE`, which skips compiling the Mamba-1 CUDA extension (Mamba-2 uses the authors' Triton SSD
@@ -82,13 +84,13 @@ Do not edit the `.ipynb` files by hand. Change the builder in `builders/` and re
 without outputs):
 
 ```bash
-python benchmarks/builders/construir_banco_a100.py benchmarks/banco_a100.ipynb
-python benchmarks/builders/construir_pruebas_gpu.py benchmarks/pruebas_gpu_a100.ipynb
+python benchmarks/builders/construir_cuaderno.py benchmarks/asrn_colab.ipynb
 python benchmarks/builders/construir_entrenar_100m.py examples/train_100m/entrenar_asrn_100m.ipynb
 ```
 
-The tools used to develop v89 (per-version speed measurement, numerical probes) are in
-[`history/`](../history/README.md).
+The A100 results in `results/banco_a100/` were produced in October 2026 by the notebook of that time
+(`banco_a100.ipynb`, with PyTorch 2.11), which `asrn_colab.ipynb` replaces. The tools used to develop v89 (per-version
+speed measurement, numerical probes) are in [`history/`](../history/README.md).
 
 ## Español
 
@@ -99,14 +101,13 @@ A100. Los resultados medidos están en [`results/`](../results/README.md); el an
 | Archivo | Qué hace | Dónde escribe |
 |---|---|---|
 | `banco_asrn.py` | El banco en sí, con perfiles `cpu` y `a100`. Secciones: `costo` (FLOPs exactos de ida y vuelta y bytes guardados para la vuelta, por capa), `latencia` (ida y vuelta de una capa según el largo), `escritura` (tiempo por pieza nueva según el contexto), `calidad` (copia, MQAR y texto, ASRN contra Transformer, Mamba-2 y RWKV-7), `ablacion` (ASRN quitando una pieza a la vez), `resumir` (tablas en Markdown desde el JSON) | `results/banco_cpu/` (se cambia con `--salida`) |
-| `banco_gpu.py` | Lo que solo se mide en GPU, desde `banco_a100.ipynb`: estabilidad en la GPU (reloj de 32 bits con `cumsum` de CUDA, kernel `ESTABLE`, fuga causal, reloj corrido, TF32), una capa sola, un modelo de ~50 M, escritura y las gráficas | la carpeta de salida del cuaderno |
+| `banco_gpu.py` | Lo que solo se mide en GPU, desde `asrn_colab.ipynb`: estabilidad en la GPU (reloj de 32 bits con `cumsum` de CUDA, kernel `ESTABLE`, fuga causal, reloj corrido, TF32), una capa sola, un modelo de ~50 M, escritura y las gráficas | la carpeta de salida del cuaderno |
 | `banco_modelos.py` | ASRN y sus variantes de ablación, y las capas de referencia para el costo exacto | — |
 | `modelos_oficiales.py` | Los rivales en su versión original: Transformer++ (receta de Llama con FlashAttention-2), Mamba-2 (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`), con escritura paso a paso | — |
-| `rivales_lineales.py` | Reimplementaciones de Mamba-2 y RWKV-7 (la recurrencia con los kernels de flash-linear-attention en GPU; PyTorch normal si no). Se usan si un original no se puede instalar, en `pruebas_gpu_a100.ipynb` y en las pruebas del núcleo | — |
-| `experimento_citas.py` | El experimento de citas acotadas con la capa estable de ASRN 1.0 (CPU), ver abajo | `results/citas/` |
-| `banco_a100.ipynb` | **El banco completo en una A100** (Colab) contra los rivales originales: estabilidad en la GPU, una capa, modelo de ~50 M, escritura, copia, MQAR, WikiText-103 y la ablación. Guarda cada sección terminada en Google Drive y retoma si Colab se desconecta | carpeta `ASRN/banco_a100` de Drive y después `banco_a100.zip`, que va a `results/banco_a100/` |
-| `pruebas_gpu_a100.ipynb` | El cuaderno de verificación en GPU de v89 (pruebas, comprobaciones en GPU, velocidad, copia y WikiText contra un Transformer y los rivales reimplementados). Produjo las corridas de desarrollo de `history/results/` | `resultados_gpu.zip` |
-| `builders/` | Los programas que arman los tres cuadernos de Colab (ver abajo) | los `.ipynb` |
+| `rivales_lineales.py` | Reimplementaciones de Mamba-2 y RWKV-7 (la recurrencia con los kernels de flash-linear-attention en GPU; PyTorch normal si no). Se usan si un original no se puede instalar, y en las pruebas del núcleo | — |
+| `experimento_citas.py` | El experimento de citas acotadas con la capa estable de ASRN 1.0 (CPU, o GPU con `--dispositivo cuda`), ver abajo | `results/citas/` |
+| `asrn_colab.ipynb` | **El único cuaderno de Colab** (A100, PyTorch 2.14): las baterías de pruebas y las 7 comprobaciones en GPU, estabilidad en la GPU, una capa, el modelo de ~50 M (también compilado), escritura, copia, MQAR, WikiText-103, la ablación y el experimento de citas acotadas contra los rivales originales. Guarda cada sección terminada en Google Drive y retoma si Colab se desconecta | carpeta `ASRN/colab_pt214` de Drive y después `asrn_colab.zip` |
+| `builders/` | Los programas que arman los cuadernos de Colab: `asrn_colab.ipynb` y el del kit de 100M (ver abajo) | los `.ipynb` |
 
 ### Correr en CPU
 
@@ -123,11 +124,14 @@ de `/usr/share/vim/vim91/doc` (paquete `vim-runtime`); sin ella, usa `--tareas c
 
 ### Correr en una A100 (Colab)
 
-Abre `banco_a100.ipynb` en Colab, elige un entorno con A100 y ejecuta todas las celdas. La celda de configuración fija
-`MODO` (`'completo'` o `'rapido'`), `SECCIONES`, `REPO` y `RAMA`; el cuaderno clona el repositorio (o pide el ZIP de la
-rama si no puede clonarlo). Al final descarga `banco_a100.zip`: su contenido va en `results/banco_a100/`.
+Abre `asrn_colab.ipynb` en Colab, elige un entorno con A100 y ejecuta todas las celdas. Su primera sección instala
+PyTorch 2.14.1 (la primera versión cuyo `torch.compile` maneja la capa ASRN) y desinstala `torchvision` y `torchaudio`
+de Colab, que el cuaderno no usa; después la sesión se reinicia una vez, y *Ejecutar todas* otra vez sigue. La celda de
+configuración fija `MODO` (`'completo'` o `'rapido'`), `SECCIONES`, `PYTORCH`, `REPO` y `RAMA`; el cuaderno clona el
+repositorio (o pide el ZIP de la rama si no puede clonarlo). Al final descarga `asrn_colab.zip` con `resultados.json`,
+`RESUMEN.md`, las gráficas y la carpeta `citas/`.
 
-**Cómo se instalan los rivales.** El cuaderno deja el PyTorch de Colab e instala, en este orden:
+**Cómo se instalan los rivales.** Después de PyTorch 2.14, el cuaderno instala, en este orden:
 `pip install -r requirements.txt`; `pip install flash-linear-attention datasets tiktoken einops ninja packaging wheel
 matplotlib` (RWKV-7 sale de `flash-linear-attention`); después `mamba-ssm` con `--no-build-isolation` y
 `MAMBA_SKIP_CUDA_BUILD=TRUE`, que evita compilar la extensión CUDA de Mamba-1 (Mamba-2 usa los kernels SSD de Triton de
@@ -175,10 +179,10 @@ No edites los `.ipynb` a mano. Cambia su programa en `builders/` y vuelve a gene
 salidas):
 
 ```bash
-python benchmarks/builders/construir_banco_a100.py benchmarks/banco_a100.ipynb
-python benchmarks/builders/construir_pruebas_gpu.py benchmarks/pruebas_gpu_a100.ipynb
+python benchmarks/builders/construir_cuaderno.py benchmarks/asrn_colab.ipynb
 python benchmarks/builders/construir_entrenar_100m.py examples/train_100m/entrenar_asrn_100m.ipynb
 ```
 
-Lo que se usó para desarrollar v89 (la medición de velocidad por versión, las sondas numéricas) está en
-[`history/`](../history/README.md).
+Los resultados de la A100 en `results/banco_a100/` los produjo en octubre de 2026 el cuaderno de entonces
+(`banco_a100.ipynb`, con PyTorch 2.11), al que reemplaza `asrn_colab.ipynb`. Lo que se usó para desarrollar v89 (la
+medición de velocidad por versión, las sondas numéricas) está en [`history/`](../history/README.md).

@@ -24,7 +24,7 @@
      ASRN y cada parte de ellas, AdamW) y el del Transformer; con PyTorch >= 2.14, tambien con torch.compile en las
      partes chicas de la capa
 Con CUDA Graph (asrn.PasoGrafado): el paso entero grabado, sin que Python lance kernel por kernel. Se mide tambien
-para el Transformer de referencia (el mismo de benchmarks/pruebas_gpu_a100.ipynb), para comparar en igualdad.
+para el Transformer de referencia (el mismo del cuaderno de verificacion de v89, pruebas_gpu_a100.ipynb), para comparar en igualdad.
 Sin GPU corre en CPU con tamanos chicos (solo para revisar el script; sus numeros no sirven)."""
 import contextlib
 import json

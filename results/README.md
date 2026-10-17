@@ -6,7 +6,7 @@ caveats of each figure, is in the [technical report](../docs/TECHNICAL_REPORT.md
 
 | Folder | Produced by | Contents |
 |---|---|---|
-| [`banco_a100/`](banco_a100/RESUMEN.md) | [`benchmarks/banco_a100.ipynb`](../benchmarks/README.md) (`banco_asrn.py` with the `a100` profile, plus `banco_gpu.py`) | The A100 benchmark of 9 and 11 October 2026 |
+| [`banco_a100/`](banco_a100/RESUMEN.md) | the A100 notebook of that time, `banco_a100.ipynb` (now [`benchmarks/asrn_colab.ipynb`](../benchmarks/README.md)): `banco_asrn.py` with the `a100` profile, plus `banco_gpu.py` | The A100 benchmark of 9 and 11 October 2026 |
 | [`banco_cpu/`](banco_cpu/RESUMEN.md) | `python benchmarks/banco_asrn.py ...` | The CPU benchmark: exact cost, latency, generation, small-scale copy |
 | `citas/` | `python benchmarks/experimento_citas.py` | The bounded-quotation experiment of ASRN 1.0 |
 
@@ -74,7 +74,7 @@ salvedades de cada cifra, está en el [informe técnico](../docs/TECHNICAL_REPOR
 
 | Carpeta | Lo produjo | Qué hay |
 |---|---|---|
-| [`banco_a100/`](banco_a100/RESUMEN.md) | [`benchmarks/banco_a100.ipynb`](../benchmarks/README.md) (`banco_asrn.py` con el perfil `a100`, más `banco_gpu.py`) | El banco en A100 del 9 y el 11 de octubre de 2026 |
+| [`banco_a100/`](banco_a100/RESUMEN.md) | el cuaderno de la A100 de entonces, `banco_a100.ipynb` (hoy [`benchmarks/asrn_colab.ipynb`](../benchmarks/README.md)): `banco_asrn.py` con el perfil `a100`, más `banco_gpu.py` | El banco en A100 del 9 y el 11 de octubre de 2026 |
 | [`banco_cpu/`](banco_cpu/RESUMEN.md) | `python benchmarks/banco_asrn.py ...` | El banco en CPU: costo exacto, latencia, escritura, copia a escala chica |
 | `citas/` | `python benchmarks/experimento_citas.py` | El experimento de citas acotadas de ASRN 1.0 |
 

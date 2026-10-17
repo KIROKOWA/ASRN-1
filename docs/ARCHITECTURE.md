@@ -77,10 +77,10 @@ asrn/                         the production package (pip install .)
                               guardar/cargar, FSDP, compilar_partes, PasoGrafado, CLI (_principal)
 tests/                        test_nucleo.py (55 tests of the core), test_estable.py (18 tests of the stable layer and
                               the package API), verificar_gpu.py (7 GPU checks)
-benchmarks/                   the 1.0 benchmark: banco_a100.ipynb (Colab A100), banco_asrn.py, banco_gpu.py,
-                              banco_modelos.py, modelos_oficiales.py (rivals), rivales_lineales.py,
-                              pruebas_gpu_a100.ipynb (v89 GPU checks), builders/ (generate the notebooks);
-                              experimento_citas.py (bounded-quotation experiment with the stable layer, CPU)
+benchmarks/                   the 1.0 benchmark: asrn_colab.ipynb (the Colab notebook: tests, A100 benchmark and
+                              quotation experiment, PyTorch 2.14), banco_asrn.py, banco_gpu.py, banco_modelos.py,
+                              modelos_oficiales.py (rivals), rivales_lineales.py, builders/ (generate the notebooks);
+                              experimento_citas.py (bounded-quotation experiment with the stable layer, CPU or GPU)
 results/                      banco_a100/ (A100 runs of 9 and 11 Oct 2026), banco_cpu/ (exact cost, CPU),
                               citas/ (bounded-quotation experiment)
 examples/train_100m/          ready-to-run Colab kit to train a 103.5 M-parameter model on FineWeb (uses import asrn)
@@ -95,8 +95,7 @@ the stable layer subclasses `CapaASRN` and reuses the core's kernels (`_Casiller
 `__main__.py` is the core's `_principal()` with `preparar=estable.convertir`, so `python -m asrn` trains the stable
 layer and `python -m asrn.nucleo` trains the unprotected one. Nothing in the package, its tests or the 1.0 benchmark
 reads `history/`: it is reference material. Outside them, the paper-figure script `paper/hacer_figuras.py` reads the
-v89 GPU runs in `history/results/` and the layer diagram in `history/docs/`, and the older GPU notebook
-`benchmarks/pruebas_gpu_a100.ipynb` runs `history/results/hacer_graficas.py`.
+v89 GPU runs in `history/results/` and the layer diagram in `history/docs/`.
 
 **Runtime dependencies.** Python ≥ 3.11, PyTorch ≥ 2.9, NumPy (`pyproject.toml`). Triton is optional: without it, or
 on CPU, every kernel has a PyTorch reference path that computes the same thing up to rounding. `torch.compile`

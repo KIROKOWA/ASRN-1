@@ -2,7 +2,7 @@
 
 Este documento explica por qué la capa ASRN entrena más lento que la atención de un Transformer, qué se arregló ya y
 cuál es el plan para el primer kernel propio. Todos los números se pueden reproducir: los de la A100 con
-`history/experiments/medir_velocidad_v89.py` (o el cuaderno `history/experiments/medir_velocidad_a100.ipynb`); los conteos de bytes,
+`history/experiments/medir_velocidad_v89.py` (o el cuaderno `medir_velocidad_a100.ipynb`, retirado en 1.0); los conteos de bytes,
 contando cada operación de PyTorch de una ida y vuelta. Las secciones van en el orden en que se hizo el trabajo; el
 resultado de todo junto está aquí abajo y en la sección 6.
 
