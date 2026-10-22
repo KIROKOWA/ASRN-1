@@ -9,7 +9,8 @@ paths, and how the modules call each other at run time. The equations, the stabi
 the [technical report](TECHNICAL_REPORT.md); every measured number quoted here comes from
 [`history/docs/ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md) (stability and benchmark report,
 cited below as “report §n”),
-[`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
+[`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md) (the A100 run of 17 October 2026, PyTorch 2.14.1),
+[`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
 [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) or the development reports in
 [`history/docs/`](../history/docs/), and is cited where it appears.
 
@@ -81,25 +82,26 @@ benchmarks/                   the 1.0 benchmark: asrn_colab.ipynb (the Colab not
                               quotation experiment, PyTorch 2.14), banco_asrn.py, banco_gpu.py, banco_modelos.py,
                               modelos_oficiales.py (rivals), rivales_lineales.py, builders/ (generate the notebooks);
                               experimento_citas.py (bounded-quotation experiment with the stable layer, CPU or GPU)
-results/                      banco_a100/ (A100 runs of 9 and 11 Oct 2026), banco_cpu/ (exact cost, CPU),
-                              citas/ (bounded-quotation experiment)
+results/                      banco_a100/ (A100 run of 17 Oct 2026, PyTorch 2.14.1), banco_cpu/ (exact cost, CPU),
+                              citas/ (bounded-quotation experiment, CPU), citas_a100/ (the same on the A100)
 examples/train_100m/          ready-to-run Colab kit to train a 103.5 M-parameter model on FineWeb (uses import asrn)
 docs/                         this document, TECHNICAL_REPORT.md, RELEASE_NOTES.md (each also in Spanish, *_es.md)
 paper/                        LaTeX paper drafts (en, es), figures, bibliography, Zenodo metadata
-history/                      development history of v85-v89, reference only, not part of the release
-                              (see history/README.md)
+history/                      development history of v85-v89 and the previous A100 run (results/banco_a100_pt211/),
+                              reference only, not part of the release (see history/README.md)
 ```
 
 **Layering.** `asrn/__init__.py` → `asrn/estable.py` → `asrn/nucleo.py`. The core never imports the stable module;
 the stable layer subclasses `CapaASRN` and reuses the core's kernels (`_CasillerosTriton`, `escaneo`). The CLI in
 `__main__.py` is the core's `_principal()` with `preparar=estable.convertir`, so `python -m asrn` trains the stable
 layer and `python -m asrn.nucleo` trains the unprotected one. Nothing in the package, its tests or the 1.0 benchmark
-reads `history/`: it is reference material. Outside them, the paper-figure script `paper/hacer_figuras.py` reads the
-v89 GPU runs in `history/results/` and the layer diagram in `history/docs/`.
+reads `history/`: it is reference material. Outside them, the paper-figure script `paper/hacer_figuras.py` reads only
+the layer diagram in `history/docs/` (its data come from `results/`).
 
 **Runtime dependencies.** Python ≥ 3.11, PyTorch ≥ 2.9, NumPy (`pyproject.toml`). Triton is optional: without it, or
 on CPU, every kernel has a PyTorch reference path that computes the same thing up to rounding. `torch.compile`
-(`compilar_partes`) needs PyTorch ≥ 2.14; the 1.0 benchmark ran uncompiled on PyTorch 2.11.
+(`compilar_partes`) needs PyTorch ≥ 2.14; the 1.0 A100 benchmark ran on PyTorch 2.14.1, uncompiled except for two
+rows of the ~50 M training table (ASRN with `compilar_partes`, Transformer++ with `torch.compile`).
 
 ---
 
@@ -293,8 +295,8 @@ A100 figures from [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUME
 | `beta_max` | unbounded β with broken weights | B overflows within a few tokens and the time term gives ∞ − ∞ = NaN (`test_beta_enorme_no_rompe_la_capa`) |
 | `log_alfa_min` | log α → −∞ | preventive (deduced from the code, not measured) |
 
-Cost of group A, measured on the A100 before `_ProyeccionIEEE` was added: +3% time at 262,144 tokens and +4–5% peak
-memory at every length (report §3, §5.3).
+Cost of group A, measured on the A100 with `_ProyeccionIEEE` (one layer, d = 512, bf16): +7.5% time at 262,144 tokens
+and +4–5% peak memory at every length (+5.2% at 262,144; [`results/banco_a100/`](../results/banco_a100/RESUMEN.md)).
 
 ### 3.4 Training and writing paths
 
@@ -341,15 +343,15 @@ flowchart TD
     STEP --> ASTEP["ASRN layer, for the new token:<br/>B_t = B_t−1 + β_t, then _atender scores the query against the whole cache,<br/>keeping the C most recent bucket mates per table<br/>_repeticion_paso compares the new n-gram key with all previous keys<br/>streak updated as a one-number state, then the same gate as in training"]
     ASTEP --> LG
     MEM["memoria de lo ajeno, on by default:<br/>a candidate s is allowed only if s + 1 is inside the prompt,<br/>so the model copies from its input, not from its own output"] -.-> ASTEP
-    COST["cost today: O(t) time per token and an O(t) cache<br/>A100, ~50 M model, batch 1: 40.1–41.0 ms per token for 1k–64k context, flat<br/>the slowest of the four models measured"] -.-> ASTEP
+    COST["cost today: O(t) time per token and an O(t) cache<br/>A100, ~50 M model, batch 1: 42.8–43.4 ms per token for 1k–64k context, flat<br/>the slowest of the four models measured"] -.-> ASTEP
 ```
 
 Writing step by step gives the same result as processing the whole text (`test_escribir_paso_a_paso_igual_que_entero`,
-`test_escritura_paso_a_paso_igual_que_entero`, GPU check 7). The flat 40.1–41.0 ms per token on the A100 is most
-probably kernel-launch overhead (not profiled), which hides the O(t) term; on CPU (d = 128) the cost grows from 3.8 to
-14.6 ms per token between 512 and 32,768 tokens of context (report §2.4, §5.5). O(1)-time generation (a ring of the
-last C positions per bucket and a hash map per n-gram, designed in report §2.4) is on the
-[release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11).
+`test_escritura_paso_a_paso_igual_que_entero`, GPU check 7). The flat 42.8–43.4 ms per token on the A100 (slope 3.0 ns
+per context token, 95% CI −25 to 31 ns: indistinguishable from zero) is most probably kernel-launch overhead (not
+profiled), which hides the O(t) term; on CPU (d = 128) the cost grows from 3.8 to 14.6 ms per token between 512 and
+32,768 tokens of context (report §2.4, §5.5). O(1)-time generation (a ring of the last C positions per bucket and a
+hash map per n-gram, designed in report §2.4) is on the [release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11).
 
 ### 3.5 How the modules interact at run time
 
@@ -450,7 +452,7 @@ d = 512 is used where a size is quoted. "Report" = [`ESTABILIDAD_Y_BANCO.md`](..
 | Training | `asrn/nucleo.py` | `entrenar`, `evaluar`, `crear_optimizador`, `tasa_aprendizaje` | — | NaN/inf steps skipped; Ctrl+C saves; exact resume, also between 1 GPU and FSDP |
 | Dynamic clipping | `asrn/estable.py` | `RecorteDinamico` | — | per group: threshold min(cap, μ + zσ) after 50 warm-up steps; tested in one process only, not with FSDP |
 | Scale-out | `asrn/nucleo.py` | `repartir_fsdp`, `materializar`, `inicializar`, `pesos_completos` | — | FSDP2 checked with 2 CPU processes (gloo) and NCCL on 1 GPU; several real GPUs not yet tested |
-| Speed options | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compile needs PyTorch ≥ 2.14; a CUDA Graph took one layer at 1,024 tokens from 11.4 to 1.6 ms in development ([RENDIMIENTO.md](../history/docs/RENDIMIENTO.md) §5d) |
+| Speed options | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compile needs PyTorch ≥ 2.14 (compiled by parts, the ~50 M model trained 1.21–1.23× faster on the A100); a CUDA Graph took one layer at 1,024 tokens from 11.4 to 1.6 ms in development ([RENDIMIENTO.md](../history/docs/RENDIMIENTO.md) §5d) |
 | Save and load | `asrn/nucleo.py` | `guardar`, `cargar`, `_cargar_pesos`, `_migrar_racha` | — | atomic write; safe load (`weights_only`); v83–v89 files load with the same numbers |
 | Tests | `tests/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 55 + 18 tests and 7 GPU checks |
 
@@ -459,23 +461,28 @@ responsibilities. The *where to copy* branch (learned hash tables, candidate win
 the confirmation and the time term, built in the Triton kernel) performs exact retrieval. The *whether to copy* branch
 and the gate (seen flags, Hawkes intensities and the repetition streak, the proper-time clock that sets their decay, and
 the gate with its candidate signals) are regulation mechanisms for open-ended generation: they decide whether to copy
-and when to stop. The A100 ablation (report §5.7, 3 seeds, copy and MQAR) reads accordingly:
+and when to stop. The A100 ablation ([technical report](TECHNICAL_REPORT.md) §7.1, run of 17 October 2026, 3 seeds,
+copy and MQAR) reads accordingly:
 
 - **Retrieval.** Without ASRN layers neither task is solved (`solo_local`, chance level in 3 of 3 seeds, by
-  construction); with them ASRN reaches 99.9% ± 0.2 on copy at 4× the training length and 98.5% ± 1.8 on MQAR with 4×
-  the pairs. The exact suffix, the confirmation and the number of tables are retrieval refinements whose individual
-  contribution is not separable on these saturated tasks (MQAR 99.26% without the suffix and 99.57% without the
-  confirmation; two tables instead of eight learned copy in 1 of 3 seeds, which is suggestive but not conclusive).
-  Mixing the tables by logsumexp (`mezcla_lse`) left the copy plateau 600–800 steps earlier without generalizing
-  better, at ~3× the run time in its PyTorch-only form: a candidate, **not** adopted in 1.0.
+  construction). With them ASRN copies at 4× the training length with 99.99% and 99.98% in the 2 of 3 seeds that left
+  the initial plateau (seed 1 stayed on it for all 2,000 steps: 0.15%; 3-seed mean 66.71 ± 57.64; 3 of 3 seeds and
+  99.87% ± 0.18 in the previous run): leaving the plateau within 2,000 steps is a matter of optimization, not of
+  capacity. On MQAR with 4× the pairs it reaches 99.75% ± 0.43. The exact suffix, the confirmation and the number of
+  tables are retrieval refinements whose individual contribution is not separable on these saturated tasks (MQAR
+  99.69% without the suffix and 99.88% without the confirmation; two tables instead of eight learned copy in 1 of 3
+  seeds, 2 of 6 over both A100 runs, which is suggestive but not conclusive). Mixing the tables by logsumexp
+  (`mezcla_lse`) learned copy in 1 of 3 seeds (3 of 3 in the previous run) and did not learn MQAR (≤ 3.61% with 4× the
+  pairs), at +61–62% run time in its PyTorch-only form: **not** adopted in 1.0.
 - **Regulation, non-intrusive on pure-copy tasks.** Copy and MQAR evaluate only positions where copying is correct
   (100% of them require a copy), so the retrieval core is sufficient on its own. The presence of the gate, its
   signals, the clock and Hawkes/streak does not degrade exact retrieval, and removing them does not change it either:
-  every variant that left the copy plateau scores ≥ 99.06% at 4× (one of three seeds without the gate and one without
-  the clock did not leave the plateau within 2,000 steps, a difference that three seeds cannot separate from chance),
-  and the MQAR means with 4× the pairs are 98.51% for the base, 98.88% without the gate (`sin_puerta`), 98.49% without
-  its signals (`puerta_sin_senales`), 99.25% without the clock (`sin_reloj`) and 97.81% without Hawkes and the streak
-  (`sin_hawkes_racha`).
+  every run of the base, a regulation variant or group B that left the copy plateau scores ≥ 99.89% at 4×. Seed 1
+  stayed on the plateau in the base itself, and also without the gate and without the clock (each 4 of 6 runs learned
+  over both A100 runs, against 5 of 6 for the base), so one failed seed in a variant cannot be attributed to the removed
+  component. The MQAR means with 4× the pairs are 99.75% for the base, 99.94% without the gate (`sin_puerta`), 99.50%
+  without its signals (`puerta_sin_senales`), 99.95% without the clock (`sin_reloj`) and 99.53% without Hawkes and the
+  streak (`sin_hawkes_racha`).
 - **Regulation, validated in controlled open-ended generation.** In the controlled synthetic bounded-quotation
   experiment ([`benchmarks/experimento_citas.py`](../benchmarks/experimento_citas.py); d = 64, 2 layers, 6,000 steps, 3
   seeds; [results](../results/citas/RESUMEN.md)), the full 1.0 layer was compared with the same layer without the Hawkes
@@ -487,7 +494,9 @@ and when to stop. The A100 ablation (report §5.7, 3 seeds, copy and MQAR) reads
   streak signals, 27 with a signal-blind gate and 23 with no gate, while removing only the Hawkes and streak signals
   leaves the validation loss practically unchanged (3.703–3.706 against 3.707–3.708). Without the clock the layer writes
   like the full one (longest streak 10, same loss): the task has no topic shifts, so the clock's own role is still to be
-  tested.
+  tested. The A100 replication ([results](../results/citas_a100/RESUMEN.md), same variants and seeds) agrees: gate
+  +0.64 to +0.75 at a streak of one token and −7.65 to −8.41 from ℓ ≈ 12 on; longest streak 10 with the full layer and
+  without the clock, against 19, 39 and 21; validation loss 3.703–3.705 against 3.706–3.709 without Hawkes and streak.
 - **Protection group B** is off by default and showed no measurable cost or effect.
 
 The large-scale ablation of the regulation mechanisms on natural corpora with distractors and topic shifts, and the
@@ -537,12 +546,12 @@ other next steps, are listed in the [release roadmap](RELEASE_NOTES.md#roadmap--
 ## 6. Known architectural limits (measured)
 
 - **Short sequences, batch 1:** a single ASRN layer has a ~12 ms floor up to 16k tokens on the A100, where
-  FlashAttention-2 is 3.6–3.8× faster at 1–4k tokens (report §5.3). The benchmark ran without `torch.compile` or CUDA
-  Graphs (PyTorch 2.11).
-- **Memory per layer:** ~40 KB per token at peak on the A100 (bf16), 2.0× the attention layer's 20 KB and 1.3× the
-  Mamba-2 block's 31 KB (report §5.3).
-- **Writing:** O(t) per token and the slowest of the four models measured with batch 1 (40–41 ms per token: 2.8× the
-  Transformer++, 1.6× Mamba-2, 1.2× RWKV-7; report §5.5).
+  FlashAttention-2 is 3.7× faster at 1–4k tokens ([`results/banco_a100/`](../results/banco_a100/RESUMEN.md)). The layer
+  was measured without `torch.compile` or CUDA Graphs; compiled by parts, the ~50 M model trains 1.21–1.23× faster.
+- **Memory per layer:** ~40 KiB per token at peak on the A100 (bf16, 262,144 tokens), 2.0× the attention layer's
+  20 KiB and 1.3× the Mamba-2 block's 31 KiB.
+- **Writing:** O(t) per token and the slowest of the four models measured with batch 1 (~43 ms per token: 2.9× the
+  Transformer++, 1.7× Mamba-2, 1.2× RWKV-7).
 - **Redundant work:** the n-gram key sort depends only on the tokens but is recomputed in every ASRN layer; sharing it
   and a persistent sliding-window kernel are proposed in report §2.2.
 - **Table mixing:** tables are averaged uniformly; the logsumexp alternative was measured (see §4) and not adopted.
@@ -559,7 +568,9 @@ run with `examples/train_100m/` are on the [release roadmap](RELEASE_NOTES.md#ro
 - [`history/docs/ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md) — kernel analysis, protections,
   benchmark and ablation (paths inside it use the pre-1.0 layout; see [`history/README.md`](../history/README.md)).
 - [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
-  [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) and their `resultados.json`.
+  [`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
+  [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) and their `resultados.json`; the previous A100 run
+  (PyTorch 2.11.0) is in [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md).
 - [`history/docs/ASRN_v89_Whitepaper.md`](../history/docs/ASRN_v89_Whitepaper.md) — v86–v89 history, quotation
   experiment, configuration and FSDP.
 - [`history/docs/RENDIMIENTO.md`](../history/docs/RENDIMIENTO.md) — kernel and speed history.

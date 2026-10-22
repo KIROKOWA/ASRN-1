@@ -9,7 +9,8 @@ entrenamiento y de escritura, y cómo se llaman los módulos entre sí al correr
 estabilidad y la ablación están en el [reporte técnico](TECHNICAL_REPORT_es.md); cada cifra medida que
 aparece aquí sale de [`history/docs/ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md) (informe de
 estabilidad y banco de pruebas, que abajo se cita como «informe §n»),
-[`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
+[`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md) (la corrida en A100 del 17 de octubre de 2026,
+PyTorch 2.14.1), [`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
 [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) o de los informes de desarrollo de
 [`history/docs/`](../history/docs/), y se cita donde aparece.
 
@@ -80,14 +81,16 @@ benchmarks/                   el banco de 1.0: asrn_colab.ipynb (el cuaderno de 
                               experimento de citas, PyTorch 2.14), banco_asrn.py, banco_gpu.py, banco_modelos.py,
                               modelos_oficiales.py (rivales), rivales_lineales.py, builders/ (arman los cuadernos);
                               experimento_citas.py (experimento de citas acotadas con la capa estable, en CPU o GPU)
-results/                      banco_a100/ (corridas en A100 del 9 y el 11 de octubre de 2026), banco_cpu/ (costo
-                              exacto), citas/ (experimento de citas acotadas)
+results/                      banco_a100/ (corrida en A100 del 17 de octubre de 2026, PyTorch 2.14.1), banco_cpu/
+                              (costo exacto), citas/ (experimento de citas acotadas, CPU), citas_a100/ (lo mismo en
+                              la A100)
 examples/train_100m/          kit de Colab listo para correr que entrena un modelo de 103.5 M de parámetros con
                               FineWeb (usa import asrn)
 docs/                         este documento, TECHNICAL_REPORT.md, RELEASE_NOTES.md (cada uno también en español,
                               *_es.md)
 paper/                        borradores del artículo en LaTeX (en, es), figuras, bibliografía, metadatos de Zenodo
-history/                      historial de desarrollo de v85-v89, solo de referencia, fuera del lanzamiento
+history/                      historial de desarrollo de v85-v89 y la corrida anterior en A100
+                              (results/banco_a100_pt211/), solo de referencia, fuera del lanzamiento
                               (ver history/README.md)
 ```
 
@@ -96,12 +99,13 @@ estable; la capa estable hereda de `CapaASRN` y reutiliza los kernels del núcle
 línea de comandos de `__main__.py` es `_principal()` del núcleo con `preparar=estable.convertir`, así que
 `python -m asrn` entrena la capa estable y `python -m asrn.nucleo` la capa sin protecciones. Nada del paquete, de sus
 pruebas ni del banco de 1.0 lee `history/`: es material de referencia. Fuera de eso, el programa de las figuras del
-artículo, `paper/hacer_figuras.py`, lee las corridas en GPU de v89 de `history/results/` y el diagrama de la capa de
-`history/docs/`.
+artículo, `paper/hacer_figuras.py`, solo lee de ahí el diagrama de la capa de `history/docs/` (sus datos salen de
+`results/`).
 
 **Dependencias.** Python ≥ 3.11, PyTorch ≥ 2.9, NumPy (`pyproject.toml`). Triton es opcional: sin él, o en CPU, cada
 kernel tiene un camino de referencia en PyTorch que calcula lo mismo salvo el redondeo. `torch.compile`
-(`compilar_partes`) necesita PyTorch ≥ 2.14; el banco de pruebas de 1.0 corrió sin compilar, con PyTorch 2.11.
+(`compilar_partes`) necesita PyTorch ≥ 2.14; el banco de 1.0 en la A100 corrió con PyTorch 2.14.1 y solo compiló dos
+filas de la tabla de entrenamiento del modelo de ~50 M (ASRN con `compilar_partes`, Transformer++ con `torch.compile`).
 
 ---
 
@@ -298,8 +302,9 @@ y §3; las cifras de la A100 están en [`results/banco_a100/RESUMEN.md`](../resu
 | `beta_max` | β sin techo con pesos rotos | B desborda en pocas piezas y el término de tiempo da ∞ − ∞ = NaN (`test_beta_enorme_no_rompe_la_capa`) |
 | `log_alfa_min` | log α → −∞ | preventiva (la falla se deduce del código, no se midió) |
 
-Costo del grupo A, medido en la A100 antes de agregar `_ProyeccionIEEE`: +3% de tiempo con 262 144 piezas y +4–5% de
-memoria pico a todo largo (informe §3, §5.3).
+Costo del grupo A, medido en la A100 con `_ProyeccionIEEE` (una capa, d = 512, bf16): +7.5% de tiempo con 262 144
+piezas y +4–5% de memoria pico a todo largo (+5.2% con 262 144;
+[`results/banco_a100/`](../results/banco_a100/RESUMEN.md)).
 
 ### 3.4 Entrenamiento y escritura
 
@@ -346,15 +351,16 @@ flowchart TD
     STEP --> ASTEP["capa ASRN, para la pieza nueva:<br/>B_t = B_t−1 + β_t; después _atender puntúa la pregunta contra toda la memoria,<br/>quedándose con los C compañeros de casillero más recientes por tabla<br/>_repeticion_paso compara la clave nueva con todas las anteriores<br/>la racha es un estado de un número; después, la misma puerta que al entrenar"]
     ASTEP --> LG
     MEM["memoria de lo ajeno, encendida por omisión:<br/>un candidato s vale solo si s + 1 está dentro del inicio,<br/>así el modelo copia de su entrada, no de lo que él mismo escribió"] -.-> ASTEP
-    COST["costo hoy: O(t) de tiempo por pieza y una memoria O(t)<br/>A100, modelo de ~50 M, lote 1: 40.1–41.0 ms por pieza con 1–64 mil de contexto, plano<br/>la más lenta de los cuatro modelos medidos"] -.-> ASTEP
+    COST["costo hoy: O(t) de tiempo por pieza y una memoria O(t)<br/>A100, modelo de ~50 M, lote 1: 42.8–43.4 ms por pieza con 1–64 mil de contexto, plano<br/>la más lenta de los cuatro modelos medidos"] -.-> ASTEP
 ```
 
 Escribir paso a paso da lo mismo que procesar el texto entero (`test_escribir_paso_a_paso_igual_que_entero`,
-`test_escritura_paso_a_paso_igual_que_entero` y la comprobación 7 en GPU). Los 40.1–41.0 ms planos por pieza en la A100
-son, muy probablemente, el costo de lanzar kernels (no se perfiló), que esconde el término O(t); en CPU (d = 128) el
-costo crece de 3.8 a 14.6 ms por pieza entre 512 y 32 768 piezas de contexto (informe §2.4, §5.5). La escritura en
-tiempo O(1) (un anillo con las últimas C posiciones de cada casillero y una tabla hash por grupo, diseñada en el informe
-§2.4) está en la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11).
+`test_escritura_paso_a_paso_igual_que_entero` y la comprobación 7 en GPU). Los 42.8–43.4 ms planos por pieza en la A100
+(pendiente de 3.0 ns por pieza de contexto, IC 95% de −25 a 31 ns: no se distingue de cero) son, muy probablemente, el
+costo de lanzar kernels (no se perfiló), que esconde el término O(t); en CPU (d = 128) el costo crece de 3.8 a 14.6 ms
+por pieza entre 512 y 32 768 piezas de contexto (informe §2.4, §5.5). La escritura en tiempo O(1) (un anillo con las
+últimas C posiciones de cada casillero y una tabla hash por grupo, diseñada en el informe §2.4) está en la
+[hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11).
 
 ### 3.5 Cómo interactúan los módulos al correr
 
@@ -455,7 +461,7 @@ Donde se da un tamaño, es con d = 512. "Informe" = [`ESTABILIDAD_Y_BANCO.md`](.
 | Entrenamiento | `asrn/nucleo.py` | `entrenar`, `evaluar`, `crear_optimizador`, `tasa_aprendizaje` | — | se saltan los pasos con NaN/inf; Ctrl+C guarda; reanudar exacto, también entre 1 GPU y FSDP |
 | Recorte dinámico | `asrn/estable.py` | `RecorteDinamico` | — | por grupo: umbral min(tope, μ + zσ) después de 50 pasos de calentamiento; probado en un solo proceso, todavía no con FSDP |
 | Escalar | `asrn/nucleo.py` | `repartir_fsdp`, `materializar`, `inicializar`, `pesos_completos` | — | FSDP2 comprobado con 2 procesos en CPU (gloo) y NCCL con 1 GPU; varias GPU de verdad, sin probar |
-| Velocidad | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compilar necesita PyTorch ≥ 2.14; un CUDA Graph bajó una capa con 1 024 piezas de 11.4 a 1.6 ms en el desarrollo ([RENDIMIENTO.md](../history/docs/RENDIMIENTO.md) §5d) |
+| Velocidad | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compilar necesita PyTorch ≥ 2.14 (compilado por partes, el modelo de ~50 M entrenó 1.21–1.23 veces más rápido en la A100); un CUDA Graph bajó una capa con 1 024 piezas de 11.4 a 1.6 ms en el desarrollo ([RENDIMIENTO.md](../history/docs/RENDIMIENTO.md) §5d) |
 | Guardar y cargar | `asrn/nucleo.py` | `guardar`, `cargar`, `_cargar_pesos`, `_migrar_racha` | — | escritura atómica; carga segura (`weights_only`); los archivos de v83 a v89 cargan con los mismos números |
 | Pruebas | `tests/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 55 + 18 pruebas y 7 comprobaciones en GPU |
 
@@ -464,23 +470,29 @@ de diseño. La rama *dónde copiar* (tablas de hash aprendidas, ventanas de cand
 confirmación y el término de tiempo, armados en el kernel Triton) hace la recuperación exacta. La rama *si copiar* y la
 puerta (vistos, intensidades de Hawkes y racha de repetición, el reloj de tiempo propio que fija su decaimiento, y la
 puerta con sus señales de los candidatos) son mecanismos de regulación para escribir libremente: deciden si copiar y
-cuándo parar. La ablación en la A100 (informe §5.7, 3 semillas, copia y MQAR) se lee así:
+cuándo parar. La ablación en la A100 ([reporte técnico](TECHNICAL_REPORT_es.md) §7.1, corrida del 17 de octubre de
+2026, 3 semillas, copia y MQAR) se lee así:
 
 - **Recuperación.** Sin capas ASRN no se resuelve ninguna de las dos tareas (`solo_local`, en el azar en 3 de 3
-  semillas, por construcción); con ellas ASRN llega a 99.9% ± 0.2 en copia con 4× el largo entrenado y a 98.5% ± 1.8
-  en MQAR con 4× los pares. El sufijo exacto, la confirmación y el número de tablas son refinamientos de la
-  recuperación cuyo aporte individual no se puede separar en estas tareas saturadas (MQAR 99.26% sin el sufijo y
-  99.57% sin la confirmación; dos tablas en vez de ocho aprendieron la copia en 1 de 3 semillas, lo que lo sugiere,
-  sin ser concluyente). Mezclar las tablas por logsumexp (`mezcla_lse`) salió de la meseta de la copia 600–800 pasos
-  antes sin generalizar mejor, con ~3 veces el tiempo por corrida en su forma solo de PyTorch: es una candidata,
-  **no** adoptada en 1.0.
+  semillas, por construcción). Con ellas ASRN copia con 4× el largo entrenado con 99.99% y 99.98% en las 2 de 3
+  semillas que salieron de la meseta inicial (la semilla 1 se quedó en ella los 2 000 pasos: 0.15%; media de 3
+  semillas 66.71 ± 57.64; 3 de 3 semillas y 99.87% ± 0.18 en la corrida anterior): salir de la meseta en 2 000 pasos es
+  cuestión de optimización, no de capacidad. En MQAR con 4× los pares llega a 99.75% ± 0.43. El sufijo exacto, la
+  confirmación y el número de tablas son refinamientos de la recuperación cuyo aporte individual no se puede separar en
+  estas tareas saturadas (MQAR 99.69% sin el sufijo y 99.88% sin la confirmación; dos tablas en vez de ocho
+  aprendieron la copia en 1 de 3 semillas, 2 de 6 en las dos corridas en A100, lo que lo sugiere, sin ser
+  concluyente). Mezclar las tablas por logsumexp (`mezcla_lse`) aprendió la copia en 1 de 3 semillas (3 de 3 en la
+  corrida anterior) y no aprendió MQAR (≤ 3.61% con 4× los pares), con +61–62% de tiempo por corrida en su forma solo
+  de PyTorch: **no** se adoptó en 1.0.
 - **Regulación: no interfiere en las tareas de copia pura.** Copia y MQAR solo evalúan posiciones donde copiar es
   correcto (el 100% pide una copia), así que el núcleo de recuperación basta por sí solo. La presencia de la puerta,
   sus señales, el reloj y Hawkes y la racha no degrada la recuperación exacta, y quitarlos tampoco la cambia: cada
-  variante que salió de la meseta de la copia da ≥ 99.06% con 4× (una de tres semillas sin la puerta y una sin el reloj
-  no salieron de la meseta en 2 000 pasos, una diferencia que tres semillas no distinguen del azar), y las medias de
-  MQAR con 4× los pares son 98.51% la base, 98.88% sin la puerta (`sin_puerta`), 98.49% sin sus señales
-  (`puerta_sin_senales`), 99.25% sin el reloj (`sin_reloj`) y 97.81% sin Hawkes ni la racha (`sin_hawkes_racha`).
+  entrenamiento de la base, de una variante de regulación o del grupo B que salió de la meseta de la copia da ≥ 99.89%
+  con 4×. La semilla 1 se quedó en la meseta en la misma base, y también sin la puerta y sin el reloj (cada una aprendió
+  en 4 de 6 entrenamientos de las dos corridas en A100, contra 5 de 6 la base), así que una semilla fallida en una
+  variante no se puede atribuir al componente quitado. Las medias de MQAR con 4× los pares son 99.75% la base, 99.94%
+  sin la puerta (`sin_puerta`), 99.50% sin sus señales (`puerta_sin_senales`), 99.95% sin el reloj (`sin_reloj`) y
+  99.53% sin Hawkes ni la racha (`sin_hawkes_racha`).
 - **Regulación: validada al escribir libremente, en condiciones controladas.** En el experimento sintético controlado de
   citas de largo acotado ([`benchmarks/experimento_citas.py`](../benchmarks/experimento_citas.py); d = 64, 2 capas, 6
   000 pasos, 3 semillas; [resultados](../results/citas/RESUMEN.md)), la capa completa de 1.0 se comparó con la misma
@@ -492,7 +504,10 @@ cuándo parar. La ablación en la A100 (informe §5.7, 3 semillas, copia y MQAR)
   (texto real: 10), contra 21 sin las señales de Hawkes y de racha, 27 con una puerta que no ve las señales y 23 sin
   puerta, mientras que quitar solo las señales de Hawkes y de racha casi no cambia la pérdida de validación (3.703–3.706
   contra 3.707–3.708). Sin el reloj, la capa escribe como la completa (racha más larga 10, la misma pérdida): la tarea
-  no tiene cambios de tema, así que el papel propio del reloj falta probarlo.
+  no tiene cambios de tema, así que el papel propio del reloj falta probarlo. La réplica en la A100
+  ([resultados](../results/citas_a100/RESUMEN.md), mismas variantes y semillas) coincide: la puerta da +0.64 a +0.75
+  con una racha de una pieza y −7.65 a −8.41 desde ℓ ≈ 12; la racha más larga es 10 con la capa completa y sin el
+  reloj, contra 19, 39 y 21; la pérdida de validación, 3.703–3.705 contra 3.706–3.709 sin Hawkes ni racha.
 - **El grupo B de protecciones** está apagado por omisión y no tuvo costo ni efecto medible.
 
 La ablación a gran escala de los mecanismos de regulación en corpus naturales con distractores y cambios de tema, y los
@@ -545,12 +560,13 @@ el [reporte técnico](TECHNICAL_REPORT_es.md) revisa cada componente.
 ## 6. Límites conocidos de la arquitectura (medidos)
 
 - **Textos cortos, lote 1:** una capa ASRN sola tiene un piso de ~12 ms hasta 16 mil piezas en la A100, donde
-  FlashAttention-2 es 3.6–3.8 veces más rápida con 1–4 mil piezas (informe §5.3). El banco corrió sin `torch.compile` ni
-  CUDA Graphs (PyTorch 2.11).
-- **Memoria por capa:** ~40 KB por pieza de pico en la A100 (bf16), 2.0 veces los 20 KB de la capa de atención y 1.3
-  veces los 31 KB del bloque de Mamba-2 (informe §5.3).
-- **Escritura:** O(t) por pieza y la más lenta de los cuatro modelos medidos con lote 1 (40–41 ms por pieza: 2.8 veces
-  el Transformer++, 1.6 veces Mamba-2 y 1.2 veces RWKV-7; informe §5.5).
+  FlashAttention-2 es 3.7 veces más rápida con 1–4 mil piezas
+  ([`results/banco_a100/`](../results/banco_a100/RESUMEN.md)). La capa se midió sin `torch.compile` ni CUDA Graphs;
+  compilado por partes, el modelo de ~50 M entrena 1.21–1.23 veces más rápido.
+- **Memoria por capa:** ~40 KiB por pieza de pico en la A100 (bf16, 262 144 piezas), 2.0 veces los 20 KiB de la capa
+  de atención y 1.3 veces los 31 KiB del bloque de Mamba-2.
+- **Escritura:** O(t) por pieza y la más lenta de los cuatro modelos medidos con lote 1 (~43 ms por pieza: 2.9 veces
+  el Transformer++, 1.7 veces Mamba-2 y 1.2 veces RWKV-7).
 - **Trabajo repetido:** el orden de las claves de los grupos depende solo de las piezas pero se recalcula en cada capa
   ASRN; compartirlo y un kernel de ventana deslizante persistente están propuestos en el informe §2.2.
 - **Mezcla de tablas:** las tablas se promedian de forma uniforme; la alternativa por logsumexp se midió (sección 4) y
@@ -571,7 +587,9 @@ primera corrida de 100 M de parámetros con `examples/train_100m/` están en la
   protecciones, banco de pruebas y ablación (sus rutas son las de antes de 1.0; ver
   [`history/README.md`](../history/README.md)).
 - [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
-  [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) y sus `resultados.json`.
+  [`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
+  [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) y sus `resultados.json`; la corrida anterior en
+  A100 (PyTorch 2.11.0) está en [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md).
 - [`history/docs/ASRN_v89_Whitepaper.md`](../history/docs/ASRN_v89_Whitepaper.md): historia de v86 a v89,
   experimento de citas, configuración y FSDP.
 - [`history/docs/RENDIMIENTO.md`](../history/docs/RENDIMIENTO.md): historia del kernel y de la velocidad.

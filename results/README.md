@@ -6,31 +6,32 @@ caveats of each figure, is in the [technical report](../docs/TECHNICAL_REPORT.md
 
 | Folder | Produced by | Contents |
 |---|---|---|
-| [`banco_a100/`](banco_a100/RESUMEN.md) | the A100 notebook of that time, `banco_a100.ipynb` (now [`benchmarks/asrn_colab.ipynb`](../benchmarks/README.md)): `banco_asrn.py` with the `a100` profile, plus `banco_gpu.py` | The A100 benchmark of 9 and 11 October 2026 |
+| [`banco_a100/`](banco_a100/RESUMEN.md) | [`benchmarks/asrn_colab.ipynb`](../benchmarks/README.md): `banco_asrn.py` with the `a100` profile, plus `banco_gpu.py` | The A100 benchmark of ASRN 1.0: the run of 17 October 2026 with PyTorch 2.14.1 |
 | [`banco_cpu/`](banco_cpu/RESUMEN.md) | `python benchmarks/banco_asrn.py ...` | The CPU benchmark: exact cost, latency, generation, small-scale copy |
-| `citas/` | `python benchmarks/experimento_citas.py` | The bounded-quotation experiment of ASRN 1.0 |
+| [`citas/`](citas/RESUMEN.md) | `python benchmarks/experimento_citas.py` | The bounded-quotation experiment of ASRN 1.0 (CPU) |
+| [`citas_a100/`](citas_a100/RESUMEN.md) | the quotation section of `asrn_colab.ipynb` (`experimento_citas.py` on the GPU), in the same run as `banco_a100/` | The same experiment on the A100: a GPU replication of `citas/` |
 
 ## `banco_a100/`
 
-One NVIDIA A100-SXM4-80GB in Google Colab (PyTorch 2.11.0+cu130, CUDA 13.0, Python 3.13, nothing compiled), against
-Transformer++, Mamba-2 (`mamba_ssm`) and RWKV-7 (`flash-linear-attention`): GPU stability, one layer alone, a ~50 M
-model, generation, copy, MQAR, WikiText-103 and the ablation.
+One NVIDIA A100-SXM4-80GB in Google Colab (PyTorch 2.14.1+cu130, CUDA 13.0, Python 3.13.15), against Transformer++,
+Mamba-2 (`mamba_ssm` 2.3.2.post1 with PyTorch's conv1d, without `causal-conv1d`, uncompiled) and RWKV-7
+(`flash-linear-attention` 0.5.2): the test suites and the GPU checks, GPU stability, one layer alone, a ~50 M model,
+generation, copy, MQAR, WikiText-103 and the ablation. The ~50 M training table adds two compiled rows (ASRN with
+`compilar_partes`, Transformer++ with `torch.compile`); every other section ran uncompiled.
 
 | File | Contents |
 |---|---|
-| `resultados.json` | Every number: each training run and seed (with its learning curve), each timing row, the test and GPU-check results, and the environments |
+| `resultados.json` | Every number: each training run and seed (with its learning curve), each timing row, the test and GPU-check results, the environment, and the quotation section (`citas`, the same as `citas_a100/resultados.json`) |
 | `RESUMEN.md` | The tables, generated from `resultados.json` by the notebook's last cell |
 | `*.png` | The charts: `capa_tiempo`, `capa_memoria` (one layer), `modelo_velocidad` (~50 M model), `escritura` (generation), `calidad_copia`, `calidad_mqar`, `calidad_wikitext`, `ablacion_copia`, `ablacion_mqar` |
 
-**Which execution produced which rows.** The notebook ran twice, the second time resuming from the results saved in
-Drive. The execution of **11 October** (code fingerprint sha256 `176cfe250773`) added RWKV-7 to every section and
-repeated the stability probes with TF32 disabled; every other row, including the ablation, comes from the execution of
-**9 October** (run from a ZIP, without a code fingerprint). In the JSON, `entorno` is the environment of the
-last session (11 October, 03:05 UTC), `entornos_anteriores` lists the earlier sessions (9 October 22:42 UTC and
-11 October 02:53 UTC), `estado` gives each section's status and minutes in the last session, and each row's
-`implementacion` says which implementation of the model was used. The `pruebas` field names the test files as they were
-called then (`pruebas/test_asrn_v89.py` and `pruebas/test_asrn_estable.py`, now `tests/test_nucleo.py` and
-`tests/test_estable.py`).
+**One execution.** Every row, RWKV-7 included, comes from a single execution started on **17 October 2026** at
+02:12 UTC from a ZIP of the repository (code fingerprint sha256 `5164e1f32513`, the code of commit `f88d2e2`). In the
+JSON, `entorno` is that environment (with the versions of the rivals and `compila`), `estado` gives each section's
+status and minutes (284 in total), `pruebas` the results of `tests/test_nucleo.py`, `tests/test_estable.py` and
+`tests/verificar_gpu.py`, `prueba_originales` the check that each original rival trains and generates, and each row's
+`implementacion` says which implementation of the model was used. The previous A100 runs, formerly in this folder, are
+in [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) (see *Earlier results*).
 
 ## `banco_cpu/`
 
@@ -49,7 +50,8 @@ with one seed and one learning rate); MQAR, text and the ablation were left to t
 
 The bounded-quotation experiment with the ASRN 1.0 stable layer (full layer, `sin_hawkes_racha`,
 `puerta_sin_senales`, `sin_puerta`, `sin_reloj`; 3 seeds, 6,000 steps, CPU). What it measures and how to run it:
-[`benchmarks/README.md`](../benchmarks/README.md#the-bounded-quotation-experiment-experimento_citaspy).
+[`benchmarks/README.md`](../benchmarks/README.md#the-bounded-quotation-experiment-experimento_citaspy). Its GPU
+replication is in `citas_a100/`.
 
 | File | Produced by | Contents |
 |---|---|---|
@@ -60,7 +62,21 @@ The bounded-quotation experiment with the ASRN 1.0 stable layer (full layer, `si
 
 `resultados.json` and `RESUMEN.md` appear only once the three seeds have finished and `--resumir` has been run.
 
+## `citas_a100/`
+
+The same experiment (same 5 variants, 3 seeds, 6,000 steps) on the A100, run by the notebook's quotation section on
+17 October 2026 (36.9 min), in the same Colab run as `banco_a100/`. The files are those of `citas/` without the logs:
+`semilla_<s>.json`, `resultados.json` and `RESUMEN.md`. In `entorno`, `dispositivo` is `cuda` and `gpu` names the A100;
+`commit` is empty because the notebook ran from a ZIP (the code fingerprint is in `banco_a100/resultados.json`).
+
 ## Earlier results
+
+The previous A100 runs of the 1.0 benchmark (9 and 11 October 2026, notebook `banco_a100.ipynb`, PyTorch 2.11.0,
+nothing compiled), formerly `banco_a100/`, are in
+[`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) and are cited as a replication.
+The 11 October execution (fingerprint `176cfe250773`) added RWKV-7 and repeated the stability probes with TF32
+disabled; every other row comes from 9 October. Its `entornos_anteriores` lists the earlier sessions, and `pruebas` uses
+the test names of the time (`pruebas/test_asrn_v89.py`, `pruebas/test_asrn_estable.py`).
 
 The five v89 development runs on the GPU (against reimplementations of Mamba-2 and RWKV-7), the local-block variants,
 the compiled speed and their interactive charts are in [`history/results/`](../history/results/README.md). They used an
@@ -74,31 +90,34 @@ salvedades de cada cifra, está en el [informe técnico](../docs/TECHNICAL_REPOR
 
 | Carpeta | Lo produjo | Qué hay |
 |---|---|---|
-| [`banco_a100/`](banco_a100/RESUMEN.md) | el cuaderno de la A100 de entonces, `banco_a100.ipynb` (hoy [`benchmarks/asrn_colab.ipynb`](../benchmarks/README.md)): `banco_asrn.py` con el perfil `a100`, más `banco_gpu.py` | El banco en A100 del 9 y el 11 de octubre de 2026 |
+| [`banco_a100/`](banco_a100/RESUMEN.md) | [`benchmarks/asrn_colab.ipynb`](../benchmarks/README.md): `banco_asrn.py` con el perfil `a100`, más `banco_gpu.py` | El banco de ASRN 1.0 en A100: la corrida del 17 de octubre de 2026 con PyTorch 2.14.1 |
 | [`banco_cpu/`](banco_cpu/RESUMEN.md) | `python benchmarks/banco_asrn.py ...` | El banco en CPU: costo exacto, latencia, escritura, copia a escala chica |
-| `citas/` | `python benchmarks/experimento_citas.py` | El experimento de citas acotadas de ASRN 1.0 |
+| [`citas/`](citas/RESUMEN.md) | `python benchmarks/experimento_citas.py` | El experimento de citas acotadas de ASRN 1.0 (CPU) |
+| [`citas_a100/`](citas_a100/RESUMEN.md) | la sección de citas de `asrn_colab.ipynb` (`experimento_citas.py` en la GPU), en la misma corrida que `banco_a100/` | El mismo experimento en la A100: una réplica en GPU de `citas/` |
 
 ### `banco_a100/`
 
-Una NVIDIA A100-SXM4-80GB en Google Colab (PyTorch 2.11.0+cu130, CUDA 13.0, Python 3.13, sin compilar), contra
-Transformer++, Mamba-2 (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`): estabilidad en la GPU, una capa sola, un
-modelo de ~50 M, escritura, copia, MQAR, WikiText-103 y la ablación.
+Una NVIDIA A100-SXM4-80GB en Google Colab (PyTorch 2.14.1+cu130, CUDA 13.0, Python 3.13.15), contra Transformer++,
+Mamba-2 (`mamba_ssm` 2.3.2.post1 con el conv1d de PyTorch, sin `causal-conv1d` ni compilar) y RWKV-7
+(`flash-linear-attention` 0.5.2): las baterías de pruebas y las comprobaciones en GPU, estabilidad en la GPU, una capa
+sola, un modelo de ~50 M, escritura, copia, MQAR, WikiText-103 y la ablación. La tabla de entrenamiento del modelo de
+~50 M suma dos filas compiladas (ASRN con `compilar_partes`, Transformer++ con `torch.compile`); el resto de las
+secciones corrió sin `torch.compile`.
 
 | Archivo | Qué hay |
 |---|---|
-| `resultados.json` | Todos los números: cada entrenamiento y semilla (con su curva), cada fila de tiempos, el resultado de las pruebas y de las comprobaciones en GPU, y los entornos |
+| `resultados.json` | Todos los números: cada entrenamiento y semilla (con su curva), cada fila de tiempos, el resultado de las pruebas y de las comprobaciones en GPU, el entorno y la sección de citas (`citas`, lo mismo que `citas_a100/resultados.json`) |
 | `RESUMEN.md` | Las tablas, generadas desde `resultados.json` por la última celda del cuaderno |
 | `*.png` | Las gráficas: `capa_tiempo`, `capa_memoria` (una capa), `modelo_velocidad` (modelo de ~50 M), `escritura`, `calidad_copia`, `calidad_mqar`, `calidad_wikitext`, `ablacion_copia`, `ablacion_mqar` |
 
-**Qué ejecución produjo qué filas.** El cuaderno corrió dos veces, la segunda retomando desde los resultados guardados
-en Drive. La ejecución del **11 de octubre** (huella del código sha256 `176cfe250773`) agregó RWKV-7 a todas las
-secciones y repitió las sondas de estabilidad con TF32 apagado; todas las demás filas, incluida la ablación, son de la
-ejecución del **9 de octubre** (desde un ZIP, sin huella del código). En el JSON, `entorno` es el entorno de la última
-sesión (11 de octubre, 03:05 UTC), `entornos_anteriores` lista las sesiones anteriores (9 de octubre 22:42 UTC y 11 de
-octubre 02:53 UTC), `estado` da el estado y los minutos de cada sección en la última sesión, y el campo
-`implementacion` de cada fila dice qué implementación del modelo se usó. El campo `pruebas` nombra los archivos de
-pruebas como se llamaban entonces (`pruebas/test_asrn_v89.py` y `pruebas/test_asrn_estable.py`, hoy
-`tests/test_nucleo.py` y `tests/test_estable.py`).
+**Una sola ejecución.** Todas las filas, RWKV-7 incluido, salen de una sola ejecución que empezó el **17 de octubre de
+2026** a las 02:12 UTC desde un ZIP del repositorio (huella del código sha256 `5164e1f32513`, el código del commit
+`f88d2e2`). En el JSON, `entorno` es ese entorno (con las versiones de los rivales y `compila`), `estado` da el estado y
+los minutos de cada sección (284 en total), `pruebas` el resultado de `tests/test_nucleo.py`, `tests/test_estable.py` y
+`tests/verificar_gpu.py`, `prueba_originales` la comprobación de que cada rival original entrena y escribe, y el campo
+`implementacion` de cada fila dice qué implementación del modelo se usó. Las corridas anteriores en A100, que antes
+estaban en esta carpeta, están en
+[`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) (ver *Resultados anteriores*).
 
 ### `banco_cpu/`
 
@@ -117,7 +136,8 @@ La sección de calidad cubre solo la copia: como dice su campo `nota`, la corrid
 
 El experimento de citas acotadas con la capa estable de ASRN 1.0 (capa completa, `sin_hawkes_racha`,
 `puerta_sin_senales`, `sin_puerta`, `sin_reloj`; 3 semillas, 6 000 pasos, CPU). Qué mide y cómo se corre:
-[`benchmarks/README.md`](../benchmarks/README.md#el-experimento-de-citas-acotadas-experimento_citaspy).
+[`benchmarks/README.md`](../benchmarks/README.md#el-experimento-de-citas-acotadas-experimento_citaspy). Su réplica en
+GPU está en `citas_a100/`.
 
 | Archivo | Lo produce | Qué hay |
 |---|---|---|
@@ -128,7 +148,22 @@ El experimento de citas acotadas con la capa estable de ASRN 1.0 (capa completa,
 
 `resultados.json` y `RESUMEN.md` aparecen solo cuando terminan las tres semillas y se corre `--resumir`.
 
+### `citas_a100/`
+
+El mismo experimento (las mismas 5 variantes, 3 semillas, 6 000 pasos) en la A100, corrido por la sección de citas del
+cuaderno el 17 de octubre de 2026 (36.9 min), en la misma corrida de Colab que `banco_a100/`. Los archivos son los de
+`citas/` sin los registros de consola: `semilla_<s>.json`, `resultados.json` y `RESUMEN.md`. En `entorno`,
+`dispositivo` es `cuda` y `gpu` nombra la A100; `commit` está vacío porque el cuaderno corrió desde un ZIP (la huella
+del código está en `banco_a100/resultados.json`).
+
 ### Resultados anteriores
+
+Las corridas anteriores del banco de 1.0 en A100 (9 y 11 de octubre de 2026, cuaderno `banco_a100.ipynb`, PyTorch
+2.11.0, nada compilado), antes en `banco_a100/`, están en
+[`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) y se citan como réplica. La
+ejecución del 11 de octubre (huella `176cfe250773`) agregó RWKV-7 y repitió las sondas de estabilidad con TF32
+apagado; las demás filas son del 9 de octubre. Su `entornos_anteriores` lista las sesiones anteriores, y `pruebas` usa
+los nombres de pruebas de entonces (`pruebas/test_asrn_v89.py`, `pruebas/test_asrn_estable.py`).
 
 Las cinco corridas de desarrollo de v89 en GPU (contra reimplementaciones de Mamba-2 y RWKV-7), las variantes del
 bloque local, la velocidad compilada y sus gráficas interactivas están en
