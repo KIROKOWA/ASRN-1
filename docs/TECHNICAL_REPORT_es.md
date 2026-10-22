@@ -376,7 +376,7 @@ bloque actual y como bloque anterior), así que cada contribución se escribe en
 después en un orden fijo, lo que además hace determinista la vuelta. Los gradientes de $\gamma$ y $w^{\mathrm{suf}}$ se
 escriben como una fila por programa y se suman después.
 
-Los efectos medidos de estas decisiones (memoria guardada de 43.8 → 20.1 KB por pieza, vuelta de 6.4 → 0.99 ms,
+Los efectos medidos de estas decisiones (memoria guardada de 43.8 → 20.1 KiB por pieza, vuelta de 6.4 → 0.99 ms,
 escaneo de ~290 → ~6 operaciones lanzadas, todo con aritmética idéntica salvo el redondeo) se reúnen en la sección 7.4.
 
 **Según un conteo a partir del código del kernel, los kernels de la capa están limitados por la memoria** (estimado,
@@ -386,7 +386,7 @@ cómputo). A unos 2.0 TB/s, esto da un piso de unos 60 ns por pieza. El costo ma
 entre 65 536 y 262 144 piezas es de 251 ns por pieza [A100-Oct17], unas cuatro veces ese piso: las operaciones
 alrededor de los kernels (hashing, ordenamiento, recolección de las piezas anteriores, conversiones de tipo) pesan más
 que los kernels, lo que concuerda con un perfil anterior en el que los kernels Triton tomaban unos 2–3 ms de una capa
-[A100-dev]. Por debajo de 16k piezas, la capa tiene un piso fijo de unos 12 ms (12.1–12.5 ms) que no depende del largo
+[A100-dev]. Hasta 16k piezas, la capa tiene un piso fijo de unos 12 ms (12.1–12.5 ms) que no depende del largo
 [A100-Oct17]. No se perfiló en el banco, pero lo más probable es que sea el costo de lanzar kernels: grabar el paso
 como CUDA Graph redujo antes una capa con 1 024 piezas de 11.4 a 1.6 ms (FlashAttention: 1.5 ms) [A100-dev].
 
@@ -472,7 +472,7 @@ detiene**. Una suma prefija paralela no ayuda: el límite es la mantisa de $B$, 
 midieron con $\beta=\mathrm{softplus}(\mathcal{N}(0,1))$ (media 0.81), informando la mediana del error relativo de
 $B_t-B_{t-1}$ en el último cuarto de la secuencia y la fracción de pasos en que el reloj no avanzó:
 
-| Largo | Acumulador de 32 bits [CPU] | Suma de 64 bits redondeada a 32 bits [CPU] | `cumsum` de CUDA [A100-Oct17] | Reloj detenido [CPU] | Reloj detenido [A100] |
+| Largo | Acumulador de 32 bits [CPU] | Suma de 64 bits redondeada a 32 bits [CPU] | `cumsum` de CUDA [A100-Oct17] | Reloj detenido [CPU] | Reloj detenido [A100-Oct17] |
 |---|---|---|---|---|---|
 | $2^{16}$ | 0.13% | 0.16% | — | 0% | — |
 | $2^{20}$ (1 M) | 2.0% | 2.5% | 2.2% | 0.01% | 0.03% |
@@ -866,7 +866,7 @@ los pesos; una capa con $d=512$ y lote 1.
 
 ### 6.2 Costo exacto por capa [CPU]
 
-| Capa ($d=512$) | MFLOP/pieza, $L$=1 024 | $L$=4 096 | $L$=16 384 | KB guardados/pieza |
+| Capa ($d=512$) | MFLOP/pieza, $L$=1 024 | $L$=4 096 | $L$=16 384 | KiB guardados/pieza |
 |---|---|---|---|---|
 | ASRN (v89), camino de PyTorch | 5.19 | 5.14 | 5.13 | 43.8 |
 | ASRN (estable), camino de PyTorch | 5.19 | 5.14 | 5.13 | 43.9 |
@@ -1184,7 +1184,7 @@ ASRN en cada tarea: $10^{-3}$ en copia y $3\cdot10^{-3}$ en MQAR (la corrida ant
 de la base (`estable_A`) es la corrida de calidad misma de la sección 6.7. Los componentes quitados que empiezan en un
 valor neutro (reloj, Hawkes y racha, sufijo, confirmación) se congelan ahí, así que estas variantes calculan
 exactamente la función base en el paso 0, y todas las variantes ven los mismos lotes en cada semilla: el diseño es
-pareado (las pérdidas de copia en el paso 200 coinciden hasta el cuarto decimal entre las variantes de una semilla,
+pareado (las pérdidas de copia en el paso 200 difieren en menos de $10^{-4}$ entre las variantes de una semilla,
 salvo `mezcla_lse`). Variantes: `sin_puerta` fija la puerta en 1; `puerta_sin_senales` conserva solo
 $\sigma(w_g^\top h+b)$; `sin_reloj` congela $\beta=1,\alpha=1,\gamma=0$; `sin_hawkes_racha` congela $u_n$, los
 incrementos de la racha y las tasas; `sin_sufijo` congela $w^{\mathrm{suf}}$; `sin_confirmacion` congela $W_q$;
@@ -1251,9 +1251,10 @@ de 1.0.
   atribuir al componente quitado.** En las dos corridas juntas (6 corridas por variante), la base aprendió en 5,
   `sin_puerta`, `sin_reloj` y `sin_sufijo` en 4 cada una (Fisher, 4/6 contra 5/6: $p=0.50$ unilateral, tratando las
   corridas como independientes), y `puerta_sin_senales`, `sin_hawkes_racha` y `sin_confirmacion` en 6. En esta corrida,
-  5 de las 24 corridas de las 8 variantes livianas (base incluida) se quedaron en la meseta, 4 de ellas con la semilla
-  1; con esa tasa, la probabilidad de al menos una falla en 3 semillas es 0.50, y se esperaba que ~3.5 de las 7
-  variantes distintas de la base mostraran una (la mostraron 4). Sin reloj o sin sufijo, la variante también calcula la
+  5 de las 24 corridas de las 8 variantes livianas (la base, `estable_AB` y las seis que quitan un componente, de
+  `sin_puerta` a `sin_confirmacion`) se quedaron en la meseta, 4 de ellas con la semilla 1; con esa tasa, la
+  probabilidad de al menos una falla en 3 semillas es 0.50, y se esperaba que ~3.5 de las 7 variantes distintas de la
+  base mostraran una (la mostraron 4). Sin reloj o sin sufijo, la variante también calcula la
   función base en el paso 0: lo que cambia es la optimización dentro del presupuesto, no la capacidad.
 - Que menos tablas dificulten el aprendizaje: `dos_tablas` aprendió en 1 de 3 en las dos corridas (2 de 6, contra 5 de
   6 de la base; Fisher $p=0.12$ unilateral sobre los conteos juntos); sugerente, no concluyente.
@@ -1392,7 +1393,7 @@ generación abierta controlada (sección 7.2). Las cifras de MQAR son medias con
 | Softmax por tabla + promedio uniforme | Recuperación | Base adoptada | `mezcla_lse` salió antes de la meseta de la copia en la corrida anterior (3/3), pero aprendió la copia en 1/3 semillas en esta corrida, no aprende MQAR y cuesta +62% por corrida (solo en PyTorch) | Adoptado; la mezcla por log-normalizador (`mezcla_lse`) no se adopta |
 | Una capa ASRN cada dos bloques (`largo_cada=2`) | Receta del modelo | La misma calidad dentro de la variación entre semillas y 13–18% más rápido [A100-dev, A100-run5] | Medido solo hasta ≤ 50M | **Justificado** a esta escala |
 | Convolución local densa (contra memoria que se desvanece) | Receta del modelo | Conserva la generalización de la copia (100% / 100% / 99.2%) [A100-dev] | La memoria que se desvanece da −5.7% de perplejidad (una semilla) | **Justificada** para generalizar en largo; un compromiso |
-| Kernels Triton (atención por casilleros, escaneo) | Eficiencia | 20.1 contra 43.8 KB/pieza; vuelta 6.4 → 0.99 ms; ~290 → ~6 operaciones del escaneo | — | **Justificados** |
+| Kernels Triton (atención por casilleros, escaneo) | Eficiencia | 20.1 contra 43.8 KiB/pieza; vuelta 6.4 → 0.99 ms; ~290 → ~6 operaciones del escaneo | — | **Justificados** |
 | Protecciones del grupo A | Numérica | Fallas medidas cerradas (fuga, deriva, TF32, NaN) | Algunos miembros son preventivos; +7.5% de tiempo con 262k piezas, +4–5% de memoria | **Justificadas** (`mascara_exacta`, `reloj_64`, `beta_max`); preventivas (`log_alfa_min`, `mejor_max`) |
 | Protecciones del grupo B | Numérica | — | Sin costo ni efecto medibles | Desactivadas por omisión |
 | `RecorteDinamico` | Entrenamiento | Prueba unitaria de los grupos, los umbrales y el manejo de NaN | No se usa en ningún banco; sin probar con FSDP | Opcional; no se ejercita en los bancos |
@@ -1401,7 +1402,7 @@ generación abierta controlada (sección 7.2). Las cifras de MQAR son medias con
 
 Solo se listan decisiones respaldadas por una medición; cada una se tomó frente a una alternativa medida.
 
-- **Kernels fusionados de atención por casilleros con recálculo.** Las activaciones guardadas bajan de 43.8 a 20.1 KB
+- **Kernels fusionados de atención por casilleros con recálculo.** Las activaciones guardadas bajan de 43.8 a 20.1 KiB
   por pieza y por capa [CPU]. En la medición de desarrollo que los introdujo, la memoria de una capa sola con 262 144
   piezas bajó de 15.0 GB (atención por casilleros en PyTorch con el escaneo en Triton) a 7.0 GB (kernels con sumas
   atómicas), y el modelo de 50M pasó de 61–92k a ~106k piezas/s según el largo de la secuencia [A100-dev].
@@ -1475,8 +1476,9 @@ Las propuestas para el kernel que atacan estos límites, estimadas a partir del 
   RWKV-7 fue el mejor (47.87 contra 57.02).
 - **Salida de la meseta de la copia.** Salir de la meseta inicial de la copia en 2 000 pasos con $10^{-3}$ no está
   garantizado: la base de ASRN salió en 2 de 3 semillas en esta corrida (5 de 6 en las dos corridas en la A100), y 5 de
-  las 24 corridas livianas de la ablación se quedaron en ella. Es un problema de optimización, no de capacidad: las
-  corridas que aprendieron copian con 4× al menos al 99.98% (al menos al 99.67% en la corrida anterior), y la semilla 0
+  las 24 corridas de las 8 variantes livianas de la ablación (sección 7.1) se quedaron en ella. Es un problema de
+  optimización, no de capacidad: las corridas aprendidas de la base copian con 4× al menos al 99.98% (al menos al 99.67%
+  en la corrida anterior), y la semilla 0
   con $3\cdot10^{-3}$ salió de la meseta antes del paso 400. La generalización con 16× de las corridas aprendidas de las
   variantes livianas va de 39.5% a 97.4% (4.9% en una corrida de `sin_sufijo`); y con una tasa de aprendizaje de 3e-3
   la prueba de copia del núcleo salía o no de la meseta según el orden de las sumas en coma flotante, lo que la hacía
@@ -1506,7 +1508,8 @@ compilar; la unidad de Mamba-2 es un bloque entero con 2.6× los parámetros y c
 doble de la memoria de la atención; (iii) ASRN recupera contenido exacto más allá de su largo de entrenamiento: copia
 con 4× en las semillas que salen de la meseta inicial (2 de 3 aquí, 3 de 3 en la corrida anterior), donde el
 Transformer++ (el único rival que aprendió la copia en el largo de entrenamiento) cayó al azar; y MQAR con 4× los pares
-y 4× el largo, donde Mamba-2 y RWKV-7, ambos sin converger y variables entre corridas, cayeron a 26.1% y 16.5% (54.4% y
+y 4× el largo, donde Mamba-2 y RWKV-7, ninguno del todo convergido y ambos variables entre corridas, cayeron a 26.1% y
+16.5% (54.4% y
 30.0% en la corrida anterior); ambas son tareas alineadas con su coincidencia exacta incorporada; y (iv) la capa estable
 de la versión 1.0 no tiene fuga causal ni deriva del reloj, y su reloj es inmune a TF32, a un costo chico y con la misma
 función que v89 en el régimen normal. En texto, ASRN quedó por delante con este presupuesto chico, pero frente a RWKV-7
