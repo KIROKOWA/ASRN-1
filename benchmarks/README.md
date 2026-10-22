@@ -11,7 +11,7 @@ measured results are in [`results/`](../results/README.md); the analysis is in t
 | `banco_modelos.py` | ASRN and its ablation variants, and the reference layers used for the exact cost | — |
 | `modelos_oficiales.py` | The rivals in their original versions: Transformer++ (Llama recipe with FlashAttention-2), Mamba-2 (`mamba_ssm`) and RWKV-7 (`flash-linear-attention`), with step-by-step generation | — |
 | `rivales_lineales.py` | Reimplementations of Mamba-2 and RWKV-7 (recurrence with the flash-linear-attention kernels on a GPU, plain PyTorch otherwise). Used when an original cannot be installed, and by the core tests | — |
-| `experimento_citas.py` | The bounded-quotation experiment with the ASRN 1.0 stable layer (CPU, or GPU with `--dispositivo cuda`), see below | `results/citas/` |
+| `experimento_citas.py` | The bounded-quotation experiment with the ASRN 1.0 stable layer (CPU, or GPU with `--dispositivo cuda`), see below | `results/citas/` (the notebook's GPU run: `results/citas_a100/`) |
 | `asrn_colab.ipynb` | **The one Colab notebook** (A100, PyTorch 2.14): the test suites and the 7 GPU checks, GPU stability, one layer, the ~50 M model (also compiled), generation, copy, MQAR, WikiText-103, the ablation and the bounded-quotation experiment against the original rivals. It saves every finished section to Google Drive and resumes after a disconnection | Drive folder `ASRN/colab_pt214`, then `asrn_colab.zip` |
 | `builders/` | The scripts that generate the Colab notebooks: `asrn_colab.ipynb` and the 100M kit's (see below) | the `.ipynb` files |
 
@@ -35,7 +35,9 @@ Open `asrn_colab.ipynb` in Colab, choose an A100 runtime and run all cells. Its 
 which the notebook does not use; the session then restarts once, and *Run all* again continues. The configuration cell
 sets `MODO` (`'completo'` or `'rapido'`), `SECCIONES`, `PYTORCH`, `REPO` and `RAMA`; the notebook clones the repository
 (or asks for a ZIP of the branch if it cannot clone). At the end it downloads `asrn_colab.zip` with `resultados.json`,
-`RESUMEN.md`, the charts and the `citas/` folder.
+`RESUMEN.md`, the charts and the `citas/` folder. In the `completo` mode, the run of 17 October 2026 took about
+4 h 50 min (~62 Colab compute units, at ~13 per hour on an A100); the table in the notebook's first cell gives the
+measured time of each section (the `rapido` mode is estimated at about 1 h 45 min).
 
 **How the rivals get installed.** After PyTorch 2.14, the notebook installs, in this order:
 `pip install -r requirements.txt`; `pip install flash-linear-attention datasets tiktoken einops ninja packaging wheel
@@ -73,10 +75,11 @@ python benchmarks/experimento_citas.py --resumir            # joins the seeds ->
 ```
 
 Each model took 39–87 minutes on one CPU thread at 6,000 steps in the runs of `results/citas/` (4 cores shared by three
-seeds and other work). Seeds can run as separate processes, for example `python benchmarks/experimento_citas.py
---semillas 0 --hilos 1 > results/citas/semilla_0.log 2>&1` (likewise for 1 and 2). The per-seed JSON is saved after each
-model; relaunching an interrupted run resumes from the last finished model of that seed. Other options: `--pasos`,
-`--hilos`, `--salida`.
+seeds and other work); on the A100, in the notebook's quotation section, each model trained in 1.6–2.1 minutes and the
+three seeds took 36.9 minutes with the writing ([`results/citas_a100/`](../results/citas_a100/RESUMEN.md)). Seeds can
+run as separate processes, for example `python benchmarks/experimento_citas.py --semillas 0 --hilos 1 >
+results/citas/semilla_0.log 2>&1` (likewise for 1 and 2). The per-seed JSON is saved after each model; relaunching an
+interrupted run resumes from the last finished model of that seed. Other options: `--pasos`, `--hilos`, `--salida`.
 
 ## Changing a notebook
 
@@ -88,9 +91,11 @@ python benchmarks/builders/construir_cuaderno.py benchmarks/asrn_colab.ipynb
 python benchmarks/builders/construir_entrenar_100m.py examples/train_100m/entrenar_asrn_100m.ipynb
 ```
 
-The A100 results in `results/banco_a100/` were produced in October 2026 by the notebook of that time
-(`banco_a100.ipynb`, with PyTorch 2.11), which `asrn_colab.ipynb` replaces. The tools used to develop v89 (per-version
-speed measurement, numerical probes) are in [`history/`](../history/README.md).
+The A100 results in `results/banco_a100/` and `results/citas_a100/` come from one execution of `asrn_colab.ipynb` on
+17 October 2026 (PyTorch 2.14.1). The previous A100 runs (9 and 11 October 2026), made by the notebook of that time
+(`banco_a100.ipynb`, PyTorch 2.11, nothing compiled), which `asrn_colab.ipynb` replaces, are kept in
+[`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md). The tools used to develop v89
+(per-version speed measurement, numerical probes) are in [`history/`](../history/README.md).
 
 ## Español
 
@@ -105,7 +110,7 @@ A100. Los resultados medidos están en [`results/`](../results/README.md); el an
 | `banco_modelos.py` | ASRN y sus variantes de ablación, y las capas de referencia para el costo exacto | — |
 | `modelos_oficiales.py` | Los rivales en su versión original: Transformer++ (receta de Llama con FlashAttention-2), Mamba-2 (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`), con escritura paso a paso | — |
 | `rivales_lineales.py` | Reimplementaciones de Mamba-2 y RWKV-7 (la recurrencia con los kernels de flash-linear-attention en GPU; PyTorch normal si no). Se usan si un original no se puede instalar, y en las pruebas del núcleo | — |
-| `experimento_citas.py` | El experimento de citas acotadas con la capa estable de ASRN 1.0 (CPU, o GPU con `--dispositivo cuda`), ver abajo | `results/citas/` |
+| `experimento_citas.py` | El experimento de citas acotadas con la capa estable de ASRN 1.0 (CPU, o GPU con `--dispositivo cuda`), ver abajo | `results/citas/` (la corrida del cuaderno en GPU: `results/citas_a100/`) |
 | `asrn_colab.ipynb` | **El único cuaderno de Colab** (A100, PyTorch 2.14): las baterías de pruebas y las 7 comprobaciones en GPU, estabilidad en la GPU, una capa, el modelo de ~50 M (también compilado), escritura, copia, MQAR, WikiText-103, la ablación y el experimento de citas acotadas contra los rivales originales. Guarda cada sección terminada en Google Drive y retoma si Colab se desconecta | carpeta `ASRN/colab_pt214` de Drive y después `asrn_colab.zip` |
 | `builders/` | Los programas que arman los cuadernos de Colab: `asrn_colab.ipynb` y el del kit de 100M (ver abajo) | los `.ipynb` |
 
@@ -129,7 +134,9 @@ PyTorch 2.14.1 (la primera versión cuyo `torch.compile` maneja la capa ASRN) y 
 de Colab, que el cuaderno no usa; después la sesión se reinicia una vez, y *Ejecutar todas* otra vez sigue. La celda de
 configuración fija `MODO` (`'completo'` o `'rapido'`), `SECCIONES`, `PYTORCH`, `REPO` y `RAMA`; el cuaderno clona el
 repositorio (o pide el ZIP de la rama si no puede clonarlo). Al final descarga `asrn_colab.zip` con `resultados.json`,
-`RESUMEN.md`, las gráficas y la carpeta `citas/`.
+`RESUMEN.md`, las gráficas y la carpeta `citas/`. En el modo `completo`, la corrida del 17 de octubre de 2026 tardó
+unas 4 h 50 min (~62 unidades de Colab, a ~13 por hora con una A100); la tabla de la primera celda del cuaderno da el
+tiempo medido de cada sección (el modo `rapido` se estima en unas 1 h 45 min).
 
 **Cómo se instalan los rivales.** Después de PyTorch 2.14, el cuaderno instala, en este orden:
 `pip install -r requirements.txt`; `pip install flash-linear-attention datasets tiktoken einops ninja packaging wheel
@@ -168,10 +175,12 @@ python benchmarks/experimento_citas.py --resumir            # junta las semillas
 ```
 
 Cada modelo tardó entre 39 y 87 minutos en un hilo de CPU con 6 000 pasos en las corridas de `results/citas/` (4 núcleos
-compartidos por tres semillas y otro trabajo). Las semillas se pueden correr en procesos separados, por ejemplo `python
-benchmarks/experimento_citas.py --semillas 0 --hilos 1 > results/citas/semilla_0.log 2>&1` (igual con 1 y 2). El JSON de
-cada semilla se guarda después de cada modelo; si una corrida se corta, volver a lanzarla retoma desde el último modelo
-terminado de esa semilla. Otras opciones: `--pasos`, `--hilos`, `--salida`.
+compartidos por tres semillas y otro trabajo); en la A100, en la sección de citas del cuaderno, cada modelo entrenó en
+1.6–2.1 minutos y las tres semillas tardaron 36.9 minutos con la escritura
+([`results/citas_a100/`](../results/citas_a100/RESUMEN.md)). Las semillas se pueden correr en procesos separados, por
+ejemplo `python benchmarks/experimento_citas.py --semillas 0 --hilos 1 > results/citas/semilla_0.log 2>&1` (igual con
+1 y 2). El JSON de cada semilla se guarda después de cada modelo; si una corrida se corta, volver a lanzarla retoma
+desde el último modelo terminado de esa semilla. Otras opciones: `--pasos`, `--hilos`, `--salida`.
 
 ### Cambiar un cuaderno
 
@@ -183,6 +192,9 @@ python benchmarks/builders/construir_cuaderno.py benchmarks/asrn_colab.ipynb
 python benchmarks/builders/construir_entrenar_100m.py examples/train_100m/entrenar_asrn_100m.ipynb
 ```
 
-Los resultados de la A100 en `results/banco_a100/` los produjo en octubre de 2026 el cuaderno de entonces
-(`banco_a100.ipynb`, con PyTorch 2.11), al que reemplaza `asrn_colab.ipynb`. Lo que se usó para desarrollar v89 (la
-medición de velocidad por versión, las sondas numéricas) está en [`history/`](../history/README.md).
+Los resultados de la A100 en `results/banco_a100/` y `results/citas_a100/` salen de una sola ejecución de
+`asrn_colab.ipynb` el 17 de octubre de 2026 (PyTorch 2.14.1). Las corridas anteriores en A100 (9 y 11 de octubre de
+2026), hechas con el cuaderno de entonces (`banco_a100.ipynb`, PyTorch 2.11, nada compilado), al que reemplaza
+`asrn_colab.ipynb`, se guardan en [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md).
+Lo que se usó para desarrollar v89 (la medición de velocidad por versión, las sondas numéricas) está en
+[`history/`](../history/README.md).

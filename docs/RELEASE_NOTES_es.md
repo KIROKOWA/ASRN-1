@@ -56,8 +56,8 @@ A100, PyTorch 2.11), y `history/docs/` (el whitepaper de v89 y el registro de ve
     de 1 024 a 32 768 piezas: 2.08× el Transformer++ con 32 768, 1.4–1.5× Mamba-2 sin fusionar y 3.4–3.6× RWKV-7;
     compilado, 2.20× el Transformer++ compilado con 32 768). Una capa sola con textos largos (21.6× la atención y 2.5×
     un bloque de Mamba-2 con 262 144 piezas). Recuperar algo exacto más allá del largo entrenado (copia con 4× en las
-    semillas que salen de la meseta inicial, MQAR con 2× y 4× los pares). La perplejidad en WikiText-103 con este
-    presupuesto chico (no significativa frente a RWKV-7).
+    2 de 3 semillas que salieron de la meseta inicial; MQAR con 2× y 4× los pares, significativo frente a Mamba-2 solo
+    con 4×). La perplejidad en WikiText-103 con este presupuesto chico (no significativa frente a RWKV-7).
   - **Dónde no:** textos cortos (un piso de ~12 ms por capa), memoria por capa, escritura (la más lenta de las cuatro),
     aprender la copia rápido dentro del largo entrenado y la seguridad con que la aprende (2 de 3 semillas aquí).
 - **Velocidad casi plana con el largo, y las herramientas para escalar.** Un modelo de ~50 M de parámetros entrena a
@@ -70,8 +70,8 @@ A100, PyTorch 2.11), y `history/docs/` (el whitepaper de v89 y el registro de ve
   cuándo parar* (la puerta, el reloj de tiempo propio y las señales de Hawkes y de racha). En copia y MQAR, donde cada
   posición evaluada pide copiar, el núcleo de recuperación basta por sí solo, y sin la capa ASRN las dos tareas quedan
   en el azar. Ahí los mecanismos de regulación no interfieren: con ellos ASRN llega a ≥ 99.98% en copia con 4× en las
-  semillas que aprendieron y a 99.75% en MQAR con 4× los pares, y quitarlos de a uno deja la exactitud de las corridas
-  que aprendieron dentro de la variación entre semillas. Su papel activo se valida en un experimento sintético
+  2 de 3 semillas que aprendieron y a 99.75% en MQAR con 4× los pares, y quitarlos de a uno deja la exactitud de las
+  corridas que aprendieron dentro de la variación entre semillas. Su papel activo se valida en un experimento sintético
   controlado de citas de largo acotado corrido con la capa de 1.0 (3 semillas), donde, sin supervisión explícita,
   mantienen la racha de repetición escrita más larga en 10 piezas, como en el texto real, contra 21–27 en CPU (19–39 en
   la A100) cuando se quitan las señales de Hawkes y de racha o las señales de la puerta. Mezclar las tablas por
@@ -95,7 +95,7 @@ A100, PyTorch 2.11), y `history/docs/` (el whitepaper de v89 y el registro de ve
 | [`benchmarks/`](../benchmarks/README.md) | El banco de pruebas: `asrn_colab.ipynb` (el único cuaderno de Colab: todas las pruebas, el banco en A100 y el experimento de citas, con PyTorch 2.14; su ejecución del 17 de octubre de 2026 produjo `results/banco_a100/` y `results/citas_a100/`), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (los rivales), `rivales_lineales.py` (reimplementaciones de respaldo), `builders/` (los programas que arman los cuadernos). También `experimento_citas.py`: el experimento de citas de largo acotado llevado a la capa estable de 1.0 (la capa completa contra `sin_hawkes_racha`, `puerta_sin_senales`, `sin_puerta` y `sin_reloj`; 3 semillas, CPU o GPU) |
 | [`results/`](../results/README.md) | `banco_a100/` (la ejecución en la A100 del 17 de octubre de 2026 con PyTorch 2.14.1: `resultados.json`, `RESUMEN.md`, gráficas), `citas_a100/` (el experimento de citas en la A100, en la misma ejecución), `banco_cpu/` (costo exacto, latencia y escritura en CPU, copia a escala chica) y `citas/` (registros y resultados por semilla de `benchmarks/experimento_citas.py` en CPU) |
 | [`examples/train_100m/`](../examples/train_100m/README.md) | Un kit listo para correr que entrena un ASRN de 103.5 M de parámetros con FineWeb en Colab, con `import asrn`; su primera corrida está en la [hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11) |
-| [`paper/`](../paper/README.md) | Borradores del artículo en LaTeX (inglés y español); sus figuras usan las corridas de v89 en GPU |
+| [`paper/`](../paper/README.md) | Borradores del artículo en LaTeX (inglés y español); las figuras salen de `results/` con `paper/hacer_figuras.py`, y el texto del artículo se está actualizando a los resultados de 1.0 |
 | [`history/`](../history/README.md) | El historial de desarrollo del ciclo de v89 (`docs/`, `experiments/`, `probes/`, `results/`, con `results/banco_a100_pt211/`, la ejecución anterior en la A100, del 9 y el 11 de octubre de 2026 con PyTorch 2.11); no forma parte del lanzamiento (ver [Cambios incompatibles](#cambios-incompatibles-y-migración)) |
 | `docs/` | Estas notas, [`ARCHITECTURE_es.md`](ARCHITECTURE_es.md) y [`TECHNICAL_REPORT_es.md`](TECHNICAL_REPORT_es.md), cada uno con su versión en inglés (sin `_es`) |
 
@@ -220,7 +220,7 @@ Lo que muestran las tablas:
   rápido con 32 768). Es 1.4–1.5 veces más rápido que Mamba-2 a todo largo y 3.4–3.6 veces más rápido que RWKV-7, y
   necesita 7.7%, 10.9% y 22.9% menos memoria pico que el Transformer++, Mamba-2 y RWKV-7.
 - **Modelo entero, compilado.** Compilar ASRN por partes sube su velocidad 1.21–1.23 veces a todo largo; `torch.compile`
-  sube la del Transformer++ 1.44 veces con 1 024 y 1.16 veces con 32 768. Compilado contra compilado, ASRN tiene 0.80
+  sube la del Transformer++ 1.44 veces con 1 024 y 1.15 veces con 32 768. Compilado contra compilado, ASRN tiene 0.80
   veces la velocidad del Transformer++ con 1 024 y 0.94 veces con 4 096, lo pasa desde unas 5.4 mil piezas y es 2.20
   veces más rápido con 32 768. El primer paso, con la compilación incluida, tardó 47.0 s en ASRN y 26.2 s en el
   Transformer++.
@@ -435,17 +435,17 @@ CPU y un error interno de Triton en una A100 con 2.11 (la ejecución anterior). 
 compilar. Solo están compiladas las dos filas compiladas de la tabla de entrenamiento; todas las demás cifras de la
 A100 en `results/banco_a100/` son sin compilar.
 
-**El aprendizaje de la copia empieza en una meseta, y salir de ella no está garantizado.** Un modelo se queda primero
-en la meseta inicial de la copia (ln 511 ≈ 6.24 en la tarea de copia del banco, ln 63 ≈ 4.14 en la prueba del núcleo)
-y sale de ella en un paso que depende de la semilla, de la tasa de aprendizaje y hasta del orden de las sumas en coma
+**El aprendizaje de la copia empieza en una meseta, y salir de ella no está garantizado.** Un modelo se queda primero en
+la meseta inicial de la copia (ln 511 ≈ 6.24 en la tarea de copia del banco, ln 63 ≈ 4.14 en la prueba del núcleo) y
+sale de ella en un paso que depende de la semilla, de la tasa de aprendizaje y hasta del orden de las sumas en coma
 flotante. En la A100 con 10⁻³, ASRN salió en 2 de 3 semillas: la semilla 1 se quedó en ella los 2 000 pasos (pérdida
-final 6.232; 0.15% con 4×), mientras que las semillas 0 y 2 copiaron con 4× a 99.99% y 99.98% (con 3·10⁻³, la semilla
-0 salió en el paso 400). En la ejecución anterior aprendieron las 3 semillas, así que la base salió de la meseta en 5
-de 6 corridas entre las dos. En la ablación, 5 de las 24 corridas de la base y las variantes livianas se quedaron en
-ella (3 de 24 en la ejecución anterior), y las corridas que aprendieron van de 4.88% a 97.35% con 16 veces el largo
-entrenado. Es un problema de optimización (salir de la meseta), no de capacidad. La misma sensibilidad hizo fallar la
-prueba de copia del núcleo en la máquina de Colab (ver Problemas resueltos).
-
+final 6.232; 0.15% con 4×), mientras que las semillas 0 y 2 copiaron con 4× a 99.99% y 99.98% (con 3·10⁻³, la semilla 0
+salió en el paso 400). En la ejecución anterior aprendieron las 3 semillas, así que la base salió de la meseta en 5 de 6
+corridas entre las dos. En la ablación, 5 de las 24 corridas de las variantes livianas (la base, `estable_AB`,
+`sin_puerta`, `puerta_sin_senales`, `sin_reloj`, `sin_hawkes_racha`, `sin_sufijo` y `sin_confirmacion`, 3 semillas cada
+una) se quedaron en ella (3 de 24 en la ejecución anterior), y las corridas que aprendieron van de 4.88% a 97.35% con 16
+veces el largo entrenado. Es un problema de optimización (salir de la meseta), no de capacidad. La misma sensibilidad
+hizo fallar la prueba de copia del núcleo en la máquina de Colab (ver Problemas resueltos).
 **Las pruebas de los kernels en CPU con Triton 3.6 necesitan NumPy < 2.4.** En CPU, las pruebas corren los kernels
 Triton en el intérprete de Triton. El intérprete de Triton 3.6 (el que va con PyTorch 2.11) convierte arreglos de un
 elemento en enteros de Python, y NumPy 2.4 convirtió eso en un error, así que ahí fallan tres pruebas de kernels con
@@ -487,14 +487,15 @@ afirmar que ASRN supere a RWKV-7 en texto en general**.
 - **Algunos rivales no aprendieron algunas tareas con este presupuesto.** Mamba-2 no aprendió la copia, RWKV-7 no
   terminó de aprenderla, el Transformer++ no aprendió MQAR y RWKV-7 no convergió en MQAR en 2 de 3 semillas. Son
   efectos del presupuesto o del protocolo, no evidencia contra esas arquitecturas.
-- **El MQAR de los rivales varía entre ejecuciones.** Con el mismo código, las mismas semillas y el mismo protocolo,
-  Mamba-2 con 4× los pares pasó de 54.39 ± 5.89 en la ejecución anterior a 26.09 ± 25.55, y RWKV-7 con el largo
-  entrenado de 99.90 ± 0.17 a 65.43 ± 31.76 (kernels de GPU no deterministas más entrenamientos sin converger). El MQAR
-  de ASRN fue estable entre ejecuciones. Frente a Mamba-2, la ventaja de ASRN en MQAR solo es significativa con 4× los
-  pares (p pareado = 0.039; 0.070 y 0.090 con 1× y 2×).
-- **Dentro del largo entrenado, el Transformer++ aprende más rápido.** Aprende la copia en ≤ 200 pasos, contra
-  1 000–1 200 de ASRN con la misma tasa cuando ASRN sale de la meseta. Cada corrida de ASRN tarda 1.2–1.9 veces más.
-  Nada se comparó a igual cómputo.
+- **El MQAR de los rivales varía entre ejecuciones.** Con las mismas semillas, el mismo protocolo y las mismas
+  bibliotecas de los rivales, pero otra versión de PyTorch, Mamba-2 con 4× los pares pasó de 54.39 ± 5.89 en la
+  ejecución anterior a 26.09 ± 25.55, y RWKV-7 con el largo entrenado de 99.90 ± 0.17 a 65.43 ± 31.76 (lo más probable,
+  kernels de GPU no deterministas más entrenamientos sin converger). El MQAR de ASRN fue estable entre ejecuciones.
+  Frente a Mamba-2, la ventaja de ASRN en MQAR solo es significativa con 4× los pares (p pareado = 0.039; 0.070 y 0.090
+  con 1× y 2×).
+- **Dentro del largo entrenado, el Transformer++ aprende más rápido.** Aprende la copia en ≤ 200 pasos, contra 1 000
+  de ASRN con la misma tasa cuando ASRN sale de la meseta (1 000–1 200 en la ejecución anterior). Cada corrida de ASRN
+  tarda 1.2–1.9 veces más. Nada se comparó a igual cómputo.
 
 **Lo que dice la evidencia de cada componente.** La capa separa dos responsabilidades de diseño. La *recuperación*
 decide dónde copiar: la atención dispersa por casilleros (tablas de hash aprendidas, ventanas de candidatos y puntajes
@@ -537,10 +538,11 @@ copia al escribir libremente. La ablación corrió en la A100 con 3 semillas y l
   la racha más larga por semilla es 9–12 con la capa completa y 9–10 sin el reloj, contra 14–24, 15–39 y 18–31 en las
   tres primeras variantes; y la pérdida de validación es 3.703–3.705 con la capa completa contra 3.706–3.709 sin las
   señales de Hawkes y de racha, 3.735–3.748 sin las señales de la puerta, 3.728–3.731 sin puerta y 3.704–3.705 sin el
-  reloj. Límites conocidos: sin el reloj, la capa escribe como la completa (racha más larga 10, 0.2% de rachas de más
-  de 9, la misma pérdida), así que el papel propio del reloj, que tiene que ver con cambios de tema que esta tarea no
-  tiene, no está probado; cuán seguido empieza una cita no está calibrado (fracción citada 20.9% con T = 0.8 y 9.3% con
-  T = 1, contra 15.6% del texto real); y es una sola tarea sintética con d = 64.
+  reloj. Límites conocidos: sin el reloj, la capa escribe como la completa (racha más larga 10; 0.2% de rachas de más
+  de 9 en CPU, 0.4% en la A100; la misma pérdida), así que el papel propio del reloj, que tiene que ver con cambios de
+  tema que esta tarea no tiene, no está probado; cuán seguido empieza una cita no está calibrado (fracción citada 20.9%
+  con T = 0.8 y 9.3% con T = 1 en CPU, 21.8% y 10.1% en la A100, contra 15.6% del texto real); y es una sola tarea
+  sintética con d = 64.
 - **Refinamientos de la recuperación: no se pueden separar en estas tareas saturadas.** El sufijo exacto (`sin_sufijo`,
   MQAR 99.69%), la confirmación (`sin_confirmacion`, 99.88%) y el número de tablas refinan la recuperación; su aporte
   individual no se puede separar en copia y MQAR. Sin el sufijo, la copia falló con la semilla 0, y la semilla 2
@@ -580,8 +582,8 @@ con dos procesos en CPU en `tests/test_nucleo.py` y una comprobación con un pro
 versiones parten de ahí:
 
 - **Más semillas para mezclar las tablas por su normalizador logarítmico (`mezcla_lse`)**, para saber si sale antes de
-  la meseta de la copia (3 de 3 semillas en el paso 400 en la ejecución anterior, 1 de 3 aquí), y un kernel Triton para
-  ella solo si es así.
+  la meseta de la copia (3 de 3 semillas en el paso 400 en la ejecución anterior; aquí solo 1 de 3, desde el paso 600),
+  y un kernel Triton para ella solo si es así.
 - **Escritura en tiempo O(1) por pieza**, con anillos por casillero y tablas hash por grupo de piezas.
 - **La primera corrida de 100 M de parámetros** con FineWeb usando `examples/train_100m/`.
 - **Una ablación a gran escala de los mecanismos de regulación** (la puerta y sus señales, el reloj, Hawkes y la racha)

@@ -52,8 +52,9 @@ development documents are in Spanish.
   - **Where ASRN came out ahead:** throughput on long sequences (a ~50 M model trains at 163–172k tokens/s from 1k to
     32k tokens, which is 2.08× Transformer++ at 32k, 1.4–1.5× Mamba-2 run unfused and 3.4–3.6× RWKV-7; compiled, 2.20×
     the compiled Transformer++ at 32k). Long single layers (21.6× attention and 2.5× a Mamba-2 block at 262k tokens).
-    Exact recall beyond the training length (copy at 4× in the seeds that leave the initial plateau, MQAR with 2× and
-    4× the pairs). WikiText-103 perplexity at this small budget (not significant against RWKV-7).
+    Exact recall beyond the training length (copy at 4× in the 2 of 3 seeds that left the initial plateau; MQAR with
+    2× and 4× the pairs, significant against Mamba-2 only at 4×). WikiText-103 perplexity at this small budget (not
+    significant against RWKV-7).
   - **Where it did not:** short inputs (a ~12 ms floor per layer), memory per layer, generation (slowest of the four),
     learning copy quickly within the training length, and how reliably it learns copy at all (2 of 3 seeds here).
 - **Nearly flat throughput with length, and the tooling to scale.** A ~50 M-parameter model trains at 163–172k tokens/s
@@ -65,9 +66,9 @@ development documents are in Spanish.
   candidate windows, and scores with exact suffix, confirmation and the time term) from *whether to copy and when to
   stop* (the gate, the proper-time clock and the Hawkes/streak signals). On copy and MQAR, where every evaluated
   position requires copying, the retrieval core is sufficient on its own, and without the ASRN layer both tasks stay at
-  chance. The regulation mechanisms are non-intrusive there: with them ASRN reaches ≥ 99.98% on copy at 4× in the seeds
-  that learned and 99.75% on MQAR with 4× the pairs, and removing them one at a time leaves the accuracy of the runs
-  that learned within seed variation. Their active role is validated in a controlled synthetic bounded-quotation
+  chance. The regulation mechanisms are non-intrusive there: with them ASRN reaches ≥ 99.98% on copy at 4× in the 2 of 3
+  seeds that learned and 99.75% on MQAR with 4× the pairs, and removing them one at a time leaves the accuracy of the
+  runs that learned within seed variation. Their active role is validated in a controlled synthetic bounded-quotation
   experiment run with the 1.0 layer (3 seeds), where, without explicit supervision, they keep the longest written
   repetition streak at 10 tokens, as in the real text, against 21–27 on CPU (19–39 on the A100) when the Hawkes and
   streak signals or the gate's signals are removed. Log-sum-exp table mixing (`mezcla_lse`) is not adopted in 1.0. See
@@ -90,7 +91,7 @@ development documents are in Spanish.
 | [`benchmarks/`](../benchmarks/README.md) | The benchmark: `asrn_colab.ipynb` (the one Colab notebook: every test, the A100 benchmark and the quotation experiment, with PyTorch 2.14; its run of 17 October 2026 produced `results/banco_a100/` and `results/citas_a100/`), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (the rivals), `rivales_lineales.py` (fallback reimplementations), `builders/` (notebook builders). Also `experimento_citas.py`: the bounded-quotation experiment ported to the 1.0 stable layer (full layer against `sin_hawkes_racha`, `puerta_sin_senales`, `sin_puerta` and `sin_reloj`; 3 seeds, CPU or GPU) |
 | [`results/`](../results/README.md) | `banco_a100/` (A100 run of 17 October 2026 with PyTorch 2.14.1: `resultados.json`, `RESUMEN.md`, charts), `citas_a100/` (the quotation experiment on the A100, same run), `banco_cpu/` (exact cost, CPU latency and generation, small-scale copy) and `citas/` (per-seed logs and results of `benchmarks/experimento_citas.py` on CPU) |
 | [`examples/train_100m/`](../examples/train_100m/README.md) | A ready-to-run kit to train a 103.5 M-parameter ASRN on FineWeb in Colab with `import asrn`; its first run is on the [roadmap](#roadmap--future-work-v11) |
-| [`paper/`](../paper/README.md) | LaTeX paper drafts (English and Spanish); their figures use the v89 GPU runs |
+| [`paper/`](../paper/README.md) | LaTeX paper drafts (English and Spanish); the figures are drawn from `results/` by `paper/hacer_figuras.py`, and the paper text is being updated to the 1.0 results |
 | [`history/`](../history/README.md) | Development history of the v89 cycle (`docs/`, `experiments/`, `probes/`, `results/`, including `results/banco_a100_pt211/`, the previous A100 run of 9 and 11 October 2026 with PyTorch 2.11); not part of the release (see [Breaking changes](#breaking-changes--migration)) |
 | `docs/` | These release notes, [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`TECHNICAL_REPORT.md`](TECHNICAL_REPORT.md), each with its Spanish version (`_es.md`) |
 
@@ -213,7 +214,7 @@ What the tables show:
   faster at 32,768). It is 1.4–1.5× faster than Mamba-2 at every length and 3.4–3.6× faster than RWKV-7, and it needs
   7.7%, 10.9% and 22.9% less peak memory than Transformer++, Mamba-2 and RWKV-7.
 - **Whole model, compiled.** Compiling ASRN by parts raises its throughput 1.21–1.23× at every length; `torch.compile`
-  raises Transformer++'s 1.44× at 1,024 and 1.16× at 32,768. Compiled against compiled, ASRN has 0.80× the throughput
+  raises Transformer++'s 1.44× at 1,024 and 1.15× at 32,768. Compiled against compiled, ASRN has 0.80× the throughput
   of Transformer++ at 1,024 and 0.94× at 4,096, overtakes it at about 5.4k tokens and is 2.20× faster at 32,768. The
   first step, compilation included, took 47.0 s for ASRN and 26.2 s for Transformer++.
 
@@ -425,10 +426,11 @@ of the training table are compiled; every other A100 number in `results/banco_a1
 seed, the learning rate and even the order of floating-point sums. On the A100 at 10⁻³, ASRN left it in 2 of 3 seeds:
 seed 1 stayed on it for all 2,000 steps (final loss 6.232; 0.15% at 4×), while seeds 0 and 2 copied at 4× with 99.99%
 and 99.98% (with 3·10⁻³, seed 0 left it at step 400). All 3 seeds learned in the previous run, so the base left the
-plateau in 5 of 6 runs across both. In the ablation, 5 of the 24 runs of the base and the light variants stayed on it
-(3 of 24 in the previous run), and the runs that learned score from 4.88% to 97.35% at 16× the training length. This is
-optimization (leaving the plateau), not capacity. The same sensitivity made the core copy test fail on the Colab
-machine (see Problems resolved).
+plateau in 5 of 6 runs across both. In the ablation, 5 of the 24 runs of the light variants (the base, `estable_AB`,
+`sin_puerta`, `puerta_sin_senales`, `sin_reloj`, `sin_hawkes_racha`, `sin_sufijo` and `sin_confirmacion`, 3 seeds each)
+stayed on it (3 of 24 in the previous run), and the runs that learned score from 4.88% to 97.35% at 16× the training
+length. This is optimization (leaving the plateau), not capacity. The same sensitivity made the core copy test fail on
+the Colab machine (see Problems resolved).
 
 **Kernel tests on CPU with Triton 3.6 need NumPy < 2.4.** On CPU the tests run the Triton kernels in Triton's
 interpreter. The interpreter of Triton 3.6 (the one paired with PyTorch 2.11) converts one-element arrays to Python
@@ -468,12 +470,14 @@ better, so **ASRN cannot be claimed to beat RWKV-7 on text in general**.
 - **Some rivals did not learn some tasks within this budget.** Mamba-2 did not learn copy, RWKV-7 had not finished
   learning it, Transformer++ did not learn MQAR, and RWKV-7 did not converge on MQAR in 2 of 3 seeds. These are budget
   or protocol effects, not evidence against those architectures.
-- **The rivals' MQAR varies between runs.** With identical code, seeds and protocol, Mamba-2 with 4× the pairs went
-  from 54.39 ± 5.89 in the previous run to 26.09 ± 25.55, and RWKV-7 at the training length from 99.90 ± 0.17 to
-  65.43 ± 31.76 (non-deterministic GPU kernels plus unconverged training). ASRN's MQAR was stable across runs. Against
-  Mamba-2, ASRN's MQAR lead is significant only with 4× the pairs (paired p = 0.039; 0.070 and 0.090 at 1× and 2×).
-- **Learning speed in-length favours Transformer++.** It learns copy in ≤ 200 steps against 1,000–1,200 for ASRN at the
-  same rate when ASRN leaves the plateau. ASRN runs take 1.2–1.9× as long. Nothing was compared at equal compute.
+- **The rivals' MQAR varies between runs.** With the same seeds, protocol and rival libraries but a different PyTorch
+  version, Mamba-2 with 4× the pairs went from 54.39 ± 5.89 in the previous run to 26.09 ± 25.55, and RWKV-7 at the
+  training length from 99.90 ± 0.17 to 65.43 ± 31.76 (most likely non-deterministic GPU kernels plus unconverged
+  training). ASRN's MQAR was stable across runs. Against Mamba-2, ASRN's MQAR lead is significant only with 4× the
+  pairs (paired p = 0.039; 0.070 and 0.090 at 1× and 2×).
+- **Learning speed in-length favours Transformer++.** It learns copy in ≤ 200 steps against 1,000 for ASRN at the same
+  rate when ASRN leaves the plateau (1,000–1,200 in the previous run). ASRN runs take 1.2–1.9× as long. Nothing was
+  compared at equal compute.
 
 **What the evidence says about each component.** The layer separates two design responsibilities. *Retrieval*
 decides where to copy: the bucketed sparse attention (learned hash tables, candidate windows, and scores with the exact
@@ -516,10 +520,10 @@ previous run used 10⁻³ for both), and its base row is the quality run itself.
   layer and 9–10 without the clock, against 14–24, 15–39 and 18–31 for the first three variants; and the validation
   loss is 3.703–3.705 for the full layer against 3.706–3.709 without the Hawkes and streak signals, 3.735–3.748 without
   the gate's signals, 3.728–3.731 without a gate and 3.704–3.705 without the clock. Known limits: without the clock the
-  layer writes like the full one (longest streak 10, 0.2% of streaks above 9, same loss), so the clock's own role,
-  which concerns topic shifts that this task does not have, is untested; how often a quotation starts is not calibrated
-  (quoted fraction 20.9% at T = 0.8 and 9.3% at T = 1, against 15.6% in the real text); and it is one synthetic task at
-  d = 64.
+  layer writes like the full one (longest streak 10; 0.2% of streaks above 9 on CPU, 0.4% on the A100; same loss), so
+  the clock's own role, which concerns topic shifts that this task does not have, is untested; how often a quotation
+  starts is not calibrated (quoted fraction 20.9% at T = 0.8 and 9.3% at T = 1 on CPU, 21.8% and 10.1% on the A100,
+  against 15.6% in the real text); and it is one synthetic task at d = 64.
 - **Retrieval refinements: not separable on these saturated tasks.** The exact suffix (`sin_sufijo`, MQAR 99.69%), the
   confirmation (`sin_confirmacion`, 99.88%) and the number of tables refine retrieval; their individual contribution
   cannot be separated on copy and MQAR. Without the suffix, copy failed on seed 0, and seed 2 learned at 1× (87.02%) but
@@ -556,7 +560,8 @@ FineWeb, and FSDP2 sharding (`repartir_fsdp`), covered by a two-process FSDP tes
 one-process NCCL check on the A100. The next versions build on this:
 
 - **More seeds for log-normalizer table mixing (`mezcla_lse`)**, to settle whether it leaves the copy plateau earlier
-  (3 of 3 seeds by step 400 in the previous run, 1 of 3 here), and a Triton kernel for it only if it does.
+  (3 of 3 seeds by step 400 in the previous run; here only 1 of 3, from step 600), and a Triton kernel for it only if
+  it does.
 - **O(1)-time generation**, with per-bucket ring buffers and n-gram hash maps.
 - **The first 100 M-parameter run** on FineWeb with `examples/train_100m/`.
 - **A large-scale ablation of the regulation mechanisms** (the gate and its signals, the clock, Hawkes and the streak)

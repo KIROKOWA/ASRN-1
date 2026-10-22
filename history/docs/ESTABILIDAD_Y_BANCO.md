@@ -16,7 +16,7 @@ se cita una medición anterior del proyecto en GPU (para dimensionar una propues
   este modelo necesita en 2.14) con el cuaderno `banco_a100.ipynb` (retirado en 1.0; hoy [`asrn_colab.ipynb`](../../benchmarks/asrn_colab.ipynb)): la estabilidad
   en la GPU de verdad, velocidad y memoria contra los rivales en su mejor versión disponible (Mamba-2 original de `mamba_ssm`, RWKV-7
   original de `flash-linear-attention`; Transformer++, la receta de Llama con FlashAttention-2) y calidad con 2.5–45 M de parámetros. Resultados en
-  [`results/banco_a100/`](../../results/banco_a100/RESUMEN.md).
+  [`history/results/banco_a100_pt211/`](../results/banco_a100_pt211/RESUMEN.md).
 
 **Dos ejecuciones.** La primera (9 de octubre) midió todo salvo RWKV-7: nuestro envoltorio armaba un RWKV-7 de una
 sola capa y fla divide por (capas − 1). Era el último modelo de cada sección, así que las filas de los otros no se
@@ -455,7 +455,7 @@ Todo con [`benchmarks/banco_asrn.py`](../../benchmarks/banco_asrn.py) (los model
 [`banco_modelos.py`](../../benchmarks/banco_modelos.py) y [`modelos_oficiales.py`](../../benchmarks/modelos_oficiales.py))
 y, en la GPU, [`banco_gpu.py`](../../benchmarks/banco_gpu.py). Cada número de esta sección está en
 [`results/banco_cpu/resultados.json`](../../results/banco_cpu/resultados.json) o en
-[`results/banco_a100/resultados.json`](../../results/banco_a100/resultados.json); las tablas salen de ellos con
+[`history/results/banco_a100_pt211/resultados.json`](../results/banco_a100_pt211/resultados.json); las tablas salen de ellos con
 `python benchmarks/banco_asrn.py resumir` y la última celda del cuaderno.
 
 **En CPU (perfil `cpu`):**

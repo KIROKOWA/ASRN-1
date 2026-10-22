@@ -28,10 +28,12 @@ generation, copy, MQAR, WikiText-103 and the ablation. The ~50 M training table 
 **One execution.** Every row, RWKV-7 included, comes from a single execution started on **17 October 2026** at
 02:12 UTC from a ZIP of the repository (code fingerprint sha256 `5164e1f32513`, the code of commit `f88d2e2`). In the
 JSON, `entorno` is that environment (with the versions of the rivals and `compila`), `estado` gives each section's
-status and minutes (284 in total), `pruebas` the results of `tests/test_nucleo.py`, `tests/test_estable.py` and
-`tests/verificar_gpu.py`, `prueba_originales` the check that each original rival trains and generates, and each row's
-`implementacion` says which implementation of the model was used. The previous A100 runs, formerly in this folder, are
-in [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) (see *Earlier results*).
+status and minutes (284 in total), `pruebas` the results of `tests/test_nucleo.py` (55 of 55 passed),
+`tests/test_estable.py` (18 of 18) and `tests/verificar_gpu.py` (7 of 7, `torch.compile` included),
+`prueba_originales` the check that each original rival trains and generates, and each row's `implementacion` says which
+implementation of the model was used. The quotation section of the same run is in `citas_a100/`. The previous A100
+runs, formerly in this folder, are in
+[`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) (see *Earlier results*).
 
 ## `banco_cpu/`
 
@@ -113,10 +115,11 @@ secciones corrió sin `torch.compile`.
 **Una sola ejecución.** Todas las filas, RWKV-7 incluido, salen de una sola ejecución que empezó el **17 de octubre de
 2026** a las 02:12 UTC desde un ZIP del repositorio (huella del código sha256 `5164e1f32513`, el código del commit
 `f88d2e2`). En el JSON, `entorno` es ese entorno (con las versiones de los rivales y `compila`), `estado` da el estado y
-los minutos de cada sección (284 en total), `pruebas` el resultado de `tests/test_nucleo.py`, `tests/test_estable.py` y
-`tests/verificar_gpu.py`, `prueba_originales` la comprobación de que cada rival original entrena y escribe, y el campo
-`implementacion` de cada fila dice qué implementación del modelo se usó. Las corridas anteriores en A100, que antes
-estaban en esta carpeta, están en
+los minutos de cada sección (284 en total), `pruebas` el resultado de `tests/test_nucleo.py` (pasaron 55 de 55),
+`tests/test_estable.py` (18 de 18) y `tests/verificar_gpu.py` (7 de 7, `torch.compile` incluido), `prueba_originales`
+la comprobación de que cada rival original entrena y escribe, y el campo `implementacion` de cada fila dice qué
+implementación del modelo se usó. La sección de citas de la misma corrida está en `citas_a100/`. Las corridas
+anteriores en A100, que antes estaban en esta carpeta, están en
 [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) (ver *Resultados anteriores*).
 
 ### `banco_cpu/`

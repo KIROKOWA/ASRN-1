@@ -22,6 +22,7 @@ las de cada corrida nueva y las mete en su zip).
 | `corrida_5/` | Contra Mamba-2 y RWKV-7, 3 semillas: **la comparación principal** (las gráficas salen de aquí) |
 | `bloques_1/` | Variantes del bloque local (una semilla) |
 | `velocidad/` | `medir_velocidad_a100.ipynb`: la velocidad de cada versión de ASRN en una misma sesión, compilado y sin compilar |
+| `banco_a100_pt211/` | Las corridas anteriores del banco de ASRN 1.0 (9 y 11 de octubre de 2026, cuaderno `banco_a100.ipynb`, PyTorch 2.11.0, nada compilado), antes `results/banco_a100/`: `RESUMEN.md`, `resultados.json` y las gráficas. Las reemplaza la corrida del 17 de octubre de 2026 con PyTorch 2.14.1 ([`results/banco_a100/`](../../results/banco_a100/RESUMEN.md)); los documentos de 1.0 las citan como réplica |
 | `graficas/`, `graficas.html` | Las gráficas (SVG y la página interactiva) |
 
 **Lo principal** (quinta corrida, A100 de 80 GB; "ASRN (cada 2)" es la forma por omisión):

@@ -10,9 +10,11 @@ estabilidad y la ablación están en el [reporte técnico](TECHNICAL_REPORT_es.m
 aparece aquí sale de [`history/docs/ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md) (informe de
 estabilidad y banco de pruebas, que abajo se cita como «informe §n»),
 [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md) (la corrida en A100 del 17 de octubre de 2026,
-PyTorch 2.14.1), [`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
-[`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) o de los informes de desarrollo de
-[`history/docs/`](../history/docs/), y se cita donde aparece.
+PyTorch 2.14.1), [`results/citas/RESUMEN.md`](../results/citas/RESUMEN.md),
+[`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
+[`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md), la corrida anterior en A100 de
+[`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) (citada solo como réplica) o de
+los informes de desarrollo de [`history/docs/`](../history/docs/), y se cita donde aparece.
 
 > Los nombres del código están en español. Glosario para quien lea también la versión en inglés: *pieza* = token,
 > *casillero* = bucket, *reloj* = clock, *racha* = repetition streak, *vistos* = seen flags, *puerta* = gate,
@@ -82,8 +84,8 @@ benchmarks/                   el banco de 1.0: asrn_colab.ipynb (el cuaderno de 
                               modelos_oficiales.py (rivales), rivales_lineales.py, builders/ (arman los cuadernos);
                               experimento_citas.py (experimento de citas acotadas con la capa estable, en CPU o GPU)
 results/                      banco_a100/ (corrida en A100 del 17 de octubre de 2026, PyTorch 2.14.1), banco_cpu/
-                              (costo exacto), citas/ (experimento de citas acotadas, CPU), citas_a100/ (lo mismo en
-                              la A100)
+                              (costo exacto, CPU), citas/ (experimento de citas acotadas, CPU), citas_a100/ (lo mismo
+                              en la A100)
 examples/train_100m/          kit de Colab listo para correr que entrena un modelo de 103.5 M de parámetros con
                               FineWeb (usa import asrn)
 docs/                         este documento, TECHNICAL_REPORT.md, RELEASE_NOTES.md (cada uno también en español,
@@ -505,8 +507,8 @@ cuándo parar. La ablación en la A100 ([reporte técnico](TECHNICAL_REPORT_es.m
   puerta, mientras que quitar solo las señales de Hawkes y de racha casi no cambia la pérdida de validación (3.703–3.706
   contra 3.707–3.708). Sin el reloj, la capa escribe como la completa (racha más larga 10, la misma pérdida): la tarea
   no tiene cambios de tema, así que el papel propio del reloj falta probarlo. La réplica en la A100
-  ([resultados](../results/citas_a100/RESUMEN.md), mismas variantes y semillas) coincide: la puerta da +0.64 a +0.75
-  con una racha de una pieza y −7.65 a −8.41 desde ℓ ≈ 12; la racha más larga es 10 con la capa completa y sin el
+  ([resultados](../results/citas_a100/RESUMEN.md), mismas variantes y semillas) coincide: la puerta da +0.6 a +0.7
+  con una racha de una pieza y −7.6 a −8.4 desde ℓ ≈ 12; la racha más larga es 10 con la capa completa y sin el
   reloj, contra 19, 39 y 21; la pérdida de validación, 3.703–3.705 contra 3.706–3.709 sin Hawkes ni racha.
 - **El grupo B de protecciones** está apagado por omisión y no tuvo costo ni efecto medible.
 
@@ -575,9 +577,9 @@ el [reporte técnico](TECHNICAL_REPORT_es.md) revisa cada componente.
   (WikiText-103, ~0.44 posiciones de entrenamiento por parámetro, lejos de converger); las configuraciones desde `1b`
   nunca se entrenaron.
 
-La escritura en tiempo O(1), las propuestas de kernel, un kernel Triton para la mezcla de tablas por logsumexp y la
-primera corrida de 100 M de parámetros con `examples/train_100m/` están en la
-[hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11).
+La escritura en tiempo O(1), las propuestas de kernel, más semillas para la mezcla de tablas por logsumexp (y un
+kernel Triton para ella solo si ayuda) y la primera corrida de 100 M de parámetros con `examples/train_100m/` están en
+la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11).
 
 ---
 

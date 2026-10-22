@@ -10,9 +10,11 @@ the [technical report](TECHNICAL_REPORT.md); every measured number quoted here c
 [`history/docs/ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md) (stability and benchmark report,
 cited below as “report §n”),
 [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md) (the A100 run of 17 October 2026, PyTorch 2.14.1),
+[`results/citas/RESUMEN.md`](../results/citas/RESUMEN.md),
 [`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
-[`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) or the development reports in
-[`history/docs/`](../history/docs/), and is cited where it appears.
+[`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md), the previous A100 run in
+[`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) (cited only as a replication) or
+the development reports in [`history/docs/`](../history/docs/), and is cited where it appears.
 
 > Code identifiers are in Spanish (the author's language). Each one is glossed the first time it appears:
 > *pieza* = token, *casillero* = bucket, *reloj* = clock, *racha* = repetition streak, *vistos* = seen flags,
@@ -495,7 +497,7 @@ copy and MQAR) reads accordingly:
   leaves the validation loss practically unchanged (3.703–3.706 against 3.707–3.708). Without the clock the layer writes
   like the full one (longest streak 10, same loss): the task has no topic shifts, so the clock's own role is still to be
   tested. The A100 replication ([results](../results/citas_a100/RESUMEN.md), same variants and seeds) agrees: gate
-  +0.64 to +0.75 at a streak of one token and −7.65 to −8.41 from ℓ ≈ 12 on; longest streak 10 with the full layer and
+  +0.6 to +0.7 at a streak of one token and −7.6 to −8.4 from ℓ ≈ 12 on; longest streak 10 with the full layer and
   without the clock, against 19, 39 and 21; validation loss 3.703–3.705 against 3.706–3.709 without Hawkes and streak.
 - **Protection group B** is off by default and showed no measurable cost or effect.
 
@@ -558,8 +560,9 @@ other next steps, are listed in the [release roadmap](RELEASE_NOTES.md#roadmap--
 - **Scale:** the largest models trained for quality in the 1.0 benchmark have ~45 M parameters (WikiText-103, ~0.44 training
   positions per parameter, far from convergence); configurations from `1b` up have never been trained.
 
-O(1)-time generation, the kernel proposals, a Triton kernel for logsumexp table mixing and the first 100 M-parameter
-run with `examples/train_100m/` are on the [release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11).
+O(1)-time generation, the kernel proposals, more seeds for logsumexp table mixing (and a Triton kernel for it only if
+it helps) and the first 100 M-parameter run with `examples/train_100m/` are on the
+[release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11).
 
 ---
 
