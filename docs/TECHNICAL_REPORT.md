@@ -43,8 +43,8 @@ faster than FlashAttention-2 attention and 2.5× faster than a Mamba-2 block run
 its parameters); a ~50M model trains at 163–172k tokens/s from 1k to 32k tokens uncompiled and 199–210k compiled by
 parts, 2.08× our Transformer++ at 32k (2.20× with both compiled). With 2.5–46M parameters and 3 seeds, ASRN copies at 4×
 the training length when it leaves the initial plateau (99.99% and 99.98%; the third seed stayed on it for all 2,000
-steps), keeps MQAR recall with 4× the pairs (99.75% vs 26.1% for Mamba-2 and 16.5% for RWKV-7, both unconverged and
-highly variable across runs) and reaches WikiText-103 perplexity 67.9 (RWKV-7 75.8, not significant; an earlier
+steps), keeps MQAR recall with 4× the pairs (99.75% vs 26.1% for Mamba-2 and 16.5% for RWKV-7, neither fully converged
+and both highly variable across runs) and reaches WikiText-103 perplexity 67.9 (RWKV-7 75.8, not significant; an earlier
 development run (run 5) with another protocol and a reimplemented RWKV-7 found RWKV-7 best, 47.87 vs 57.02; Mamba-2
 74.3, but ahead of ASRN when both use a learning rate of 10⁻³, one seed). The models are far from convergence, the
 corpus rewards copying, and ASRN has exact token matching built in, a bias aligned with copy and MQAR. ASRN is slower on
@@ -346,7 +346,7 @@ in exactly two windows (as current and as previous block), so every contribution
 slots are summed afterwards in a fixed order, which also makes the backward deterministic. Gradients of $\gamma$ and
 $w^{\mathrm{suf}}$ are written one row per program and summed afterwards.
 
-The measured effects of these choices (saved memory 43.8 → 20.1 KB per token, backward 6.4 → 0.99 ms, scan ~290 → ~6
+The measured effects of these choices (saved memory 43.8 → 20.1 KiB per token, backward 6.4 → 0.99 ms, scan ~290 → ~6
 launched operations, all with identical arithmetic up to rounding) are collected in Section 7.4.
 
 **By a count from the kernel code, the layer's kernels are memory-bound** (estimated, not profiled). With $d=512$, bf16,
@@ -355,7 +355,7 @@ per token and layer, the forward pass moves about 41 KB and the backward about 8
 measured marginal cost of the whole stable layer between 65,536 and 262,144 tokens is 251 ns per token [A100-Oct17],
 about four times that floor: the operations around the kernels (hashing, sorting, gathering previous tokens, dtype
 conversions) weigh more than the kernels, consistent with an earlier profile in which the Triton kernels took about
-2–3 ms of a layer [A100-dev]. Below 16k tokens the layer has a fixed floor of about 12 ms (12.1–12.5 ms) that does not
+2–3 ms of a layer [A100-dev]. Up to 16k tokens the layer has a fixed floor of about 12 ms (12.1–12.5 ms) that does not
 depend on the length [A100-Oct17]. It was not profiled in the benchmark, but it is most likely kernel-launch overhead:
 recording the step as a CUDA Graph earlier reduced one layer at 1,024 tokens from 11.4 to 1.6 ms (FlashAttention:
 1.5 ms) [A100-dev].
@@ -438,7 +438,7 @@ parallel prefix sum does not help: the limit is the significand of $B$, not the 
 measured this with $\beta=\mathrm{softplus}(\mathcal{N}(0,1))$ (mean 0.81), reporting the median relative error of
 $B_t-B_{t-1}$ over the last quarter of the sequence and the fraction of steps where the clock did not advance:
 
-| Length | 32-bit accumulator [CPU] | 64-bit sum rounded to 32 bits [CPU] | CUDA `cumsum` [A100-Oct17] | Clock stopped [CPU] | Clock stopped [A100] |
+| Length | 32-bit accumulator [CPU] | 64-bit sum rounded to 32 bits [CPU] | CUDA `cumsum` [A100-Oct17] | Clock stopped [CPU] | Clock stopped [A100-Oct17] |
 |---|---|---|---|---|---|
 | $2^{16}$ | 0.13% | 0.16% | — | 0% | — |
 | $2^{20}$ (1 M) | 2.0% | 2.5% | 2.2% | 0.01% | 0.03% |
@@ -819,7 +819,7 @@ inputs without gradient); saved bytes with `saved_tensors_hooks`, excluding weig
 
 ### 6.2 Exact cost per layer [CPU]
 
-| Layer ($d=512$) | MFLOP/token, $L$=1,024 | $L$=4,096 | $L$=16,384 | KB saved/token |
+| Layer ($d=512$) | MFLOP/token, $L$=1,024 | $L$=4,096 | $L$=16,384 | KiB saved/token |
 |---|---|---|---|---|
 | ASRN (v89), PyTorch path | 5.19 | 5.14 | 5.13 | 43.8 |
 | ASRN (stable), PyTorch path | 5.19 | 5.14 | 5.13 | 43.9 |
@@ -870,7 +870,7 @@ meaningful comparisons (RWKV-7 runs step by step in Python; the chunked SSD back
 | *Mamba-2 / stable* | *0.64* | *0.81* | *0.89* | *1.8* | *2.5* |
 | *RWKV-7 / stable* | *0.96* | *0.99* | *2.8* | *6.8* | *7.6* |
 
-| Peak memory (GB) | $L$=1,024 | 4,096 | 16,384 | 65,536 | 262,144 | KB/token |
+| Peak memory (GB) | $L$=1,024 | 4,096 | 16,384 | 65,536 | 262,144 | KiB/token |
 |---|---|---|---|---|---|---|
 | ASRN (v89) | 0.04 | 0.16 | 0.65 | 2.6 | 10.3 | 38 |
 | ASRN (stable) | 0.04 | 0.17 | 0.68 | 2.7 | 10.9 | 40 |
@@ -888,7 +888,7 @@ meaningful comparisons (RWKV-7 runs step by step in Python; the chunked SSD back
 - **RWKV-7 is the slowest layer at 16k and 65k tokens** (at 262,144 attention is slower: 1,486.0 vs 519.4 ms) and uses
   the most memory at every length: at 262,144 tokens it takes 7.6× ASRN's time with 1.9× its memory (measured as the
   first layer of a two-layer fla model).
-- **ASRN uses more memory than attention**: ~40 KB per token, 2.0× attention (20 KB) and 1.3× Mamba-2 (31 KB).
+- **ASRN uses more memory than attention**: ~40 KiB per token, 2.0× attention (20 KiB) and 1.3× Mamba-2 (31 KiB).
 
 ### 6.5 Training a ~50M model on the A100
 
@@ -915,7 +915,7 @@ meaningful comparisons (RWKV-7 runs step by step in Python; the chunked SSD back
   because with a large batch the fixed cost is shared by all tokens of the step; at 1,024 tokens the Transformer++ is 6%
   faster.
 - **Compiled.** Compilation by parts speeds ASRN up by 1.21–1.23× at every length and lowers its peak memory to 22.3 GB;
-  `torch.compile` speeds the Transformer++ up by 1.44× at 1,024 tokens and 1.16× at 32,768. With both compiled the
+  `torch.compile` speeds the Transformer++ up by 1.44× at 1,024 tokens and 1.15× at 32,768. With both compiled the
   crossover moves to ~5.4k tokens: the Transformer++ is 1.25× faster at 1,024 and ASRN 2.20× faster at 32,768. The first
   step at 1,024 tokens, compilation included, takes 47.0 s for ASRN and 26.2 s for the Transformer++. Mamba-2 and RWKV-7
   were not compiled, so the compiled rows are compared only with each other.
@@ -1123,8 +1123,8 @@ ASRN (stable layer, group A) with one component removed at a time, on copy and M
 ASRN in each task: $10^{-3}$ for copy and $3\cdot10^{-3}$ for MQAR (the previous run used $10^{-3}$ for both). The base
 row (`estable_A`) is the quality run of Section 6.7 itself. Removed components that start at a neutral value (clock,
 Hawkes and streak, suffix, confirmation) are frozen there, so these variants compute exactly the base function at step
-0, and all variants see the same batches in each seed: the design is paired (copy losses at step 200 agree to the fourth
-decimal across variants of a seed, except `mezcla_lse`). Variants: `sin_puerta` fixes the gate at 1;
+0, and all variants see the same batches in each seed: the design is paired (copy losses at step 200 differ by less than
+$10^{-4}$ across variants of a seed, except `mezcla_lse`). Variants: `sin_puerta` fixes the gate at 1;
 `puerta_sin_senales` keeps $\sigma(w_g^\top h+b)$ only; `sin_reloj` freezes $\beta=1,\alpha=1,\gamma=0$;
 `sin_hawkes_racha` freezes $u_n$, the streak increments and the rates; `sin_sufijo` freezes $w^{\mathrm{suf}}$;
 `sin_confirmacion` freezes $W_q$; `dos_tablas` uses 1 + 1 tables instead of 4 + 4; `solo_local` removes all ASRN layers;
@@ -1186,9 +1186,10 @@ runs, against 5 of 6 for the base). It does not learn MQAR, and it costs +62% pe
   itself failed on seed 1, one failed seed in a variant cannot be attributed to the removed component.** Across both
   runs (6 runs per variant) the base learned in 5, `sin_puerta`, `sin_reloj` and `sin_sufijo` in 4 each (Fisher, 4/6 vs
   5/6: $p=0.50$ one-sided, treating the runs as independent), and `puerta_sin_senales`, `sin_hawkes_racha` and
-  `sin_confirmacion` in 6. In this run 5 of the 24 runs of the 8 light variants (base included) stayed on the plateau, 4
-  of them with seed 1; at that rate the probability of at least one failure in 3 seeds is 0.50, and ~3.5 of the 7
-  non-base variants were expected to show one (4 did). Without clock or suffix the variant also computes the base
+  `sin_confirmacion` in 6. In this run 5 of the 24 runs of the 8 light variants (the base, `estable_AB` and the six
+  that remove one component, `sin_puerta` to `sin_confirmacion`) stayed on the plateau, 4 of them with seed 1; at that
+  rate the probability of at least one failure in 3 seeds is 0.50, and ~3.5 of the 7 non-base variants were expected to
+  show one (4 did). Without clock or suffix the variant also computes the base
   function at step 0: what changes is optimization within the budget, not capacity.
 - That fewer tables make learning harder: `dos_tablas` learned in 1 of 3 in both runs (2 of 6, against 5 of 6 for the
   base; Fisher $p=0.12$ one-sided on the pooled counts); suggestive, not conclusive.
@@ -1286,7 +1287,7 @@ Across all sampling conditions the full layer's longest streak per seed is 9–1
 off at $T=0.8$) and without the clock 9–10, against 14–24 without the Hawkes and streak signals, 15–39 with a gate
 without signals and 18–31 without a gate. Without Hawkes and streak the validation loss is 0.001–0.004 higher; with a
 gate without signals or no gate, 0.025–0.045 higher. The learned gate response has the same shape (first ASRN layer):
-+0.64 to +0.75 at $\rho\approx1.1$ and −7.65 to −8.41 from $\rho\approx12.3$ on.
++0.6 to +0.7 at $\rho\approx1.1$ and −7.6 to −8.4 from $\rho\approx12.3$ on.
 
 **Why a non-monotone response.** These mechanisms fix *state aliasing* (Section 2.8): without the streak, a 5-token and
 a 50-token quotation are the same state, and the gate can only apply one average continuation rate. The learned response
@@ -1323,7 +1324,7 @@ controlled open-ended generation (Section 7.2). MQAR figures are means at 2,048 
 | Per-table softmax + uniform average | Retrieval | Adopted baseline | `mezcla_lse` left the copy plateau earlier in the previous run (3/3), but learned copy in 1/3 seeds in this run, does not learn MQAR and costs +62% per run (PyTorch only) | Adopted; log-normalizer mixing (`mezcla_lse`) not adopted |
 | One ASRN layer every two blocks (`largo_cada=2`) | Model recipe | Same quality within seed variation and 13–18% faster [A100-dev, A100-run5] | Measured at ≤ 50M only | **Justified** at this scale |
 | Dense local convolution (vs fading memory) | Model recipe | Keeps copy generalization (100% / 100% / 99.2%) [A100-dev] | Fading memory gives −5.7% perplexity (one seed) | **Justified** for length generalization; a trade-off |
-| Triton kernels (bucket attention, scan) | Efficiency | 20.1 vs 43.8 KB/token; backward 6.4 → 0.99 ms; ~290 → ~6 scan ops | — | **Justified** |
+| Triton kernels (bucket attention, scan) | Efficiency | 20.1 vs 43.8 KiB/token; backward 6.4 → 0.99 ms; ~290 → ~6 scan ops | — | **Justified** |
 | Group A protections | Numerics | Measured failures closed (leak, drift, TF32, NaN) | Some members preventive; +7.5% time at 262k tokens, +4–5% memory | **Justified** (`mascara_exacta`, `reloj_64`, `beta_max`); preventive (`log_alfa_min`, `mejor_max`) |
 | Group B protections | Numerics | — | No measurable cost or effect | Off by default |
 | `RecorteDinamico` | Training | Unit test of grouping, thresholds and NaN handling | Not used in any benchmark; untested with FSDP | Optional; not exercised in the benchmarks |
@@ -1332,10 +1333,10 @@ controlled open-ended generation (Section 7.2). MQAR figures are means at 2,048 
 
 Only decisions backed by a measurement are listed; each was made against a measured alternative.
 
-- **Fused bucket-attention kernels with recomputation.** Saved activations fall from 43.8 to 20.1 KB per token per layer
-  [CPU]. In the development measurement that introduced them, the single-layer memory at 262,144 tokens fell from 15.0 GB
-  (PyTorch bucket attention with the Triton scan) to 7.0 GB (kernels with atomic additions), and the 50M model went from
-  61–92k to ~106k tokens/s depending on the sequence length [A100-dev].
+- **Fused bucket-attention kernels with recomputation.** Saved activations fall from 43.8 to 20.1 KiB per token per
+  layer [CPU]. In the development measurement that introduced them, the single-layer memory at 262,144 tokens fell from
+  15.0 GB (PyTorch bucket attention with the Triton scan) to 7.0 GB (kernels with atomic additions), and the 50M model
+  went from 61–92k to ~106k tokens/s depending on the sequence length [A100-dev].
 - **No atomic additions in the backward.** The backward kernel went from 6.4 to 0.99 ms at 16,384 tokens and the model
   from ~106k to ~146k tokens/s; it is also deterministic. The cost is memory: 12.0 GB instead of 7.0 GB per layer at
   262,144 tokens in that measurement, because each key's gradient is written to two slots [A100-dev].
@@ -1399,8 +1400,9 @@ The kernel proposals that address these limits, estimated from the code, are col
 - **Text quality against RWKV-7 is unresolved**: here ASRN 67.9 vs RWKV-7 75.8, not significant ($p=0.13$; RWKV-7 70.2
   to 82.8 across seeds); in run 5, with another protocol and a reimplemented RWKV-7, RWKV-7 was best (47.87 vs 57.02).
 - **Copy plateau escape.** Leaving the initial copy plateau within 2,000 steps at $10^{-3}$ is not guaranteed: the base
-  ASRN left it in 2 of 3 seeds in this run (5 of 6 across both A100 runs), and 5 of the 24 light ablation runs stayed on
-  it. This is optimization, not capacity: the learned runs copy at 4× with ≥ 99.98% (≥ 99.67% in the previous run), and
+  ASRN left it in 2 of 3 seeds in this run (5 of 6 across both A100 runs), and 5 of the 24 runs of the 8 light ablation
+  variants (Section 7.1) stayed on it. This is optimization, not capacity: the base's learned runs copy at 4× with
+  ≥ 99.98% (≥ 99.67% in the previous run), and
   seed 0 with $3\cdot10^{-3}$ left the plateau by step 400. 16× generalization of the learned light-variant runs ranges
   from 39.5% to 97.4% (4.9% for one `sin_sufijo` run); and at a learning rate of 3e-3 the core copy test left the
   plateau or not depending on the order of floating-point sums, which made it fail on the Colab machine (now trained at
@@ -1429,11 +1431,11 @@ about 18–20k tokens (uncompiled; the Mamba-2 unit is a whole block with 2.6× 
 causal-conv1d), with about twice attention's memory; (iii) ASRN retrieves exact content beyond its training length:
 copy at 4× in the seeds that leave the initial plateau (2 of 3 here, 3 of 3 in the previous run), where the
 Transformer++ (the only rival that learned copy at the training length) fell to chance; and MQAR with 4× the pairs and
-4× the length, where Mamba-2 and RWKV-7, both unconverged and variable across runs, fell to 26.1% and 16.5% (54.4% and
-30.0% in the previous run); both are tasks aligned with its built-in exact matching; and (iv) the stable layer of
-release 1.0 has no causal leak, no clock drift and a TF32-immune clock, at a small cost and with the same function as
-v89 in the normal regime. On text, ASRN led at this small budget, but against RWKV-7 the result is not significant and
-contradicts an earlier run.
+4× the length, where Mamba-2 and RWKV-7, neither fully converged and both variable across runs, fell to 26.1% and
+16.5% (54.4% and 30.0% in the previous run); both are tasks aligned with its built-in exact matching; and (iv) the
+stable layer of release 1.0 has no causal leak, no clock drift and a TF32-immune clock, at a small cost and with the
+same function as v89 in the normal regime. On text, ASRN led at this small budget, but against RWKV-7 the result is not
+significant and contradicts an earlier run.
 
 The ablation and the controlled generation experiment support a clear division of labour. The retrieval core is
 necessary and sufficient for exact retrieval on copy and MQAR, where the regulation mechanisms are non-intrusive: their

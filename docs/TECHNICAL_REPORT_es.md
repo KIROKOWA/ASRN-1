@@ -1467,24 +1467,30 @@ Las propuestas para el kernel que atacan estos límites, estimadas a partir del 
 - **Modelos de referencia.** El Transformer++ es nuestra implementación sin fusionar; Mamba-2 corrió sin
   `causal-conv1d` (las aceleraciones de ASRN frente a Mamba-2 son cotas superiores); la comparación de una capa sola
   mezcla unidades con distinto número de parámetros (el bloque de Mamba-2 tiene 2.6× los parámetros de la capa ASRN;
-  con modelos enteros, la razón de velocidad es 1.5×). No se compiló nada (PyTorch 2.11). No se hizo ninguna
-  comparación a igual cómputo.
-- **La calidad en texto frente a RWKV-7 no está resuelta**: aquí ASRN 67.8 contra RWKV-7 72.4, no significativo
-  ($p=0.15$); en la corrida 5, con otro protocolo y un RWKV-7 reimplementado, RWKV-7 fue el mejor (47.87 contra 57.02).
-- **Robustez del aprendizaje de la copia.** 3 de 24 corridas livianas de la ablación no salieron de la meseta en 2 000
-  pasos; la generalización con 16× va de 43% a 97% según la semilla; y con una tasa de aprendizaje de 3e-3 la prueba de
-  copia del núcleo salía o no de la meseta según el orden de las sumas en coma flotante, lo que la hacía fallar en la
-  máquina de Colab (ahora entrena con 6e-3; sección 6.8).
-- **Velocidad.** Más lenta que la atención y que Mamba-2 en capas solas por debajo de ~18–19k piezas; la generación es
-  la más lenta de las medidas (41 ms/pieza, muy probablemente limitada por los lanzamientos; no se perfiló) y $O(t)$ por
+  con modelos enteros, la razón de velocidad es 1.4–1.5×). La compilación se midió solo en el entrenamiento, para ASRN
+  (por partes) y el Transformer++; la capa sola, la generación y la calidad corrieron sin compilar, y Mamba-2 y RWKV-7
+  no se compilaron nunca. No se hizo ninguna comparación a igual cómputo.
+- **La calidad en texto frente a RWKV-7 no está resuelta**: aquí ASRN 67.9 contra RWKV-7 75.8, no significativo
+  ($p=0.13$; RWKV-7 de 70.2 a 82.8 según la semilla); en la corrida 5, con otro protocolo y un RWKV-7 reimplementado,
+  RWKV-7 fue el mejor (47.87 contra 57.02).
+- **Salida de la meseta de la copia.** Salir de la meseta inicial de la copia en 2 000 pasos con $10^{-3}$ no está
+  garantizado: la base de ASRN salió en 2 de 3 semillas en esta corrida (5 de 6 en las dos corridas en la A100), y 5 de
+  las 24 corridas livianas de la ablación se quedaron en ella. Es un problema de optimización, no de capacidad: las
+  corridas que aprendieron copian con 4× al menos al 99.98% (al menos al 99.67% en la corrida anterior), y la semilla 0
+  con $3\cdot10^{-3}$ salió de la meseta antes del paso 400. La generalización con 16× de las corridas aprendidas de las
+  variantes livianas va de 39.5% a 97.4% (4.9% en una corrida de `sin_sufijo`); y con una tasa de aprendizaje de 3e-3
+  la prueba de copia del núcleo salía o no de la meseta según el orden de las sumas en coma flotante, lo que la hacía
+  fallar en la máquina de Colab (ahora entrena con 6e-3; sección 6.8).
+- **Velocidad.** Más lenta que la atención y que Mamba-2 en capas solas por debajo de ~18–20k piezas; la generación es
+  la más lenta de las medidas (43 ms/pieza, muy probablemente limitada por los lanzamientos; no se perfiló) y $O(t)$ por
   pieza (el diseño $O(1)$ está en la sección 10); la memoria por capa es cerca del doble de la de la atención.
 - **Mecanismos de regulación.** En copia y MQAR, donde todas las posiciones evaluadas piden copiar, la puerta, sus
   señales, el reloj y las señales de Hawkes y de racha no son intrusivos, pero no tienen ocasión de actuar. El papel
   activo de la puerta y de las señales de Hawkes y de racha se valida en un solo experimento sintético controlado (tres
-  semillas, $d=64$); el reloj no tuvo un efecto medible ahí, y su papel previsto (los cambios de tema) no está probado.
-  Su ablación a gran escala en corpus naturales con distractores y cambios de tema está planeada para v1.1. El sufijo,
-  la confirmación y el número de tablas son refinamientos de la recuperación cuya contribución individual no se puede
-  separar en estas tareas saturadas.
+  semillas, $d=64$, en CPU y replicado en la A100); el reloj no tuvo un efecto medible ahí, y su papel previsto (los
+  cambios de tema) no está probado. Su ablación a gran escala en corpus naturales con distractores y cambios de tema
+  está planeada para v1.1. El sufijo, la confirmación y el número de tablas son refinamientos de la recuperación cuya
+  contribución individual no se puede separar en estas tareas saturadas.
 - **Huecos de ingeniería.** `log_alfa_min` y `mejor_max` no tienen pruebas dedicadas; `RecorteDinamico` no se ha
   probado con FSDP; `torch.compile` necesita PyTorch ≥ 2.14 para este modelo.
 
@@ -1493,57 +1499,60 @@ Las propuestas para el kernel que atacan estos límites, estimadas a partir del 
 ASRN elimina la dependencia del trabajo de entrenamiento por pieza respecto del largo del contexto para un trabajo
 específico —encontrar dónde apareció antes el contexto actual y reutilizar lo que vino después—, manteniendo exacto ese
 acceso. A la escala probada, las mediciones sostienen cuatro afirmaciones: (i) un modelo ASRN de ~50M entrena a una
-velocidad independiente del largo de la secuencia, por delante de nuestro Transformer++ desde unas 2.3k piezas y de un
-Mamba-2 sin fusionar por 1.5×; (ii) una capa ASRN sola es la más rápida de las unidades medidas más allá de unas
-18–19k piezas (sin compilar; la unidad de Mamba-2 es un bloque entero con 2.6× los parámetros y corrió sin
-causal-conv1d), con cerca del doble de la memoria de la atención; (iii) ASRN recupera contenido exacto más allá de su
-largo de entrenamiento: copia con 4×, donde el Transformer++ (el único rival que aprendió la copia en el largo de
-entrenamiento) cayó al azar; y MQAR con 4× los pares y 4× el largo, donde Mamba-2 (sin converger) y RWKV-7 cayeron a
-54.4% y 30.0%; ambas son tareas alineadas con su coincidencia exacta incorporada; y (iv) la capa estable de la versión
-1.0 no tiene fuga causal ni deriva del reloj, y su reloj es inmune a TF32, a un costo chico y con la misma función que
-v89 en el régimen normal. En texto, ASRN quedó por delante con este presupuesto chico, pero frente a RWKV-7 el resultado
-no es significativo y contradice una corrida anterior.
+velocidad casi independiente del largo de la secuencia (−5.3% de 1k a 32k piezas), por delante de nuestro
+Transformer++ desde unas 2.4k piezas sin compilar y 5.4k con ambos compilados, y de un Mamba-2 sin fusionar por
+1.4–1.5×; (ii) una capa ASRN sola es la más rápida de las unidades medidas más allá de unas 18–20k piezas (sin
+compilar; la unidad de Mamba-2 es un bloque entero con 2.6× los parámetros y corrió sin causal-conv1d), con cerca del
+doble de la memoria de la atención; (iii) ASRN recupera contenido exacto más allá de su largo de entrenamiento: copia
+con 4× en las semillas que salen de la meseta inicial (2 de 3 aquí, 3 de 3 en la corrida anterior), donde el
+Transformer++ (el único rival que aprendió la copia en el largo de entrenamiento) cayó al azar; y MQAR con 4× los pares
+y 4× el largo, donde Mamba-2 y RWKV-7, ambos sin converger y variables entre corridas, cayeron a 26.1% y 16.5% (54.4% y
+30.0% en la corrida anterior); ambas son tareas alineadas con su coincidencia exacta incorporada; y (iv) la capa estable
+de la versión 1.0 no tiene fuga causal ni deriva del reloj, y su reloj es inmune a TF32, a un costo chico y con la misma
+función que v89 en el régimen normal. En texto, ASRN quedó por delante con este presupuesto chico, pero frente a RWKV-7
+el resultado no es significativo y contradice una corrida anterior.
 
 La ablación y el experimento controlado de generación sostienen una división clara del trabajo. El núcleo de
 recuperación es necesario y suficiente para la recuperación exacta en copia y MQAR, donde los mecanismos de regulación
 no son intrusivos: su presencia no degrada la exactitud y quitarlos la deja, en las corridas que aprendieron, dentro de
 la variación entre semillas. En la generación abierta controlada, la puerta y las señales de Hawkes y de racha aprenden
 sin supervisión explícita a frenar el aliasing de estado: la racha de repetición escrita más larga se queda en 10
-piezas, como en el texto real, contra 21–27 sin ellas, con prácticamente la misma pérdida de validación. Con la versión
-1.0, un modelo de ~50M parámetros entrena a 170–173k piezas/s planas en una sola A100; la versión incluye un kit listo
-para correr para escalar más allá de 100M parámetros (`examples/train_100m/`) y admite el reparto con FSDP2. La ablación
-a gran escala de los mecanismos de regulación y los demás pasos siguientes están en la sección 10.
+piezas, como en el texto real, contra 21–27 sin ellas (19–39 en la replicación en la A100), con prácticamente la misma
+pérdida de validación. Con la versión 1.0, un modelo de ~50M parámetros entrena a 163–172k piezas/s sin compilar y a
+199–210k compilado por partes en una sola A100; la versión incluye un kit listo para correr para escalar más allá de
+100M parámetros (`examples/train_100m/`) y admite el reparto con FSDP2. La ablación a gran escala de los mecanismos de
+regulación y los demás pasos siguientes están en la sección 10.
 
 Los resultados esperados de abajo son **predicciones**, cada una con el experimento que la confirmaría o la refutaría.
 
 | # | Predicción | Experimento | Se confirma si | Se refuta si |
 |---|---|---|---|---|
 | 1 | Compilar (PyTorch ≥ 2.14) o CUDA Graphs quitan la mayor parte del piso de ~12 ms de una capa sola y llevan el cruce de una capa sola con FlashAttention-2 muy por debajo de ~18k piezas | Volver a correr la sección de una capa sola compilada y con grafos | El piso se acerca a los 1.6 ms medidos antes con CUDA Graphs con 1 024 piezas | El piso persiste |
-| 2 | La ventaja de 1.5× de ASRN sobre Mamba-2 en el entrenamiento se achica cuando Mamba-2 usa `causal-conv1d` | Volver a correr la sección de velocidad de 50M con el camino fusionado | Razón menor que 1.5 | Razón sin cambios |
+| 2 | La ventaja de 1.4–1.5× de ASRN sobre Mamba-2 en el entrenamiento se achica cuando Mamba-2 usa `causal-conv1d` | Volver a correr la sección de velocidad de 50M con el camino fusionado | Razón menor que 1.4 | Razón sin cambios |
 | 3 | La velocidad de entrenamiento independiente del largo se mantiene con ~100M parámetros | Correr `examples/train_100m/` y medir el tiempo de 1k–32k piezas por secuencia con piezas por paso fijas | Velocidad plana dentro de unos pocos puntos porcentuales | La velocidad cae con el largo |
 | 4 | Parte de la ventaja en WikiText-103 viene de la repetición del corpus y de la coincidencia exacta incorporada | El mismo protocolo en un corpus con menos repetición (p. ej., FineWeb), con la grilla de tasas ampliada a $3\cdot10^{-4}$, $6\cdot10^{-4}$ y $6\cdot10^{-3}$ | La diferencia con Mamba-2 y RWKV-7 se achica | La diferencia persiste o crece |
 | 5 | El orden ASRN contra RWKV-7 en texto depende del protocolo y del presupuesto | Un protocolo idéntico para ambos, más tasas de aprendizaje, ≥ 5 semillas, más datos | Un orden estable entre semillas con $p<0.05$ | El orden se invierte según el montaje |
 | 6 | La puerta, Hawkes y la racha importan a escala en texto natural, donde a veces hay que suprimir o detener la copia | Ablación a gran escala en corpus con distractores y cambios de tema, y una ablación corta en WikiText de las variantes de la puerta, ≥ 5 semillas | Quitarlos cambia de forma medible la estadística de los largos de cita o la perplejidad | Sin diferencia: simplificar la puerta |
 | 7 | El reloj importa cuando el texto cambia de tema | Una tarea con cambios de tema donde haya que olvidar coincidencias viejas; `sin_reloj` contra la base | `sin_reloj` es peor de forma medible | Sin diferencia |
 | 8 | El reloj de 64 bits hace falta para contextos de millones de piezas | Evaluar modelos entrenados con $\gamma\neq0$ con 1M–16M piezas, v89 contra la capa estable | La salida de v89 se degrada con el largo; la de la estable no | Sin degradación medible |
-| 9 | Un kernel fusionado para la mezcla de tablas por log-normalizador conserva su aprendizaje más rápido de la copia con un costo cercano al de la base | Implementarlo en Triton; copia, MQAR (corregido) y WikiText | Salida más temprana de la meseta con < 10% de tiempo extra, sin pérdida de calidad | Costo extra o pérdida de calidad |
+| 9 | La mezcla de tablas por log-normalizador acelera la salida de la meseta de la copia (visto en una corrida en la A100, no en la otra) | ≥ 10 semillas en copia, y después un kernel Triton fusionado; copia, MQAR y WikiText | Salida más temprana de la meseta en la mayoría de las semillas, con < 10% de tiempo extra con el kernel, sin pérdida de calidad | Sin ganancia consistente, o MQAR sigue sin aprenderse |
 | 10 | La generación con búferes circulares hace que el tiempo por pieza no dependa del contexto | Implementar el diseño de la sección 10; medir ms/pieza de 1k a 1M en CPU y GPU | Curva plana en CPU; ganancia en GPU después de reducir los lanzamientos | El costo sigue creciendo con el contexto |
 | 11 | La tasa de fallas en la meseta de la copia es un efecto del presupuesto | Ablación con $3\cdot10^{-3}$, más pasos y más semillas | La tasa de fallas baja (con 0 fallas en $n$ semillas la cota es ~$3/n$) | Las fallas persisten |
 
 ## 10. Hoja de ruta / Trabajo futuro (v1.1+)
 
-La versión 1.0 entrega un modelo ASRN de ~50M parámetros que entrena a 170–173k piezas/s planas de 1 024 a 32 768
-piezas por secuencia en una sola A100 (−1.7%), mientras nuestro Transformer++ pasa de 182 654 a 78 378 piezas/s (ASRN
-2.17× más rápido con 32k). Para escalar más allá de 100M parámetros, la versión incluye `examples/train_100m/`, un kit
-listo para correr (script y cuaderno de Colab) para un modelo de 103.5M parámetros sobre FineWeb, y el reparto con FSDP2
-(`repartir_fsdp`), cubierto por una prueba de FSDP con 2 procesos en CPU en `tests/test_nucleo.py` y una verificación
-de NCCL en 1 proceso en la A100. Los puntos de abajo amplían la versión 1.0; las predicciones de la sección 9 dicen qué
-se espera que muestre cada uno.
+La versión 1.0 entrega un modelo ASRN de ~50M parámetros que entrena a 163–172k piezas/s de 1 024 a 32 768 piezas por
+secuencia en una sola A100 (−5.3%; 199–210k compilado por partes), mientras nuestro Transformer++ pasa de 182 116 a
+78 400 piezas/s (ASRN 2.08× más rápido con 32k; 2.20× con ambos compilados). Para escalar más allá de 100M parámetros,
+la versión incluye `examples/train_100m/`, un kit listo para correr (script y cuaderno de Colab) para un modelo de
+103.5M parámetros sobre FineWeb, y el reparto con FSDP2 (`repartir_fsdp`), cubierto por una prueba de FSDP con 2
+procesos en CPU en `tests/test_nucleo.py` y una verificación de NCCL en 1 proceso en la A100. Los puntos de abajo
+amplían la versión 1.0; las predicciones de la sección 9 dicen qué se espera que muestre cada uno.
 
-- **Kernel Triton para la mezcla de tablas por log-normalizador (`mezcla_lse`).** En su forma solo en PyTorch, esta
-  variante sale de la meseta de la copia 600–800 pasos antes que la base, pero es 3× más lenta por corrida y no
-  generaliza mejor (sección 7.1). Un kernel fusionado mostraría si el aprendizaje más rápido se mantiene con un costo
-  cercano al de la base (predicción 9).
+- **Mezcla de tablas por log-normalizador (`mezcla_lse`).** Su aprendizaje más rápido de la copia en la corrida
+  anterior no se replicó (en esta corrida aprendió la copia 1 de 3 semillas), no aprende MQAR con la implementación
+  corregida y cuesta +62% por corrida en PyTorch (sección 7.1). Un kernel Triton fusionado solo vale la pena si más
+  semillas muestran una ganancia consistente (predicción 9).
 - **Generación en tiempo $O(1)$.** Por tabla, un búfer circular por casillero con sus últimas $C$ posiciones
   ($T\times2^{14}\times C$ int32 = 16 MB por capa), y por grupo de $n$ piezas un mapa hash clave → ($\lambda$, $B$,
   $\alpha$ de la última aparición), actualizado como
@@ -1554,11 +1563,13 @@ se espera que muestre cada uno.
   al., 2024]), incluido el barrido de largos de la predicción 3.
 - **Ablación a gran escala de los mecanismos de regulación** (la puerta y sus señales, el reloj, Hawkes y la racha) en
   corpus con distractores y cambios de tema, con ≥ 5 semillas (predicciones 6 y 7).
-- **Grillas de tasas más amplias y nuevas corridas.** $3\cdot10^{-4}$ y $6\cdot10^{-4}$ para el Transformer++ y
-  $6\cdot10^{-3}$ para ASRN y Mamba-2 (predicción 4); `mezcla_lse` en MQAR con la variante corregida; el tiempo y la
-  memoria del prefijo del Transformer++ con el envoltorio corregido.
-- **Corridas compiladas y modelos de referencia fusionados.** `torch.compile` (PyTorch ≥ 2.14) o CUDA Graphs para
-  todos los modelos (predicción 1), y Mamba-2 con `causal-conv1d` (predicción 2).
+- **Grillas de tasas más amplias y más pasos.** $3\cdot10^{-4}$ y $6\cdot10^{-4}$ para el Transformer++ y
+  $6\cdot10^{-3}$ para ASRN y Mamba-2 (predicción 4); más pasos y semillas para la meseta de la copia (predicción 11).
+  La nueva corrida de `mezcla_lse` en MQAR y la nueva medición del prefijo del Transformer++ con el envoltorio
+  corregido ya están hechas (secciones 7.1 y 6.6).
+- **Corridas compiladas y modelos de referencia fusionados.** El entrenamiento ya se mide compilado para ASRN (por
+  partes) y el Transformer++ (sección 6.5); falta: la capa sola y la generación compiladas o con CUDA Graphs
+  (predicción 1), Mamba-2 y RWKV-7 compilados, y Mamba-2 con `causal-conv1d` (predicción 2).
 - **Propuestas para el kernel** (estimadas a partir del código, no medidas): una ventana deslizante persistente que lea
   cada llave una sola vez (−34% de los bytes del kernel); compartir entre capas el orden de los grupos de $n$ piezas; un
   radix sort de 14 bits con índices int32 (~3× menos bytes en los 8 ordenamientos por capa); un escaneo fusionado
@@ -1570,9 +1581,11 @@ se espera que muestre cada uno.
 **Entorno.** Python ≥ 3.11, PyTorch ≥ 2.9 y NumPy (`pip install .`, o `pip install -r requirements.txt`);
 `torch.compile` de este modelo necesita PyTorch ≥ 2.14. Los bancos contra los rivales originales usan el extra
 `[bench]` (`flash-linear-attention`, `datasets`, `tiktoken`, `einops`, `matplotlib`) y `mamba_ssm`, que se instala
-aparte. Entornos medidos: CPU con 4 hilos y PyTorch 2.14.1; A100-SXM4-80GB con PyTorch 2.11.0+cu130, CUDA 13.0, Python
-3.13.15, `mamba_ssm` 2.3.2.post1, fla 0.5.2. La ejecución del 11 de octubre corrió el código con huella sha256
-`176cfe250773`; la del 9 de octubre corrió desde un ZIP sin huella.
+aparte. Entornos medidos: CPU con 4 hilos y PyTorch 2.14.1; A100-SXM4-80GB con PyTorch 2.14.1+cu130, CUDA 13.0, Python
+3.13.15, `mamba_ssm` 2.3.2.post1 (conv1d de PyTorch, sin `causal-conv1d`), fla 0.5.2, huella del código sha256
+`5164e1f32513` (el código del repositorio en el commit f88d2e2). La corrida anterior en la A100 (PyTorch 2.11.0+cu130;
+la ejecución del 11 de octubre con huella `176cfe250773`, la del 9 de octubre desde un ZIP sin huella) se guarda en
+`history/results/banco_a100_pt211/`.
 
 ```bash
 pip install .
@@ -1588,18 +1601,20 @@ python benchmarks/experimento_citas.py --semillas 0 1 2           # experimento 
 python benchmarks/experimento_citas.py --resumir                  # results/citas/resultados.json y RESUMEN.md
 ```
 
-El banco de la A100 es `benchmarks/asrn_colab.ipynb` (Colab, PyTorch 2.14; también corre todas las pruebas y el experimento
-de citas, guarda cada sección en Drive y retoma después de una desconexión). Los resultados de `results/banco_a100/` salieron
-del cuaderno de entonces, `banco_a100.ipynb`, con PyTorch 2.11.
+El banco de la A100 es `benchmarks/asrn_colab.ipynb` (Colab, PyTorch 2.14; también corre todas las pruebas y el
+experimento de citas, guarda cada sección en Drive y retoma después de una desconexión). La corrida del 17 de octubre de
+2026 (iniciada a las 02:12 UTC) produjo `results/banco_a100/` y `results/citas_a100/` en una sola ejecución, con 284
+minutos de secciones. La corrida anterior salió del cuaderno de entonces, `banco_a100.ipynb`, con PyTorch 2.11.
 
 | Fuente | Contenido |
 |---|---|
 | `asrn/nucleo.py`, `asrn/estable.py`, `asrn/__init__.py` | Capa del núcleo, kernels, modelo, entrenamiento, generación; capa estable y protecciones; API pública |
-| `results/banco_a100/resultados.json`, `RESUMEN.md`, `*.png` | Todos los números de la A100 del 9 y del 11 de octubre, por corrida y por semilla, con los entornos |
+| `results/banco_a100/resultados.json`, `RESUMEN.md`, `*.png` | Todos los números de la A100 de la corrida del 17 de octubre, por corrida y por semilla, con su entorno |
+| `results/citas/`, `results/citas_a100/` | Experimento de citas acotadas en CPU y en la A100 (por semilla y resumen) |
 | `results/banco_cpu/resultados.json`, `RESUMEN.md` | Costo exacto, latencia en CPU, generación en CPU, copia en CPU |
 | `history/docs/ESTABILIDAD_Y_BANCO.md` | Revisión de estabilidad y análisis del banco (en español; las rutas son las de antes de 1.0) |
 | `history/docs/ASRN_v89_Whitepaper.md`, `RENDIMIENTO.md` | Historia de v86–v89, experimento sintético de citas, ingeniería de velocidad |
-| `history/results/` | Corridas de desarrollo 1–5, variantes del bloque local, velocidad compilada |
+| `history/results/` | Corridas de desarrollo 1–5, variantes del bloque local, velocidad compilada; la corrida anterior en la A100 (`banco_a100_pt211/`) |
 | `examples/train_100m/` | Kit listo para correr (script y cuaderno de Colab) para un modelo de 103.5M parámetros sobre FineWeb |
 | `paper/` | Preprint en LaTeX (inglés y español) y bibliografía |
 
