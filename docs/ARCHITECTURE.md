@@ -446,7 +446,7 @@ d = 512 is used where a size is quoted. "Report" = [`ESTABILIDAD_Y_BANCO.md`](..
 | Clock and confirmation | `asrn/estable.py` | `_contexto`, `_ProyeccionIEEE`, `_kappas` | h → Qc, Kc (B, L, 16); β (B, L) fp64; log α (B, L) | one clock per layer; neutral start β = 1, α = 1, γ = 0 |
 | Learned hash and values | `asrn/nucleo.py` | `_phi_y_valores`, `_ids` | E → φ (B, L, 112), V (B, L, d), ids (B, L, 8) int32 | bucket = signs of φ: no gradient through the bucket choice; values are W_v E shifted one position |
 | Bucket attention, PyTorch | `asrn/estable.py` | `_acumular`, `_softmax_valido`, `_TiempoRelativo` | windows (W, C, 2C), W = B·T·R − 1, R = ⌈L/C⌉ + 1 | reference and fallback: CPU, or shapes the kernel does not take (C not a power of two ≥ 16, P or c_f below 16) |
-| Bucket attention, Triton | `asrn/nucleo.py` | `_CasillerosTriton`, `_casilleros_ida`, `_casilleros_vuelta`, `_cas_puntajes`, `_cas_softmax` | grid (B·T, ⌈L/C⌉); out (B·T, L, d) → summed (B, L, d); signals (B·T, L, 3) | `ESTABLE` constexpr; saves only its inputs: 20.2 KB per token vs 43.9 KB for the PyTorch path (fp32, report §5.2) |
+| Bucket attention, Triton | `asrn/nucleo.py` | `_CasillerosTriton`, `_casilleros_ida`, `_casilleros_vuelta`, `_cas_puntajes`, `_cas_softmax` | grid (B·T, ⌈L/C⌉); out (B·T, L, d) → summed (B, L, d); signals (B·T, L, 3) | `ESTABLE` constexpr; saves only its inputs: 20.2 KiB per token vs 43.9 KiB for the PyTorch path (fp32, report §5.2) |
 | Repetition memory | `asrn/estable.py`, keys in `asrn/nucleo.py` | `_repeticion`, `_claves_vistos`, `_ordenar_claves` | sig (B, L) → seen, Hawkes (B, L, 4), streak (B, L) | fp64 keys, collision ~10⁻¹⁶ per pair; the key sort depends only on tokens but is repeated in every layer |
 | Associative scan | `asrn/nucleo.py` | `escaneo`, `_Escaneo`, `_escaneo_kernel`, `_escaneo_ida` | a, b (…, N) → S (…, N) | S_i = a_i S_{i−1} + b_i with a ∈ [0, 1]: products shrink, stable in fp32 and bf16 |
 | Gate | `asrn/estable.py`, `asrn/nucleo.py` | `_combinar`, `_respuesta_racha` | h, signals → g (B, L, 1) → h' | logit in fp32; streak response on 16 nodes up to 256, constant past the last node |
@@ -499,7 +499,8 @@ copy and MQAR) reads accordingly:
   tested. The A100 replication ([results](../results/citas_a100/RESUMEN.md), same variants and seeds) agrees: gate
   +0.6 to +0.7 at a streak of one token and −7.6 to −8.4 from ℓ ≈ 12 on; longest streak 10 with the full layer and
   without the clock, against 19, 39 and 21; validation loss 3.703–3.705 against 3.706–3.709 without Hawkes and streak.
-- **Protection group B** is off by default and showed no measurable cost or effect.
+- **Protection group B** is off by default and showed no cost or effect beyond seed variation (copy learned in 2 of 3
+  seeds, as in the base; MQAR 99.29% with 4× the pairs; run time −3% on copy and +5% on MQAR).
 
 The large-scale ablation of the regulation mechanisms on natural corpora with distractors and topic shifts, and the
 other next steps, are listed in the [release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11); the
@@ -569,7 +570,8 @@ it helps) and the first 100 M-parameter run with `examples/train_100m/` are on t
 ## 7. Sources
 
 - [`history/docs/ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md) — kernel analysis, protections,
-  benchmark and ablation (paths inside it use the pre-1.0 layout; see [`history/README.md`](../history/README.md)).
+  the CPU benchmark, and the benchmark and ablation of the previous A100 run (paths inside it use the pre-1.0 layout;
+  see [`history/README.md`](../history/README.md)).
 - [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
   [`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
   [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) and their `resultados.json`; the previous A100 run

@@ -55,7 +55,7 @@ requires copying, the retrieval core is sufficient on its own and the regulation
 ASRN reaches 99.99% / 99.98% at 4× in the seeds that learned copy and 99.75% on MQAR, removing them one at a time leaves
 the accuracy of the runs that learned within seed variation (lowest learned copy run at 4×: 99.89% among the base and
 the regulation variants; the base itself stayed on the initial copy plateau with one seed, as did the variants without
-the gate and without the clock, so one failed seed cannot be attributed to a removed mechanism; MQAR means 99.50–99.95%
+the gate and without the clock, so one failed seed cannot be attributed to a removed mechanism; MQAR means 99.29–99.95%
 with 4× the pairs, against 99.75% for the base), and removing the ASRN layer drops both tasks to chance. The active role
 of the gate and of the Hawkes and streak signals is validated in a controlled synthetic bounded-quotation experiment
 with the 1.0 layer (3 seeds, on CPU and replicated on the A100): without explicit supervision the gate learns to brake
@@ -1172,11 +1172,12 @@ learn MQAR (final loss 8.06–8.28, near $\ln 4096=8.32$). It is not part of rel
    conclusive by construction rather than by statistics.
 
 **What did not replicate: log-normalizer mixing.** In the previous run all three `mezcla_lse` seeds left the copy
-plateau by step 400, 600–800 steps before the base and the first three places of 30 runs, which suggested that mixing
-tables by log-normalizer accelerates learning the copy. With the same seeds and protocol, only seed 0 learned here (loss
-< 1 from step 600; 99.52% at 1×, 92.67% at 4×), and seeds 1 and 2 stayed on the plateau (4 of 6 runs learned across both
-runs, against 5 of 6 for the base). It does not learn MQAR, and it costs +62% per copy run and +61% per MQAR run
-(PyTorch only). The faster copy learning is therefore not a robust effect; log-normalizer mixing stays outside 1.0.
+plateau by step 400, 600–800 steps before the base, taking the first three places of 30 runs, which suggested that
+mixing tables by log-normalizer accelerates learning the copy. With the same seeds and protocol (but the corrected
+variant and PyTorch 2.14), only seed 0 learned here (loss < 1 from step 600; 99.52% at 1×, 92.67% at 4×), and seeds 1
+and 2 stayed on the plateau (4 of 6 runs learned across both runs, against 5 of 6 for the base). It does not learn
+MQAR, and it costs +62% per copy run and +61% per MQAR run (PyTorch only). The faster copy learning is therefore not a
+robust effect; log-normalizer mixing stays outside 1.0.
 
 **What three seeds cannot establish.**
 
@@ -1214,16 +1215,17 @@ learned: among the copy runs that left the plateau, the lowest at 4× is 99.89% 
 seed each of the base, `estable_AB`, `sin_puerta` and `sin_reloj` (as well as one of `sin_sufijo` and two each of
 `dos_tablas` and `mezcla_lse`) stayed on the plateau, which cannot be attributed to the removed component (see above).
 The MQAR means at 2,048 tokens are 99.75% for the base, 99.94% without the gate (`sin_puerta`), 99.50% with the gate
-but without its signals (`puerta_sin_senales`), 99.95% without the clock (`sin_reloj`) and 99.53% without Hawkes and
-streak (`sin_hawkes_racha`); without the retrieval refinements they are 99.69% (`sin_sufijo`) and 99.88%
-(`sin_confirmacion`). Only `solo_local`, without any ASRN layer, fails both tasks (chance level in 3/3 seeds), and
-`mezcla_lse` fails MQAR. This is the outcome the design predicts: the gate (with Hawkes, streak and seen flags) decides
-when *not* to copy and when to stop a quotation that has run too long, and the clock lets stale matches fade at a change
-of topic — situations these tasks do not contain. The active role of these mechanisms is measured in controlled
-open-ended generation (Section 7.2), and their large-scale ablation on natural corpora with distractors and topic shifts
-is planned for v1.1 (Section 10). Their cost was measured: without the gate a copy run takes 17% less time, without its
-signals 15% less, without Hawkes and streak 8% less and without the clock 6% less (against the base's 77.9 s; on MQAR
-−11%, −9%, −3% and +3% against 86.6 s). Group B has no measurable cost or effect.
+but without its signals (`puerta_sin_senales`), 99.95% without the clock (`sin_reloj`), 99.53% without Hawkes and
+streak (`sin_hawkes_racha`) and 99.29% with group B added (`estable_AB`); without the retrieval refinements they are
+99.69% (`sin_sufijo`) and 99.88% (`sin_confirmacion`). Only `solo_local`, without any ASRN layer, fails both tasks
+(chance level in 3/3 seeds), and `mezcla_lse` fails MQAR. This is the outcome the design predicts: the gate (with
+Hawkes, streak and seen flags) decides when *not* to copy and when to stop a quotation that has run too long, and the
+clock lets stale matches fade at a change of topic — situations these tasks do not contain. The active role of these
+mechanisms is measured in controlled open-ended generation (Section 7.2), and their large-scale ablation on natural
+corpora with distractors and topic shifts is planned for v1.1 (Section 10). Their cost was measured: without the gate a
+copy run takes 17% less time, without its signals 15% less, without Hawkes and streak 8% less and without the clock 6%
+less (against the base's 77.9 s; on MQAR −11%, −9%, −3% and +3% against 86.6 s). Group B has no measurable cost or
+effect.
 
 ### 7.2 Validation in controlled open-ended generation: the bounded-quotation experiment
 
@@ -1287,7 +1289,7 @@ Across all sampling conditions the full layer's longest streak per seed is 9–1
 off at $T=0.8$) and without the clock 9–10, against 14–24 without the Hawkes and streak signals, 15–39 with a gate
 without signals and 18–31 without a gate. Without Hawkes and streak the validation loss is 0.001–0.004 higher; with a
 gate without signals or no gate, 0.025–0.045 higher. The learned gate response has the same shape (first ASRN layer):
-+0.6 to +0.7 at $\rho\approx1.1$ and −7.6 to −8.4 from $\rho\approx12.3$ on.
++0.64 to +0.75 at $\rho\approx1.1$ and −7.65 to −8.41 from $\rho\approx12.3$ on.
 
 **Why a non-monotone response.** These mechanisms fix *state aliasing* (Section 2.8): without the streak, a 5-token and
 a 50-token quotation are the same state, and the gate can only apply one average continuation rate. The learned response

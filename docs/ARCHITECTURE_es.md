@@ -455,7 +455,7 @@ Donde se da un tamaño, es con d = 512. "Informe" = [`ESTABILIDAD_Y_BANCO.md`](.
 | Reloj y confirmación | `asrn/estable.py` | `_contexto`, `_ProyeccionIEEE`, `_kappas` | h → Qc, Kc (B, L, 16); β (B, L) fp64; log α (B, L) | un reloj por capa; arranque neutro β = 1, α = 1, γ = 0 |
 | Hash aprendido y valores | `asrn/nucleo.py` | `_phi_y_valores`, `_ids` | E → φ (B, L, 112), V (B, L, d), casilleros (B, L, 8) int32 | casillero = signos de φ: la elección del casillero no tiene gradiente; los valores son W_v E corrido una posición |
 | Atención por casilleros, PyTorch | `asrn/estable.py` | `_acumular`, `_softmax_valido`, `_TiempoRelativo` | ventanas (W, C, 2C), W = B·T·R − 1, R = ⌈L/C⌉ + 1 | referencia y respaldo: CPU, o formas que el kernel no acepta (C que no es potencia de dos ≥ 16, P o c_f menores que 16) |
-| Atención por casilleros, Triton | `asrn/nucleo.py` | `_CasillerosTriton`, `_casilleros_ida`, `_casilleros_vuelta`, `_cas_puntajes`, `_cas_softmax` | rejilla (B·T, ⌈L/C⌉); salida (B·T, L, d) → sumada (B, L, d); señales (B·T, L, 3) | `ESTABLE` constexpr; guarda solo sus entradas: 20.2 KB por pieza contra 43.9 KB del camino de PyTorch (fp32, informe §5.2) |
+| Atención por casilleros, Triton | `asrn/nucleo.py` | `_CasillerosTriton`, `_casilleros_ida`, `_casilleros_vuelta`, `_cas_puntajes`, `_cas_softmax` | rejilla (B·T, ⌈L/C⌉); salida (B·T, L, d) → sumada (B, L, d); señales (B·T, L, 3) | `ESTABLE` constexpr; guarda solo sus entradas: 20.2 KiB por pieza contra 43.9 KiB del camino de PyTorch (fp32, informe §5.2) |
 | Memoria de lo repetido | `asrn/estable.py`, claves en `asrn/nucleo.py` | `_repeticion`, `_claves_vistos`, `_ordenar_claves` | firmas (B, L) → vistos, Hawkes (B, L, 4), racha (B, L) | claves en fp64, colisión ~10⁻¹⁶ por par; el orden de las claves depende solo de las piezas pero se repite en cada capa |
 | Escaneo asociativo | `asrn/nucleo.py` | `escaneo`, `_Escaneo`, `_escaneo_kernel`, `_escaneo_ida` | a, b (…, N) → S (…, N) | S_i = a_i S_{i−1} + b_i con a ∈ [0, 1]: los productos se achican, estable en fp32 y bf16 |
 | Puerta | `asrn/estable.py`, `asrn/nucleo.py` | `_combinar`, `_respuesta_racha` | h, señales → g (B, L, 1) → h' | logit en fp32; respuesta a la racha sobre 16 nodos hasta 256, constante pasado el último |
@@ -510,7 +510,9 @@ cuándo parar. La ablación en la A100 ([reporte técnico](TECHNICAL_REPORT_es.m
   ([resultados](../results/citas_a100/RESUMEN.md), mismas variantes y semillas) coincide: la puerta da +0.6 a +0.7
   con una racha de una pieza y −7.6 a −8.4 desde ℓ ≈ 12; la racha más larga es 10 con la capa completa y sin el
   reloj, contra 19, 39 y 21; la pérdida de validación, 3.703–3.705 contra 3.706–3.709 sin Hawkes ni racha.
-- **El grupo B de protecciones** está apagado por omisión y no tuvo costo ni efecto medible.
+- **El grupo B de protecciones** está apagado por omisión y no tuvo costo ni efecto más allá de la variación entre
+  semillas (aprendió la copia en 2 de 3 semillas, como la base; MQAR 99.29% con 4× los pares; tiempo por corrida −3% en
+  copia y +5% en MQAR).
 
 La ablación a gran escala de los mecanismos de regulación en corpus naturales con distractores y cambios de tema, y los
 demás pasos siguientes, están en la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11);
@@ -586,8 +588,8 @@ la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futu
 ## 7. Fuentes
 
 - [`history/docs/ESTABILIDAD_Y_BANCO.md`](../history/docs/ESTABILIDAD_Y_BANCO.md): análisis del kernel,
-  protecciones, banco de pruebas y ablación (sus rutas son las de antes de 1.0; ver
-  [`history/README.md`](../history/README.md)).
+  protecciones, el banco en CPU, y el banco y la ablación de la corrida anterior en A100 (sus rutas son las de antes
+  de 1.0; ver [`history/README.md`](../history/README.md)).
 - [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
   [`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
   [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) y sus `resultados.json`; la corrida anterior en

@@ -43,7 +43,7 @@ development documents are in Spanish.
   memory at 262,144 tokens.
 - **The Triton kernels carried over from v89** (bucketed attention without atomics, associative scan) ship unchanged;
   the bucket-attention kernels now have an `ESTABLE` compile-time mode with a two-part (hi/lo) clock and an exact mask.
-  With the kernel, the layer saves 20 KB per token for the backward pass (d = 512, fp32), against 44 KB on the PyTorch
+  With the kernel, the layer saves 20 KiB per token for the backward pass (d = 512, fp32), against 44 KiB on the PyTorch
   path.
 - **A new benchmark against the official rivals** on an NVIDIA A100-SXM4-80GB: official Mamba-2 (`mamba_ssm`),
   official RWKV-7 (`flash-linear-attention`) and our own Transformer++ (Llama recipe with FlashAttention-2), with
@@ -175,8 +175,8 @@ the one v89 had.
   (fp32). In bf16 it is 0.096 from the fp32 answer, against 0.094 for PyTorch in bf16: the same order of error.
 
 **Memory.**
-- With the kernel, the layer saves 20.1 KB per token for the backward pass (20.2 KB for the stable layer), against
-  43.8 KB on the PyTorch path (43.9 KB). These figures are for d = 512 and fp32, are constant with length, and were
+- With the kernel, the layer saves 20.1 KiB per token for the backward pass (20.2 KiB for the stable layer), against
+  43.8 KiB on the PyTorch path (43.9 KiB). These figures are for d = 512 and fp32, are constant with length, and were
   measured with autograd hooks.
 - Since v86 the layer's tensor flow avoids three avoidable copies. Saved activations dropped by **44% versus v85**
   (55.3 → 30.9 floats per token in units of d, d = 256) with the same math, so saved memory stays O(N).
@@ -307,7 +307,7 @@ There is no `nan_to_num` inside the layer, so that `entrenar()` can still detect
 - **Time and memory (A100, group A, with `_ProyeccionIEEE`).** Time is the same as v89 at 1,024 tokens (12.1 against
   12.0 ms), +4–7% from 4,096 to 65,536 tokens and +7.5% at 262,144 (68.7 against 64.0 ms). Memory is +4–5% at every
   length (+5.2% at 262,144), because ĥ is kept in 32 bits for the clock.
-- **Saved bytes per token.** 43.9 against 43.8 KB on the PyTorch path, and 20.2 against 20.1 KB with the kernel.
+- **Saved bytes per token.** 43.9 against 43.8 KiB on the PyTorch path, and 20.2 against 20.1 KiB with the kernel.
 - **One layer with 2²⁰ tokens** (forward only, d = 64, bf16). v89: 41.7 ms and 2.185 GB. Stable layer: 33.3 ms and
   2.198 GB, which is +12 bytes per token. These are single measurements, and the time differences are noise (the
   previous runs gave 35.2 ms for v89 and 32.4–36.3 ms for the stable layer).

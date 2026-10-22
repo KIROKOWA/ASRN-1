@@ -46,8 +46,8 @@ A100, PyTorch 2.11), y `history/docs/` (el whitepaper de v89 y el registro de ve
   del reloj inmune a TF32: +7.5% de tiempo y +5.2% de memoria con 262 144 piezas.
 - **Los kernels Triton que vienen de v89** (atención por casilleros sin atómicas, escaneo asociativo) siguen igual;
   los de la atención por casilleros tienen ahora un modo `ESTABLE`, fijado al compilar, con un reloj en dos partes (alta
-  y baja) y una máscara exacta. Con el kernel, la capa guarda 20 KB por pieza para la vuelta (d = 512, fp32), contra
-  44 KB por el camino de PyTorch.
+  y baja) y una máscara exacta. Con el kernel, la capa guarda 20 KiB por pieza para la vuelta (d = 512, fp32), contra
+  44 KiB por el camino de PyTorch.
 - **Un banco de pruebas nuevo contra los rivales oficiales** en una NVIDIA A100-SXM4-80GB: Mamba-2 original
   (`mamba_ssm`), RWKV-7 original (`flash-linear-attention`) y nuestro Transformer++ (la receta de Llama con
   FlashAttention-2), con PyTorch 2.14.1. Todo corrió sin compilar salvo dos filas aparte de entrenamiento: ASRN
@@ -181,8 +181,8 @@ es el que tenía v89.
   (fp32). En bf16 queda a 0.096 de la respuesta en fp32, contra 0.094 de PyTorch en bf16: el mismo orden de error.
 
 **Memoria.**
-- Con el kernel, la capa guarda 20.1 KB por pieza para la vuelta (20.2 KB la estable), contra 43.8 KB por el camino de
-  PyTorch (43.9 KB). Son cifras con d = 512 y fp32, constantes con el largo, medidas con ganchos de autograd.
+- Con el kernel, la capa guarda 20.1 KiB por pieza para la vuelta (20.2 KiB la estable), contra 43.8 KiB por el camino
+  de PyTorch (43.9 KiB). Son cifras con d = 512 y fp32, constantes con el largo, medidas con ganchos de autograd.
 - Desde v86, el flujo de tensores de la capa evita tres copias innecesarias. Lo guardado bajó **44% respecto de v85**
   (55.3 → 30.9 floats por pieza, en unidades de d, con d = 256) con la misma matemática, así que la memoria guardada
   sigue siendo O(N).
@@ -315,7 +315,7 @@ capa, para que `entrenar()` pueda seguir detectando un NaN y saltar el paso.
 - **Tiempo y memoria (A100, grupo A, con `_ProyeccionIEEE`).** El tiempo es el de v89 con 1 024 piezas (12.1 contra
   12.0 ms), +4–7% de 4 096 a 65 536 piezas y +7.5% con 262 144 (68.7 contra 64.0 ms). La memoria es +4–5% a todo largo
   (+5.2% con 262 144), porque ĥ se guarda en 32 bits para el reloj.
-- **Bytes guardados por pieza.** 43.9 contra 43.8 KB por el camino de PyTorch, y 20.2 contra 20.1 KB con el kernel.
+- **Bytes guardados por pieza.** 43.9 contra 43.8 KiB por el camino de PyTorch, y 20.2 contra 20.1 KiB con el kernel.
 - **Una capa con 2²⁰ piezas** (solo ida, d = 64, bf16). v89: 41.7 ms y 2.185 GB. La estable: 33.3 ms y 2.198 GB, es
   decir +12 bytes por pieza. Son mediciones únicas, y las diferencias de tiempo son ruido (las ejecuciones anteriores
   dieron 35.2 ms para v89 y 32.4–36.3 ms para la estable).
