@@ -1,6 +1,8 @@
 # Resultados en GPU (A100, octubre 2026)
 
-Todo lo que se ha medido de ASRN en GPUs A100 de Google Colab, tal como salió, incluido lo que no favorece a ASRN.
+Lo que se midió de ASRN en GPUs A100 de Google Colab durante el desarrollo de v89, y la corrida anterior del banco 1.0
+(`banco_a100_pt211/`), tal como salió, incluido lo que no favorece a ASRN. El banco de ASRN 1.0 está en
+[`results/`](../../results/README.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="graficas/capa_tiempo_oscuro.svg">
