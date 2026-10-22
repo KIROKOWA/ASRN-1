@@ -446,6 +446,7 @@ corridas entre las dos. En la ablación, 5 de las 24 corridas de las variantes l
 una) se quedaron en ella (3 de 24 en la ejecución anterior), y las corridas que aprendieron van de 4.88% a 97.35% con 16
 veces el largo entrenado. Es un problema de optimización (salir de la meseta), no de capacidad. La misma sensibilidad
 hizo fallar la prueba de copia del núcleo en la máquina de Colab (ver Problemas resueltos).
+
 **Las pruebas de los kernels en CPU con Triton 3.6 necesitan NumPy < 2.4.** En CPU, las pruebas corren los kernels
 Triton en el intérprete de Triton. El intérprete de Triton 3.6 (el que va con PyTorch 2.11) convierte arreglos de un
 elemento en enteros de Python, y NumPy 2.4 convirtió eso en un error, así que ahí fallan tres pruebas de kernels con
