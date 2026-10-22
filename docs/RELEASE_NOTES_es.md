@@ -35,9 +35,9 @@ A100, PyTorch 2.11), y `history/docs/` (el whitepaper de v89 y el registro de ve
   `torch.compile` del núcleo (pasan 53) y la batería de la capa estable pasa 18 / 18 (ver
   [Verificación](#verificación)).
 - **La capa estable es la de por omisión.** `asrn.crear_modelo`, `asrn.crear_desde_config` y `asrn.cargar` devuelven
-  modelos cuyas capas ASRN son `CapaASRNEstable` con el grupo A de protecciones. Tienen los mismos parámetros que la capa
-  de v89 y dan los mismos números salvo el redondeo (1.3·10⁻⁷ en los logits). Los modelos guardados cargan en las dos
-  capas.
+  modelos cuyas capas ASRN son `CapaASRNEstable` con el grupo A de protecciones. Tienen los mismos parámetros que la
+  capa de v89 y dan los mismos números salvo el redondeo (1.3·10⁻⁷ en los logits). Los modelos guardados cargan en las
+  dos capas.
 - **Seis problemas numéricos de v89 corregidos, cada uno reproducido o medido antes.** La fuga causal por la máscara de
   −10⁹ (0.016 → 0 exacto en una A100). El reloj de 32 bits, que pierde precisión desde ~1 M de piezas y se detiene en
   el 16% de los pasos a 16 M. La cancelación en el puntaje (la salida se movía hasta 8.8·10⁻² con el reloj corrido 10⁹
@@ -425,8 +425,8 @@ pruebas de 1.0 no cubren la carga de archivos de versiones anteriores.
 - Una capa sola tiene un piso de ~12 ms hasta 16 mil piezas.
 - En el modelo entero con 1 024 piezas, el Transformer++ es 6% más rápido, y 25% más rápido con los dos compilados.
 - CUDA Graphs (`PasoGrafado`) bajaron una capa con 1 024 piezas de 11.4 a 1.6 ms. `PasoGrafado` no está dentro de
-  `entrenar()`. Sus límites: una GPU, bf16 o fp32, sin checkpoint, sin FSDP ni `torch.compile`, sin acumulación y con una
-  forma de lote fija.
+  `entrenar()`. Sus límites: una GPU, bf16 o fp32, sin checkpoint, sin FSDP ni `torch.compile`, sin acumulación y con
+  una forma de lote fija.
 
 **`torch.compile` necesita PyTorch ≥ 2.14.** Con versiones anteriores, Inductor falla con este modelo: C++ inválido en
 CPU y un error interno de Triton en una A100 con 2.11 (la ejecución anterior). `entrenar()` avisa, y con
@@ -609,13 +609,13 @@ versiones parten de ahí:
 | La misma CPU, un hilo (`OMP_NUM_THREADS=1`), después de la reorganización de 1.0 (nombres de carpetas en inglés, sin las comparaciones con v85/v87), 16 de octubre de 2026 | `python tests/test_nucleo.py`; `python tests/test_estable.py` | PyTorch 2.14.1 (Triton 3.8, NumPy 2.5.3): pasan **55 / 55** y **18 / 18**. PyTorch 2.11.0 (Triton 3.6, NumPy 2.3.5): 53 pasan y 2 se saltan (`torch.compile`, necesita 2.14); pasan **18 / 18** |
 | Un entorno virtual nuevo (Python 3.13, PyTorch 2.14.1), 15 de octubre de 2026 | `pip install .` (sin aislamiento de compilación y sin resolver dependencias) | Instala `asrn 1.0.0` y el comando `asrn-train` |
 | CPU, PyTorch 2.14.1 | Costo exacto (FLOPs, bytes guardados), latencia, escritura, copia a escala chica; sondas del reloj, la fuga, el corrimiento y los gradientes | `results/banco_cpu/`, `history/probes/` |
-| NVIDIA A100-SXM4-80GB (Colab; PyTorch 2.14.1+cu130, CUDA 13.0, Python 3.13.15; `mamba_ssm` 2.3.2.post1, `flash-linear-attention` 0.5.2; huella del código `5164e1f32513`), ejecución del 17 de octubre de 2026 con `benchmarks/asrn_colab.ipynb` | `tests/test_nucleo.py`; `tests/test_estable.py` | Pasan **55 / 55** (5.3 min) y **18 / 18** (1.0 min), incluidas la prueba de copia con su nueva tasa de aprendizaje y las tres pruebas del paquete |
+| NVIDIA A100-SXM4-80GB (Colab; PyTorch 2.14.1+cu130, CUDA 13.0, Python 3.13.15; `mamba_ssm` 2.3.2.post1, `flash-linear-attention` 0.5.2; huella del código `5164e1f32513`), ejecución del 17 de octubre de 2026 con `benchmarks/asrn_colab.ipynb` | `tests/test_nucleo.py`; `tests/test_estable.py` | Pasan **55 / 55** (5.3 min) y **18 / 18** (1.0 min), incluidas la prueba de copia con su nueva tasa de aprendizaje y las tres pruebas del paquete (la API del paquete, su línea de comandos y los alias en inglés) |
 | La misma A100, la misma ejecución | Las 7 comprobaciones de `tests/verificar_gpu.py` | Pasan **7 / 7**, `torch.compile` incluido (logits a 4.8·10⁻⁴, gradientes a 1.2·10⁻⁷): entrenamiento en bf16 de un modelo de 30 M (pérdida 9.806 → 0.203, 46 435 piezas/s); checkpoint por niveles 2 009 / 1 708 / 1 099 MB; FSDP con NCCL en un proceso igual que sin repartir (diferencia 0); GPU = CPU (diferencia máxima 6.1·10⁻⁷, gradiente 4.5·10⁻⁷ relativa); causalidad (1.8·10⁻⁷); escritura paso a paso = texto entero en 80 pasos (2.3·10⁻⁷) |
 | La misma A100, la misma ejecución | Estabilidad en la GPU, capa sola, modelo de ~50 M (sin compilar y compilado), escritura, copia, MQAR, WikiText-103, ablación; experimento de citas | [`results/banco_a100/`](../results/banco_a100/RESUMEN.md), [`results/citas_a100/`](../results/citas_a100/RESUMEN.md) |
-| Ejecución anterior: NVIDIA A100-SXM4-80GB (Colab; PyTorch 2.11.0+cu130, CUDA 13.0, Python 3.13; `mamba_ssm` 2.3.2.post1, `flash-linear-attention` 0.5.2; nada compilado), ejecuciones del 9 de octubre de 2026 (desde un ZIP, sin huella del código) y del 11 de octubre de 2026 (huella del código `176cfe250773`) | Estabilidad en la GPU, capa sola, modelo de ~50 M, escritura, copia, MQAR, WikiText-103, ablación | [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) |
-| Ejecución anterior, con los nombres de antes de 1.0 | `test_asrn_v89.py` (ahora `tests/test_nucleo.py`; 62 pruebas en ese momento) | 59 pasan, 2 se saltan (`torch.compile`, necesita 2.14), 1 falla (`test_entrenar_aprende_a_copiar_y_reanuda`; causa encontrada y corregida después, ver Problemas resueltos) |
-| Ejecución anterior, con los nombres de antes de 1.0 | `test_asrn_estable.py` (ahora `tests/test_estable.py`; 14 pruebas en ese momento) | 13 pasan y 1 falló por un error de la prueba misma (dispositivo), ya corregido |
-| Ejecución anterior | Las 7 comprobaciones de `verificar_gpu_v89.py` (ahora `tests/verificar_gpu.py`) | 6 pasan y `torch.compile` se salta: entrenamiento en bf16 de un modelo de 30 M (pérdida 9.806 → 0.203); checkpoint por niveles 2 009 / 1 708 / 1 099 MB; FSDP con NCCL en un proceso igual que sin repartir; GPU = CPU (diferencia máxima 6.1·10⁻⁷, gradiente 4.4·10⁻⁷ relativa); causalidad (1.8·10⁻⁷); escritura paso a paso = texto entero (2.3·10⁻⁷) |
+| Ejecución anterior: NVIDIA A100-SXM4-80GB (Colab; PyTorch 2.11.0+cu130, CUDA 13.0, Python 3.13.15; `mamba_ssm` 2.3.2.post1, `flash-linear-attention` 0.5.2; nada compilado), ejecuciones del 9 de octubre de 2026 (desde un ZIP, sin huella del código) y del 11 de octubre de 2026 (huella del código `176cfe250773`) | Estabilidad en la GPU, capa sola, modelo de ~50 M, escritura, copia, MQAR, WikiText-103, ablación | [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) |
+| Ejecución anterior (`history/results/banco_a100_pt211/`), con los nombres de antes de 1.0 | `test_asrn_v89.py` (ahora `tests/test_nucleo.py`; 62 pruebas en ese momento) | 59 pasan, 2 se saltan (`torch.compile`, necesita 2.14), 1 falla (`test_entrenar_aprende_a_copiar_y_reanuda`; causa encontrada y corregida después, ver Problemas resueltos) |
+| Ejecución anterior (`history/results/banco_a100_pt211/`), con los nombres de antes de 1.0 | `test_asrn_estable.py` (ahora `tests/test_estable.py`; 14 pruebas en ese momento) | 13 pasan y 1 falló por un error de la prueba misma (dispositivo), ya corregido |
+| Ejecución anterior (`history/results/banco_a100_pt211/`) | Las 7 comprobaciones de `verificar_gpu_v89.py` (ahora `tests/verificar_gpu.py`) | 6 pasan y `torch.compile` se salta: entrenamiento en bf16 de un modelo de 30 M (pérdida 9.806 → 0.203); checkpoint por niveles 2 009 / 1 708 / 1 099 MB; FSDP con NCCL en un proceso igual que sin repartir; GPU = CPU (diferencia máxima 6.1·10⁻⁷, gradiente 4.4·10⁻⁷ relativa); causalidad (1.8·10⁻⁷); escritura paso a paso = texto entero (2.3·10⁻⁷) |
 
 Las pruebas corren desde el repositorio completo: importan `asrn` desde la raíz, y la batería del núcleo usa además
 `benchmarks/rivales_lineales.py`. Para reproducir el banco de la A100, corre `benchmarks/asrn_colab.ipynb` en Colab

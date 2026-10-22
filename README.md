@@ -80,18 +80,18 @@ cited in footnote ³ is in [`history/results/`](history/results/README.md).
 
 | Measurement | ASRN 1.0 | Transformer++ | Mamba-2 | RWKV-7 |
 |---|---|---|---|---|
-| One layer, forward + backward, 1,024 tokens (ms) | 12.1 | 3.3 | 7.7 | 11.6 |
+| One layer, forward + backward, 1,024 tokens (ms) | 12.1 | **3.3** | 7.7 | 11.6 |
 | One layer, forward + backward, 262,144 tokens (ms) | **68.7** | 1,486.0 | 174.3 | 519.4 |
-| One layer, peak memory at 262,144 tokens (GB) | 10.9 | 5.5 | 8.5 | 21.1 |
-| ~50M model, training throughput at 1,024 tokens/sequence (tokens/s) | 172,065 | 182,116 | 118,002 | 50,439 |
+| One layer, peak memory at 262,144 tokens (GB) | 10.9 | **5.5** | 8.5 | 21.1 |
+| ~50M model, training throughput at 1,024 tokens/sequence (tokens/s) | 172,065 | **182,116** | 118,002 | 50,439 |
 | ~50M model, training throughput at 32,768 tokens/sequence (tokens/s) | **163,023** | 78,400 | 114,544 | 45,895 |
 | ~50M model, compiled, training throughput at 1,024 tokens/sequence (tokens/s) ⁶ | 210,413 | **262,909** | — | — |
 | ~50M model, compiled, training throughput at 32,768 tokens/sequence (tokens/s) ⁶ | **198,826** | 90,540 | — | — |
 | ~50M model, generation with a 65,536-token context (ms/token) | 43.1 | **15.2** ⁴ | 24.5 | 39.5 |
 | Copy, accuracy at 4× the training length (%) | **99.99, 99.98** (2 of 3 seeds) ⁷ | 0.2 ± 0.0 | 0.2 ± 0.0 ¹ | 0.2 ± 0.0 ¹ |
 | MQAR, accuracy with 4× the training pairs (%) | **99.7 ± 0.4** | 0.3 ± 0.1 ² | 26.1 ± 25.6 | 16.5 ± 9.3 |
-| WikiText-103 perplexity, 1,024-token context (~45M params) | 67.91 ± 1.00 | 93.27 ± 1.07 ⁵ | 74.25 ± 0.92 | 75.81 ± 6.39 ³ |
-| WikiText-103 perplexity, 4,096-token context | 63.08 ± 0.97 | 128.87 ± 6.56 | 73.09 ± 0.88 | 73.96 ± 6.71 |
+| WikiText-103 perplexity, 1,024-token context (~45M params) | **67.91 ± 1.00** | 93.27 ± 1.07 ⁵ | 74.25 ± 0.92 | 75.81 ± 6.39 ³ |
+| WikiText-103 perplexity, 4,096-token context | **63.08 ± 0.97** | 128.87 ± 6.56 | 73.09 ± 0.88 | 73.96 ± 6.71 |
 
 ¹ Mamba-2 did not learn the copy task even at the training length (0.2%), and RWKV-7 had not finished learning it
 within the budget (25.8% ± 20.0 at the training length), so neither row tests length extrapolation.

@@ -1294,13 +1294,14 @@ señales, 15% menos; sin Hawkes ni racha, 8% menos, y sin el reloj, 6% menos (co
 
 Copia y MQAR no pueden ejercitar los mecanismos de regulación, así que su papel activo se probó donde importa: al
 escribir libremente un texto que contiene citas de largo acotado. El experimento corre sobre la capa estable de ASRN 1.0
-(`benchmarks/experimento_citas.py`; los datos crudos de cada semilla y el resumen están en `results/citas/`).
+(`benchmarks/experimento_citas.py`; los datos crudos de cada semilla y el resumen están en `results/citas/` para la
+CPU y en `results/citas_a100/` para la replicación en la A100).
 
 **Montaje.** El texto son piezas al azar, imposibles de predecir ($V=64$), en las que, con probabilidad 0.04 por
 posición, se cita un trozo de las últimas 200 piezas de largo uniforme entre 6 y 12. En la continuación real, las rachas
 de grupos de 4 piezas ya vistos rara vez pasan de 9 (lo hace el 0.9%; la más larga es de 10), y el 15.6% de las piezas
 es citado. Se entrenan cinco modelos con la misma semilla, los mismos datos y la misma receta ($d=64$, 2 capas,
-$L=256$, lote 16, tasa de aprendizaje $3\cdot10^{-3}$, 6 000 pasos con texto fresco, CPU): la capa completa de 1.0; la
+$L=256$, lote 16, tasa de aprendizaje $3\cdot10^{-3}$, 6 000 pasos con texto fresco): la capa completa de 1.0; la
 misma capa sin las señales de Hawkes y de racha (`sin_hawkes_racha`: $u^{\mathrm{hk}}$, $d_r$ y las dos tasas de olvido
 congeladas en su valor inicial neutro, así que la puerta no ve lo repetido); una puerta que solo ve el estado oculto
 (`puerta_sin_senales`); sin puerta (`sin_puerta`, la puerta fija en 1); y sin el reloj de tiempo propio (`sin_reloj`:
@@ -1309,7 +1310,7 @@ de 128 piezas de 64 textos de validación, con $T=0.8$ y top-$k$=40 (lo de por o
 de lo ajeno; la capa completa también escribe con la temperatura que conserva la cita apagada. Semillas 0, 1 y 2; las
 rachas se juntan de las tres semillas.
 
-| Muestreo por omisión: $T=0.8$, top-$k$=40, semillas 0–2 | citado | racha media | racha máxima (por semilla) | rachas > 9 | pérdida de validación |
+| Muestreo por omisión: $T=0.8$, top-$k$=40, semillas 0–2 [CPU] | citado | racha media | racha máxima (por semilla) | rachas > 9 | pérdida de validación |
 |---|---|---|---|---|---|
 | continuación real | 15.6% | 5.60 | 10 | 0.9% | — |
 | **ASRN 1.0 (capa completa)** | **20.9%** | **5.24** | **10 (9 / 10 / 10)** | **0.3%** | **3.7027–3.7056** |
@@ -1321,9 +1322,9 @@ rachas se juntan de las tres semillas.
 **Qué aprende la puerta.** Sin ninguna supervisión explícita, solo con la pérdida del modelo de lenguaje, la puerta de la
 capa completa aprende casi la misma respuesta a la racha en las tres semillas: un empujón a copiar cuando empieza una
 cita (+0.62 a +0.76 con $\rho\approx1$), que se vuelve negativo hacia $\rho\approx5$ (−0.50 a −0.66), −2.0 a −2.4 con
-$\rho\approx8$, y un freno fuerte desde $\rho\approx12$ (−7.7 a −9.2), plano hasta $\rho=256$: un «acantilado» justo
-después de la racha más larga que tienen los datos, que no desaparece con rachas más largas que cualquiera vista al
-entrenar.
+$\rho\approx8$, y un freno fuerte desde $\rho\approx12$ (−7.7 a −9.2), plano hasta $\rho=256$ [CPU]: un «acantilado»
+justo después de la racha más larga que tienen los datos, que no desaparece con rachas más largas que cualquiera vista
+al entrenar.
 
 **Efecto al escribir.** Con el muestreo por omisión, la capa completa escribe rachas de repetición como las del texto
 real: la más larga es de 10 (real: 10), y el 0.3% de las rachas pasa de 9 piezas (real: 0.9%). Sin las señales de Hawkes
@@ -1338,17 +1339,35 @@ temperatura que conserva la cita apagada y $T=0.8$), contra 15–36 sin las señ
 de la puerta o sin puerta. La temperatura que conserva la cita (sección 4.7) importa con $T=0.8$: apagarla sube la
 fracción citada de 20.9% a 27.6% y las rachas de más de 9 piezas de 0.3% a 2.8% (con la memoria de lo ajeno).
 
+**Replicación en la A100** [A100-Oct17]. Las mismas 5 variantes × 3 semillas × 6 000 pasos, corridas en la GPU por el
+cuaderno del banco, reproducen el resultado de la CPU:
+
+| Muestreo por omisión, semillas 0–2 [A100-Oct17] | citado | racha media | racha máxima (por semilla) | rachas > 9 | pérdida de validación |
+|---|---|---|---|---|---|
+| **ASRN 1.0 (capa completa)** | **21.8%** | **5.39** | **10 (9 / 10 / 10)** | **0.3%** | **3.7032–3.7054** |
+| sin Hawkes ni racha (`sin_hawkes_racha`) | 19.6% | 5.30 | 19 (17 / 15 / 19) | 7.9% | 3.7058–3.7094 |
+| puerta sin señales (`puerta_sin_senales`) | 14.9% | 4.83 | 39 (24 / 21 / 39) | 9.2% | 3.7348–3.7477 |
+| sin puerta (`sin_puerta`) | 14.6% | 4.97 | 21 (21 / 20 / 20) | 12.0% | 3.7282–3.7312 |
+| sin reloj (`sin_reloj`) | 19.4% | 5.26 | 10 (9 / 10 / 9) | 0.4% | 3.7038–3.7049 |
+
+En todas las condiciones de muestreo, la racha más larga de la capa completa por semilla es de 9–12 (12 solo con la
+memoria de lo ajeno desactivada y $T=0.8$) y sin el reloj de 9–10, contra 14–24 sin las señales de Hawkes y de racha,
+15–39 con una puerta sin señales y 18–31 sin puerta. Sin Hawkes ni racha, la pérdida de validación es 0.001–0.004 más
+alta; con una puerta sin señales o sin puerta, 0.025–0.045 más alta. La respuesta aprendida de la puerta tiene la misma
+forma (primera capa ASRN): +0.6 a +0.7 con $\rho\approx1.1$ y −7.6 a −8.4 desde $\rho\approx12.3$.
+
 **Por qué una respuesta no monótona.** Estos mecanismos corrigen el *aliasing de estado* (sección 2.8): sin la racha,
 una cita de 5 piezas y una de 50 son el mismo estado, y la puerta solo puede aplicar una tasa media de continuación. La
 respuesta aprendida sube y después baja, algo que una función monótona de la racha no puede expresar.
 
-**Alcance.** Es un experimento sintético controlado: una sola tarea, tres semillas, $d=64$, 2 capas, CPU. Quita juntas
-las señales de Hawkes y de racha, y las entradas de la puerta en bloque, así que valida la puerta y sus señales de
-repetición, no cada señal por separado. El reloj de tiempo propio no tiene un efecto medible aquí, como se espera en una
-tarea sin cambios de tema; si el reloj ayuda cuando el texto cambia de tema es la hipótesis 7 de la hoja de ruta
-(sección 10). Queda un límite conocido: cuán seguido *empieza* una cita no está calibrado — la capa completa cita el
-20.9–22.2% de las piezas con $T=0.8$ y el 9.3–11.2% con $T=1$, contra 15.6% del texto real (la temperatura que conserva
-la cita cubre solo la continuación de una cita). La ablación de cada mecanismo a gran escala en corpus naturales es el
+**Alcance.** Es un experimento sintético controlado: una sola tarea, tres semillas, $d=64$, 2 capas, en CPU y
+replicado en una A100. Quita juntas las señales de Hawkes y de racha, y las entradas de la puerta en bloque, así que
+valida la puerta y sus señales de repetición, no cada señal por separado. El reloj de tiempo propio no tiene un efecto
+medible aquí, como se espera en una tarea sin cambios de tema; si el reloj ayuda cuando el texto cambia de tema es la
+hipótesis 7 de la hoja de ruta (sección 10). Queda un límite conocido: cuán seguido *empieza* una cita no está
+calibrado — la capa completa cita el 20.9–22.2% de las piezas con $T=0.8$ y el 9.3–11.2% con $T=1$ (21.8–24.2% y
+10.1–11.8% en la A100), contra 15.6% del texto real (la temperatura que conserva la cita cubre solo la continuación de
+una cita). La ablación de cada mecanismo a gran escala en corpus naturales es el
 experimento principal previsto para v1.1. Una versión anterior de este experimento, corrida durante el desarrollo contra
 la capa anterior a v89, está descrita en el whitepaper de v89 en `history/docs/`; sus implementaciones ya no son parte
 del repositorio y sus cifras no se usan aquí.
@@ -1358,23 +1377,23 @@ del repositorio y sus cifras no se usan aquí.
 Los componentes de recuperación se juzgan en copia y MQAR, que ponen a prueba directamente la recuperación exacta. Los
 de regulación se juzgan por dos cosas: si son no intrusivos en esas tareas, y si actúan donde deben actuar, en la
 generación abierta controlada (sección 7.2). Las cifras de MQAR son medias con 2 048 piezas (4× los pares); la base da
-98.51%.
+99.75% [A100-Oct17].
 
 | Componente | Papel | Evidencia a favor | Evidencia en contra, o límites | Veredicto |
 |---|---|---|---|---|
-| Capa ASRN (entera) | Recuperación y regulación | `solo_local` falla en copia y MQAR en 3/3 semillas [A100-Oct9]; también en las corridas 1–3 [A100-dev] | — | **Justificada** (necesaria para copia y MQAR) |
-| Hash aprendido con 8 tablas (4 de pieza + 4 de contexto) | Recuperación | Recuperación exacta en copia y MQAR (99.9% con 4×; 98.5% con 4× los pares); `dos_tablas` aprendió la copia en 1/3 semillas (sugerente) | Fisher $p=0.20$; sin barrido de $T$ ni de $b$ | **Validado** como parte del núcleo de recuperación; el número de tablas es un refinamiento cuya contribución individual no se puede separar en estas tareas saturadas |
+| Capa ASRN (entera) | Recuperación y regulación | `solo_local` falla en copia y MQAR en 3/3 semillas [A100-Oct17], como en la corrida anterior [A100-Oct9] y en las corridas 1–3 [A100-dev] | — | **Justificada** (necesaria para copia y MQAR) |
+| Hash aprendido con 8 tablas (4 de pieza + 4 de contexto) | Recuperación | Recuperación exacta en copia y MQAR (99.99% y 99.98% con 4× en las 2 de 3 semillas que aprendieron la copia; 99.75% con 4× los pares); `dos_tablas` aprendió la copia en 1/3 semillas en las dos corridas (sugerente) | Fisher $p=0.12$ (2/6 contra 5/6); sin barrido de $T$ ni de $b$ | **Validado** como parte del núcleo de recuperación; el número de tablas es un refinamiento cuya contribución individual no se puede separar en estas tareas saturadas |
 | Ventana de los $C=32$ compañeros de casillero más recientes | Recuperación | Trabajo acotado; FLOPs/pieza planos en $L$ [CPU]; recuperación exacta en copia y MQAR | Sin ablación de $C$; recencia truncada para piezas frecuentes | **Validada** en eficiencia y recuperación; $C$ sin barrer |
-| Sufijo exacto ($w^{\mathrm{suf}}$) | Refinamiento de la recuperación | Diseñado para la copia exacta | `sin_sufijo` 2/3 aprendieron (n.s.); MQAR 99.26% | Refinamiento; contribución individual no separable en estas tareas saturadas |
-| Confirmación $Q_c/K_c$ | Refinamiento de la recuperación | — | `sin_confirmacion` 3/3 aprendieron; MQAR 99.57% | Refinamiento; contribución individual no separable en estas tareas saturadas |
-| Reloj de tiempo propio ($\beta,\alpha,\gamma$) | Regulación (también el término de tiempo del puntaje) | Neutro al inicio; no intrusivo en copia y MQAR | `sin_reloj` aprendió la copia en 2/3 (n.s.); MQAR 99.25%; en el experimento de citas `sin_reloj` escribe como la capa completa (racha más larga 10, la misma pérdida); sin prueba con cambios de tema | No intrusivo; sin efecto medible en la tarea de citas, que no tiene cambios de tema; su papel previsto es la hipótesis 7 de la hoja de ruta (v1.1) |
-| Hawkes + racha + respuesta no monótona | Regulación | Experimento de citas (capa de 1.0, 3 semillas): racha escrita más larga 10 con ellas (texto real: 10) contra 20–21 por semilla sin ellas, con prácticamente la misma pérdida de validación; la respuesta aprendida es un «acantilado» no monótono | `sin_hawkes_racha` aprendió la copia en 3/3; MQAR 97.81%, dentro de la variación entre semillas; tarea sintética, $d=64$ | No intrusivo en copia y MQAR; **validado** en el experimento controlado de citas; ablación a gran escala prevista para v1.1 |
-| Puerta y sus señales | Regulación | Aprende el «acantilado» de las citas sin supervisión explícita; una puerta sin señales o sin puerta escribe rachas de hasta 17–27 por semilla y pierde 0.03–0.05 de pérdida de validación (sección 7.2) | `sin_puerta` 2/3, `puerta_sin_senales` 3/3, sin diferencia medible en copia y MQAR (98.88% y 98.49%); cuesta 17% / 14% de una corrida de copia | No intrusiva en copia y MQAR (costo medido); **validada** en el experimento controlado de citas; ablación a gran escala prevista para v1.1 |
-| Softmax por tabla + promedio uniforme | Recuperación | Base adoptada | `mezcla_lse` sale antes de la meseta pero no generaliza mejor y es 3× más lenta (solo en PyTorch) | Adoptado; la mezcla por log-normalizador (`mezcla_lse`) es candidata, no adoptada |
+| Sufijo exacto ($w^{\mathrm{suf}}$) | Refinamiento de la recuperación | Diseñado para la copia exacta | `sin_sufijo` 2/3 aprendieron (n.s.), una de ellas solo 39.77% con 4× (sugerente); MQAR 99.69% | Refinamiento; contribución individual no separable en estas tareas saturadas |
+| Confirmación $Q_c/K_c$ | Refinamiento de la recuperación | — | `sin_confirmacion` 3/3 aprendieron; MQAR 99.88% | Refinamiento; contribución individual no separable en estas tareas saturadas |
+| Reloj de tiempo propio ($\beta,\alpha,\gamma$) | Regulación (también el término de tiempo del puntaje) | Neutro al inicio; no intrusivo en copia y MQAR | `sin_reloj` aprendió la copia en 2/3, igual que la base; MQAR 99.95%; en el experimento de citas `sin_reloj` escribe como la capa completa en CPU y en la A100 (racha más larga 10, la misma pérdida); sin prueba con cambios de tema | No intrusivo; sin efecto medible en la tarea de citas, que no tiene cambios de tema; su papel previsto es la hipótesis 7 de la hoja de ruta (v1.1) |
+| Hawkes + racha + respuesta no monótona | Regulación | Experimento de citas (capa de 1.0, 3 semillas, CPU y A100): racha escrita más larga 10 con ellas (texto real: 10) contra 20–21 por semilla sin ellas en CPU y 15–19 en la A100, con prácticamente la misma pérdida de validación; la respuesta aprendida es un «acantilado» no monótono | `sin_hawkes_racha` aprendió la copia en 3/3; MQAR 99.53%, dentro de la variación entre semillas; tarea sintética, $d=64$ | No intrusivo en copia y MQAR; **validado** en el experimento controlado de citas; ablación a gran escala prevista para v1.1 |
+| Puerta y sus señales | Regulación | Aprende el «acantilado» de las citas sin supervisión explícita; una puerta sin señales o sin puerta escribe rachas de hasta 17–27 por semilla en CPU (20–39 en la A100) y pierde 0.03–0.05 de pérdida de validación (sección 7.2) | `sin_puerta` 2/3 (como la base), `puerta_sin_senales` 3/3, sin diferencia medible en copia y MQAR (99.94% y 99.50%); cuesta 17% / 15% de una corrida de copia | No intrusiva en copia y MQAR (costo medido); **validada** en el experimento controlado de citas; ablación a gran escala prevista para v1.1 |
+| Softmax por tabla + promedio uniforme | Recuperación | Base adoptada | `mezcla_lse` salió antes de la meseta de la copia en la corrida anterior (3/3), pero aprendió la copia en 1/3 semillas en esta corrida, no aprende MQAR y cuesta +62% por corrida (solo en PyTorch) | Adoptado; la mezcla por log-normalizador (`mezcla_lse`) no se adopta |
 | Una capa ASRN cada dos bloques (`largo_cada=2`) | Receta del modelo | La misma calidad dentro de la variación entre semillas y 13–18% más rápido [A100-dev, A100-run5] | Medido solo hasta ≤ 50M | **Justificado** a esta escala |
 | Convolución local densa (contra memoria que se desvanece) | Receta del modelo | Conserva la generalización de la copia (100% / 100% / 99.2%) [A100-dev] | La memoria que se desvanece da −5.7% de perplejidad (una semilla) | **Justificada** para generalizar en largo; un compromiso |
 | Kernels Triton (atención por casilleros, escaneo) | Eficiencia | 20.1 contra 43.8 KB/pieza; vuelta 6.4 → 0.99 ms; ~290 → ~6 operaciones del escaneo | — | **Justificados** |
-| Protecciones del grupo A | Numérica | Fallas medidas cerradas (fuga, deriva, TF32, NaN) | Algunos miembros son preventivos; +3% de tiempo, +4–5% de memoria | **Justificadas** (`mascara_exacta`, `reloj_64`, `beta_max`); preventivas (`log_alfa_min`, `mejor_max`) |
+| Protecciones del grupo A | Numérica | Fallas medidas cerradas (fuga, deriva, TF32, NaN) | Algunos miembros son preventivos; +7.5% de tiempo con 262k piezas, +4–5% de memoria | **Justificadas** (`mascara_exacta`, `reloj_64`, `beta_max`); preventivas (`log_alfa_min`, `mejor_max`) |
 | Protecciones del grupo B | Numérica | — | Sin costo ni efecto medibles | Desactivadas por omisión |
 | `RecorteDinamico` | Entrenamiento | Prueba unitaria de los grupos, los umbrales y el manejo de NaN | No se usa en ningún banco; sin probar con FSDP | Opcional; no se ejercita en los bancos |
 
@@ -1412,22 +1431,23 @@ Solo se listan decisiones respaldadas por una medición; cada una se tomó frent
 - **Menos conversiones de tipo.** Los números convertidos por pieza bajaron de 15 954 a 9 032 (−43%) con resultados
   idénticos salvo el redondeo [CPU]; no se midió el efecto en la velocidad en GPU.
 - **Protecciones de estabilidad.** Cierran una fuga causal medida cuando todos los puntajes válidos caen por debajo de
-  $-10^9$ ($\gamma=10^9$) y la deriva del reloj que aparece desde alrededor de un millón de piezas, a cambio de +3% de
-  tiempo con 262 144 piezas y +4–5% de memoria (una sola medición, tomada antes de agregar `_ProyeccionIEEE`; sección
-  5).
+  $-10^9$ ($\gamma=10^9$) y la deriva del reloj que aparece desde alrededor de un millón de piezas, a cambio de +7.5% de
+  tiempo con 262 144 piezas y +4–5% de memoria, medidos con `_ProyeccionIEEE` (una medición de tiempo por largo
+  [A100-Oct17]; sección 5).
 - **Todo lo anterior junto.** Medido en una sola sesión, el modelo de 50M pasó de 44 879 piezas/s (primera versión) a
   214 536 piezas/s (kernels, `largo_cada=2`, compilado), con 1 024 × 32 piezas por paso [A100-dev].
-- **No adoptado: `mezcla_lse`** (3× más lenta en su forma solo en PyTorch, sin ganancia en generalización);
-  **desactivado por omisión: el grupo B** (sin efecto medido).
+- **No adoptado: `mezcla_lse`** (+62% de tiempo por corrida en su forma solo en PyTorch; su aprendizaje más rápido de
+  la copia no se replicó y no aprende MQAR); **desactivado por omisión: el grupo B** (sin efecto medido).
 
 ### 7.5 Límites de eficiencia medidos
 
-- **Secuencias cortas.** El piso de ~12 ms de una capa sola por debajo de 16k piezas y el déficit de 5% del modelo de
-  50M con 1 024 piezas [A100-Oct9]. CUDA Graphs quitó la mayor parte del piso para una capa sola [A100-dev]; en el
-  entrenamiento podría ganar a lo sumo unos pocos puntos porcentuales, porque la GPU ya estaba ocupada el 95–98% del
-  paso (una estimación: el paso de entrenamiento grabado falló en esa corrida y no se midió); compilado, el Transformer
-  sigue siendo 1.27× más rápido con 1 024 piezas [A100-dev]. El análisis de desarrollo atribuyó la diferencia restante
-  con entradas cortas al trabajo por pieza, no a la planificación.
+- **Secuencias cortas.** El piso de ~12 ms de una capa sola por debajo de 16k piezas y el déficit de 6% del modelo de
+  50M sin compilar con 1 024 piezas [A100-Oct17]. CUDA Graphs quitó la mayor parte del piso para una capa sola
+  [A100-dev]; en el entrenamiento podría ganar a lo sumo unos pocos puntos porcentuales, porque la GPU ya estaba ocupada
+  el 95–98% del paso (una estimación: el paso de entrenamiento grabado falló en esa corrida y no se midió). Con ambos
+  modelos compilados, el Transformer++ sigue siendo 1.25× más rápido con 1 024 piezas [A100-Oct17] (1.27× en una
+  medición de desarrollo [A100-dev]). El análisis de desarrollo atribuyó la diferencia restante con entradas cortas al
+  trabajo por pieza, no a la planificación.
 - **Generación.** La más lenta de los cuatro modelos en la A100 y $O(t)$ por pieza en la versión 1.0. El diseño de
   tiempo $O(1)$ con búferes circulares por casillero y mapas hash de grupos de $n$ piezas se describe en la sección 10.
 - **Memoria.** Cerca de 2× la de la atención por capa.

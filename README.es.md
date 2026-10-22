@@ -83,18 +83,18 @@ desarrollo que cita la nota ³ está en [`history/results/`](history/results/REA
 
 | Medición | ASRN 1.0 | Transformer++ | Mamba-2 | RWKV-7 |
 |---|---|---|---|---|
-| Una capa, ida y vuelta, 1 024 piezas (ms) | 12.1 | 3.3 | 7.7 | 11.6 |
+| Una capa, ida y vuelta, 1 024 piezas (ms) | 12.1 | **3.3** | 7.7 | 11.6 |
 | Una capa, ida y vuelta, 262 144 piezas (ms) | **68.7** | 1 486.0 | 174.3 | 519.4 |
-| Una capa, memoria pico con 262 144 piezas (GB) | 10.9 | 5.5 | 8.5 | 21.1 |
-| Modelo de ~50 M, entrenamiento con 1 024 piezas por texto (piezas/s) | 172 065 | 182 116 | 118 002 | 50 439 |
+| Una capa, memoria pico con 262 144 piezas (GB) | 10.9 | **5.5** | 8.5 | 21.1 |
+| Modelo de ~50 M, entrenamiento con 1 024 piezas por texto (piezas/s) | 172 065 | **182 116** | 118 002 | 50 439 |
 | Modelo de ~50 M, entrenamiento con 32 768 piezas por texto (piezas/s) | **163 023** | 78 400 | 114 544 | 45 895 |
 | Modelo de ~50 M compilado, entrenamiento con 1 024 piezas por texto (piezas/s) ⁶ | 210 413 | **262 909** | — | — |
 | Modelo de ~50 M compilado, entrenamiento con 32 768 piezas por texto (piezas/s) ⁶ | **198 826** | 90 540 | — | — |
 | Modelo de ~50 M, escritura con 65 536 piezas de contexto (ms/pieza) | 43.1 | **15.2** ⁴ | 24.5 | 39.5 |
 | Copia, exactitud con 4× el largo de entrenamiento (%) | **99.99, 99.98** (2 de 3 semillas) ⁷ | 0.2 ± 0.0 | 0.2 ± 0.0 ¹ | 0.2 ± 0.0 ¹ |
 | MQAR, exactitud con 4× los pares de entrenamiento (%) | **99.7 ± 0.4** | 0.3 ± 0.1 ² | 26.1 ± 25.6 | 16.5 ± 9.3 |
-| WikiText-103, perplejidad con 1 024 de contexto (~45 M de parámetros) | 67.91 ± 1.00 | 93.27 ± 1.07 ⁵ | 74.25 ± 0.92 | 75.81 ± 6.39 ³ |
-| WikiText-103, perplejidad con 4 096 de contexto | 63.08 ± 0.97 | 128.87 ± 6.56 | 73.09 ± 0.88 | 73.96 ± 6.71 |
+| WikiText-103, perplejidad con 1 024 de contexto (~45 M de parámetros) | **67.91 ± 1.00** | 93.27 ± 1.07 ⁵ | 74.25 ± 0.92 | 75.81 ± 6.39 ³ |
+| WikiText-103, perplejidad con 4 096 de contexto | **63.08 ± 0.97** | 128.87 ± 6.56 | 73.09 ± 0.88 | 73.96 ± 6.71 |
 
 ¹ Mamba-2 no aprendió la copia ni siquiera en el largo de entrenamiento (0.2%), y RWKV-7 no terminó de aprenderla con
 este presupuesto (25.8% ± 20.0 en el largo de entrenamiento), así que ninguna de esas dos filas prueba la extrapolación
@@ -460,7 +460,7 @@ La tarea de texto en CPU lee la documentación de Vim 9.1 de `/usr/share/vim/vim
 **En una A100**, abre [`benchmarks/asrn_colab.ipynb`](benchmarks/asrn_colab.ipynb) en Colab con un entorno A100 y
 elige *Ejecutar todas*. Este único cuaderno corre todo en la GPU con PyTorch 2.14: instala PyTorch 2.14.1 (la sesión se
 reinicia una vez; después, *Ejecutar todas* otra vez), las baterías de pruebas y las 7 comprobaciones en GPU, la
-estabilidad en GPU, una capa, el modelo de ~50M (también compilado), la escritura, copia, MQAR, WikiText-103, la
+estabilidad en GPU, una capa, el modelo de ~50 M (también compilado), la escritura, copia, MQAR, WikiText-103, la
 ablación y el experimento de citas acotadas. Instala los rivales originales; si uno no entrena en esa GPU, usa en su
 lugar la reimplementación de `rivales_lineales.py` y lo anota en la columna `implementacion`. Guarda cada sección en
 Google Drive apenas termina y retoma solo si Colab se desconecta. La corrida completa del 17 de octubre de 2026 tardó
