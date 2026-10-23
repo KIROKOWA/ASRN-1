@@ -61,8 +61,8 @@ reaches WikiText-103 perplexity 67.9 against 93.3 for the Transformer++ ($p=0.00
 75.8 for RWKV-7 (not significant, $p=0.13$), far from convergence. It is slower on short inputs, uses about twice the
 memory of attention and generates slowest (43\,ms/token). In a controlled bounded-quotation experiment (3 seeds, on CPU
 and on the A100), the gate learns without explicit supervision when to stop copying: the longest written repetition
-stays at 10 tokens, as in the real text, against 19--39 without its repetition signals or without a gate, at
-practically the same validation loss.
+stays at 10 tokens, as in the real text, against 19--39 without its repetition signals or without a gate (removing
+only the Hawkes and streak signals leaves the validation loss practically unchanged).
 \end{abstract}
 
 \noindent\textbf{Resumen (español).} El trabajo por pieza de la autoatención crece con el contexto, y los modelos
@@ -321,7 +321,7 @@ RWKV-7 layer & 11.6 & 131.1 & 519.4 & 5.28 & 21.10 & 79 & 0.99\\
 \bottomrule
 \end{tabular}
 \caption{One layer (the setting of Fig.~\ref{fig:layer}). Local exponent: log-log slope of time between 65{,}536 and
-262{,}144 tokens (1 = linear, 2 = quadratic); the memory exponent is 1.00 for all.}
+262{,}144 tokens (1 = linear, 2 = quadratic); the memory exponent is 1.00 for all. Bold: best of the four units.}
 \label{tab:layer}
 \end{table}
 
@@ -427,7 +427,7 @@ not learn within this budget, which does not show that they cannot copy: ASRN it
 every seed; it selected $3\cdot10^{-3}$ by a near tie on seed 0 (100.00\% against 99.97\%). Mamba-2 falls from 93.2\%
 to 26.1\%, the decline expected of a fixed-size state~\cite{arora2023zoology}, confounded with length extrapolation and
 with incomplete convergence (final loss 0.33, 0.16 and 0.49); two RWKV-7 seeds did not converge (final loss 3.40 and
-2.05). The Transformer++ did not learn MQAR with either rate (final loss 7.88--8.21, near $\ln 4096=8.32$), a failure of
+2.05). The Transformer++ did not learn MQAR with either rate (final loss 7.43--8.21, near $\ln 4096=8.32$), a failure of
 this budget or protocol rather than of attention~\cite{arora2023zoology}. The rivals' results are not stable across runs
 (Section~\ref{sec:replication}); this MQAR, with unique keys followed by their values, is at ceiling for ASRN.
 
@@ -513,9 +513,10 @@ between 99.29\% and 99.95\%. \textbf{Three seeds cannot show that removing the g
 learning}: the base itself stayed on the copy plateau with seed 1, as did five variants (across both runs, 5 of 6 for
 the base against 4 of 6 without the gate, the clock or the suffix; Fisher $p=0.50$, one-sided). Fewer tables (2 of 6;
 $p=0.12$) and the \texttt{sin\_sufijo} run that gave 87.02\% at 1$\times$ but 39.77\% at 4$\times$ are suggestive only.
-Log-normalizer mixing, which left the copy plateau first in the previous run, did not do so here, does not learn MQAR
-and costs +62\% per copy run; it stays outside 1.0. Without the gate, its signals, Hawkes and streak, or the clock, a
-copy run takes 17\%, 15\%, 8\% and 6\% less time; what these mechanisms buy is measured in open-ended generation.
+Log-normalizer mixing, which left the copy plateau first in all 3 seeds of the previous run, did so in 1 of 3 here,
+does not learn MQAR and costs +62\% per copy run; it stays outside 1.0. Without the gate, its signals, Hawkes and
+streak, or the clock, a copy run takes 17\%, 15\%, 8\% and 6\% less time; what these mechanisms buy is measured in
+open-ended generation.
 
 \subsection{Learning when to stop copying}
 \label{sec:quote}
@@ -586,10 +587,10 @@ $n$-gram sort shared across layers, a 14-bit radix sort, a grid-parallel scan).
 ASRN removes the dependence of the training work per token on the context length for finding where the current context
 occurred before and reusing what followed; release 1.0 adds numerical protections. At the scale tested it trains at a
 speed nearly independent of sequence length, its layer is the fastest measured unit beyond about 18--20k tokens, it
-copies beyond its training length when it leaves the initial plateau and keeps MQAR recall with 4$\times$ the pairs, and
-it led on WikiText-103, significantly against the Transformer++ and Mamba-2 but not against RWKV-7. In controlled
-open-ended generation its gate and repetition signals learn, without explicit supervision, to stop quotations at the
-length of the real text.
+copies beyond its training length when it leaves the initial plateau (2 of 3 seeds) and keeps MQAR recall with
+4$\times$ the pairs, and it led on WikiText-103, significantly against the Transformer++ and Mamba-2 but not against
+RWKV-7. In controlled open-ended generation its gate and repetition signals learn, without explicit supervision, to stop
+quotations at the length of the real text.
 
 \section*{Reproducibility}
 The code~\cite{calvario2026asrncode} is public (Apache 2.0) and archived with this preprint: the \texttt{asrn} package

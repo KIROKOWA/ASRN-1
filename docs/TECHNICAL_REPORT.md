@@ -1443,10 +1443,11 @@ necessary and sufficient for exact retrieval on copy and MQAR, where the regulat
 presence does not degrade accuracy and removing them leaves it, in the runs that learned, within seed variation. In
 controlled open-ended generation, the gate and the Hawkes and streak signals learn without explicit supervision to brake
 state aliasing: the longest written repetition streak stays at 10 tokens, as in the real text, against 21–27 without
-them (19–39 in the A100 replication), with practically the same validation loss. With release 1.0, a ~50M-parameter
-model trains at 163–172k tokens/s uncompiled and 199–210k compiled by parts on a single A100; the release includes a
-ready-to-run kit to scale beyond 100M parameters (`examples/train_100m/`) and supports FSDP2 sharding. The large-scale
-ablation of the regulation mechanisms and the other next steps are listed in Section 10.
+them (19–39 in the A100 replication); removing only the Hawkes and streak signals leaves the validation loss practically
+unchanged, so the brake shows in what the model writes, not in the loss. With release 1.0, a ~50M-parameter model trains
+at 163–172k tokens/s uncompiled and 199–210k compiled by parts on a single A100; the release includes a ready-to-run kit
+to scale beyond 100M parameters (`examples/train_100m/`) and supports FSDP2 sharding. The large-scale ablation of the
+regulation mechanisms and the other next steps are listed in Section 10.
 
 The expected results below are **predictions**, each with the experiment that would confirm or refute it.
 

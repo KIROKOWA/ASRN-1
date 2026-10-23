@@ -1518,10 +1518,11 @@ recuperación es necesario y suficiente para la recuperación exacta en copia y 
 no son intrusivos: su presencia no degrada la exactitud y quitarlos la deja, en las corridas que aprendieron, dentro de
 la variación entre semillas. En la generación abierta controlada, la puerta y las señales de Hawkes y de racha aprenden
 sin supervisión explícita a frenar el aliasing de estado: la racha de repetición escrita más larga se queda en 10
-piezas, como en el texto real, contra 21–27 sin ellas (19–39 en la replicación en la A100), con prácticamente la misma
-pérdida de validación. Con la versión 1.0, un modelo de ~50M parámetros entrena a 163–172k piezas/s sin compilar y a
-199–210k compilado por partes en una sola A100; la versión incluye un kit listo para correr para escalar más allá de
-100M parámetros (`examples/train_100m/`) y admite el reparto con FSDP2. La ablación a gran escala de los mecanismos de
+piezas, como en el texto real, contra 21–27 sin ellas (19–39 en la replicación en la A100); quitar solo las señales de
+Hawkes y de racha deja la pérdida de validación prácticamente igual, así que el freno se ve en lo que el modelo escribe,
+no en la pérdida. Con la versión 1.0, un modelo de ~50M parámetros entrena a 163–172k piezas/s sin compilar y a 199–210k
+compilado por partes en una sola A100; la versión incluye un kit listo para correr para escalar más allá de 100M
+parámetros (`examples/train_100m/`) y admite el reparto con FSDP2. La ablación a gran escala de los mecanismos de
 regulación y los demás pasos siguientes están en la sección 10.
 
 Los resultados esperados de abajo son **predicciones**, cada una con el experimento que la confirmaría o la refutaría.

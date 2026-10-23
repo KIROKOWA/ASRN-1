@@ -7,10 +7,10 @@ learned proper-time clock, and a copy gate that reads Hawkes intensities and a r
 protected layer of release 1.0, and its evaluation on one A100 against the original Mamba-2 and RWKV-7 and a
 FlashAttention-2 Transformer++: one layer from 1k to 262k tokens, training throughput of ~50M-parameter models
 (uncompiled and compiled), generation, long-range copy, MQAR, WikiText-103, an ablation, and the bounded-quotation
-experiment (on CPU, replicated on the A100) in which the gate learns when to stop copying. Every number comes from the
+experiment (on CPU, replicated on the A100) in which the gate learns when to stop copying. Every result comes from the
 ASRN 1.0 results ([`results/`](../results/README.md): `banco_a100/`, `citas/`, `citas_a100/`; the previous A100 run in
-`history/results/banco_a100_pt211/` only as a replication). [`docs/TECHNICAL_REPORT.md`](../docs/TECHNICAL_REPORT.md)
-is its long version.
+`history/results/banco_a100_pt211/` only as a replication, and the development runs in `history/` only as labelled
+development history). [`docs/TECHNICAL_REPORT.md`](../docs/TECHNICAL_REPORT.md) is its long version.
 
 | File | What it is |
 |---|---|
@@ -51,9 +51,10 @@ repetición), la capa con protecciones numéricas de la versión 1.0 y su evalua
 de Mamba-2 y RWKV-7 y un Transformer++ con FlashAttention-2: una capa de 1k a 262k piezas, la velocidad de
 entrenamiento de modelos de ~50 M de parámetros (sin compilar y compilados), la escritura, la copia desde lejos, MQAR,
 WikiText-103, una ablación y el experimento de citas acotadas (en CPU, repetido en la A100) en el que la puerta aprende
-cuándo dejar de copiar. Todas las cifras salen de los resultados de ASRN 1.0 ([`results/`](../results/README.md):
+cuándo dejar de copiar. Todos los resultados salen de los de ASRN 1.0 ([`results/`](../results/README.md):
 `banco_a100/`, `citas/`, `citas_a100/`; la corrida anterior en la A100, en `history/results/banco_a100_pt211/`, solo
-como repetición). [`docs/TECHNICAL_REPORT_es.md`](../docs/TECHNICAL_REPORT_es.md) es su versión larga.
+como repetición, y las corridas de desarrollo de `history/` solo como historia del desarrollo, marcada como tal).
+[`docs/TECHNICAL_REPORT_es.md`](../docs/TECHNICAL_REPORT_es.md) es su versión larga.
 
 | Archivo | Qué es |
 |---|---|
