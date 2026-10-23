@@ -1,9 +1,8 @@
 # ASRN — Adaptive Sparse Recurrence Network
 
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN/blob/main/benchmarks/asrn_colab.ipynb)
+[![tests](https://github.com/KIROKOWA/ASRN/actions/workflows/tests.yml/badge.svg)](https://github.com/KIROKOWA/ASRN/actions/workflows/tests.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-informational.svg)](docs/RELEASE_NOTES.md)
-[![Tests: 73 passed](https://img.shields.io/badge/tests-73%20passed-brightgreen.svg)](#running-the-tests)
 [![DOI: pending (Zenodo)](https://img.shields.io/badge/DOI-pending%20(Zenodo)-lightgrey.svg)](#citation)
 
 **Exact long-range copying for language models, with bounded work per token: learned hash tables find where the
@@ -12,6 +11,27 @@ current context appeared before, and a gated layer copies what came next.**
 [Versión en español](README.es.md) · [Architecture](docs/ARCHITECTURE.md) ·
 [Technical report](docs/TECHNICAL_REPORT.md) · [Release notes](docs/RELEASE_NOTES.md) · [Results](results/README.md) ·
 Version 1.0.0 · Apache License 2.0
+
+### Install and use
+
+```bash
+pip install git+https://github.com/KIROKOWA/ASRN      # Python >= 3.11, PyTorch >= 2.9; runs on CPU or GPU
+```
+
+```python
+import torch, asrn
+
+tokens = torch.tensor(list(open(asrn.nucleo.__file__, 'rb').read()))  # a text file's bytes as token ids (V = 256)
+model = asrn.create_model(V=256, d=64, n_capas=4, semilla=0)          # local blocks + ASRN layers (stable layer)
+asrn.train(model, tokens, largo=256, lote=8, pasos=200)               # AdamW, warmup + cosine; prints the loss
+sequences, logits = asrn.generate(model, tokens[:512], n_nuevos=200)  # 200 new tokens, O(1) work per new token
+print(bytes(sequences[0, 512:].tolist()).decode('utf-8', 'replace'))
+```
+
+Tested with Python 3.13 and PyTorch 2.11.0 and 2.14.1 (CPU and an NVIDIA A100); the
+[CI workflow](.github/workflows/tests.yml) runs both test suites on CPU with Python 3.11 and 3.13. Next: the
+[Quick start](#quick-start), the [100M training kit](examples/train_100m/README.md) for Colab, or
+[reproducing the A100 benchmark](#reproducing-the-benchmark) in Colab (about 4 h 50 min).
 
 ---
 
@@ -27,12 +47,22 @@ embedding of the token that followed each match. A gate decides how much to copy
 repeated n-grams (1 to 4 tokens) and a repetition streak, the streak through a learned non-monotone response. All
 recurrences run as a parallel associative scan, with fused Triton kernels on GPU. Activation memory is O(N), and in
 training each token scores at most 8 × 32 candidates per layer whatever the sequence length (the bucket and n-gram sorts
-are radix sorts on GPU); step-by-step generation is O(t) per token in 1.0, and O(1)-time generation is on the
-[roadmap](#roadmap--future-work-v11).
+are radix sorts on GPU). Step-by-step generation costs O(1) time per new token, however long the text: each table keeps
+a ring with the 32 most recent positions of each bucket, and the Hawkes intensity is carried per n-gram as a running
+state. Its memory still grows with the text, because what is copied must be stored.
 
 The full model stacks causal local blocks (a short convolution and an MLP) and places one ASRN layer after every
-second block. It has no positional table. The [architecture document](docs/ARCHITECTURE.md) has the diagrams, and the
+second block. It has no positional table. The diagram shows the model and the inside of an ASRN layer; the
+[architecture document](docs/ARCHITECTURE.md) has the detailed diagrams, and the
 [technical report](docs/TECHNICAL_REPORT.md) has every formula.
+
+<p align="center"><img src="docs/asrn_architecture.svg" width="100%"
+alt="ASRN 1.0 architecture. Left: the language model, causal local blocks with an ASRN layer after every second
+block, a final LayerNorm and a tied output head. Right: inside an ASRN layer. Where to copy: learned sign hashes put
+each position in a bucket of each of 8 tables, and each token scores its 32 most recent bucket mates and copies the
+token that followed each match. A learned proper-time clock sets the time decay. Whether to copy: seen flags of 1- to
+4-token n-grams, Hawkes intensities and a repetition streak feed a gate. Below: training cost, O(1) writing per new
+token and the numerical protections of the stable layer."></p>
 
 > Code identifiers and docstrings are in Spanish, the author's language. The package also exports English aliases for
 > its main names (`asrn.ASRNLayer`, `asrn.create_model`, `asrn.train`, ...; see [Quick start](#quick-start)). A short
@@ -41,10 +71,10 @@ second block. It has no positional table. The [architecture document](docs/ARCHI
 
 ### Where to start
 
-1. **Install** the package: [Installation](#installation) (`pip install .`).
+1. **Install** the package: [Installation](#installation) (`pip install .` from a clone, or straight from GitHub).
 2. **Try it** on CPU in seconds: [Quick start](#quick-start) builds a layer and a full model, and the
    [command line](#command-line) trains one.
-3. **Check it**: [Running the tests](#running-the-tests) (73 tests on CPU, 7 checks on GPU).
+3. **Check it**: [Running the tests](#running-the-tests) (76 tests on CPU, 7 checks on GPU).
 4. **Reproduce the benchmark** on CPU or in Colab on an A100: [Reproducing the benchmark](#reproducing-the-benchmark).
    The shipped results are in [`results/`](results/README.md).
 5. **Read how it works**: the [architecture](docs/ARCHITECTURE.md) (diagrams), the
@@ -58,10 +88,13 @@ second block. It has no positional table. The [architecture document](docs/ARCHI
   *stable layer* (`CapaASRNEstable`), with numerical protection group A switched on. It has the same parameters as
   the v89 core layer and computes the same function up to rounding (1.3·10⁻⁷ in the logits). Checkpoints load in
   either layer, and `asrn.cargar` reads models saved by v83 through v89.
+- **Generation in O(1) time per new token** (`asrn.generate`). It matches the previous O(t) writer and the whole-text
+  forward pass up to 2.2·10⁻⁷; see [O(1) generation](#o1-generation-new-in-10).
 - **A training command line**: `python -m asrn` (also installed as `asrn-train`), with FSDP for several processes.
 - **A benchmark on an NVIDIA A100** against the official Mamba-2 (`mamba_ssm`) and RWKV-7
   (`flash-linear-attention`) and against our Transformer++. The benchmark records what favours ASRN and what does not.
-- **The development history** of v85–v89 in [`history/`](history/README.md). It is not part of the release.
+- **The development history** of v85–v89 in [`history/`](history/README.md). It is not part of the package; it is
+  kept because the documents cite it as evidence.
 
 See the [release notes](docs/RELEASE_NOTES.md) for the full list of changes.
 
@@ -72,7 +105,9 @@ See the [release notes](docs/RELEASE_NOTES.md) for the full list of changes.
 The models were trained and timed on one NVIDIA A100-SXM4-80GB in Colab on October 17, 2026, with PyTorch 2.14.1, in
 bf16. Only the two compiled-training rows are compiled; every other row ran uncompiled. For the quality rows, each
 model used the better of two learning rates (10⁻³, 3·10⁻³) on seed 0, and the figures are the mean ± standard deviation
-of 3 seeds unless the cell says otherwise. ASRN is the 1.0 stable layer (group A). Every number in the table is in
+of 3 seeds unless the cell says otherwise. ASRN is the 1.0 stable layer (group A). The forward pass and gradients of
+1.0.0 are bit-identical to the code of this run, so every number applies unchanged to 1.0.0 except the generation
+timing, which was measured with the previous O(t) writer (footnote ⁴). Every number in the table is in
 [`results/banco_a100/`](results/banco_a100/RESUMEN.md), and the p-values in footnote ³ are paired t-tests on its
 per-seed values. The previous A100 run (October 9 and 11, PyTorch 2.11, uncompiled) is kept as a replication in
 [`history/results/banco_a100_pt211/`](history/results/banco_a100_pt211/RESUMEN.md), and the earlier development run
@@ -87,7 +122,7 @@ cited in footnote ³ is in [`history/results/`](history/results/README.md).
 | ~50M model, training throughput at 32,768 tokens/sequence (tokens/s) | **163,023** | 78,400 | 114,544 | 45,895 |
 | ~50M model, compiled, training throughput at 1,024 tokens/sequence (tokens/s) ⁶ | 210,413 | **262,909** | — | — |
 | ~50M model, compiled, training throughput at 32,768 tokens/sequence (tokens/s) ⁶ | **198,826** | 90,540 | — | — |
-| ~50M model, generation with a 65,536-token context (ms/token) | 43.1 | **15.2** ⁴ | 24.5 | 39.5 |
+| ~50M model, generation with a 65,536-token context (ms/token) ⁴ | 43.1 | **15.2** | 24.5 | 39.5 |
 | Copy, accuracy at 4× the training length (%) | **99.99, 99.98** (2 of 3 seeds) ⁷ | 0.2 ± 0.0 | 0.2 ± 0.0 ¹ | 0.2 ± 0.0 ¹ |
 | MQAR, accuracy with 4× the training pairs (%) | **99.7 ± 0.4** | 0.3 ± 0.1 ² | 26.1 ± 25.6 | 16.5 ± 9.3 |
 | WikiText-103 perplexity, 1,024-token context (~45M params) | **67.91 ± 1.00** | 93.27 ± 1.07 ⁵ | 74.25 ± 0.92 | 75.81 ± 6.39 ³ |
@@ -100,7 +135,10 @@ of this protocol, not a limit of attention.
 ³ ASRN is ahead of RWKV-7 in each seed, but the difference is not significant (paired p = 0.13, n = 3; 0.084 at 4,096
 tokens). In an earlier development run with another protocol and a reimplemented RWKV-7, RWKV-7 was the best on text
 (47.87 vs 57.02 for ASRN).
-⁴ Per-token time at batch 1, measured after the prefix. The prefix pass now computes logits for the last position only
+⁴ ASRN's generation figures (time per token, prefix and memory) were measured with the O(t) writer of this run's code.
+1.0.0 writes in O(1) per new token, and that writer has not been measured on the A100 yet (on CPU its time per token
+does not grow with the context: see [O(1) generation](#o1-generation-new-in-10)).
+Per-token time at batch 1, measured after the prefix. The prefix pass now computes logits for the last position only
 (the previous run computed them for all 65,536 prefix positions of Transformer++). Re-measured at 65,536 tokens, the
 prefix takes 0.387 s for Transformer++, 0.140 s for ASRN and 0.139 s for Mamba-2, and the peak memory of the whole
 generation, prefix included, is 2.53, 3.82 and 1.26 GB. RWKV-7's prefix (111–131 s at every length) is dominated by
@@ -169,10 +207,11 @@ memory, generation and the ablation.*
   compiled.
 - **Memory per layer.** One ASRN layer needs about 40 KiB of peak training memory per token, against 20 KiB for
   attention and 31 KiB for a Mamba-2 block (RWKV-7: 79 KiB).
-- **Generation.** It is the slowest of the four at batch 1 (43 ms/token). The GPU time is flat with context (slope
-  3.0 ns per context token, 95% CI −25 to 31 ns), probably because kernel launches dominate (not profiled). The
-  algorithm is O(t) per new token: on CPU, with a small model, it takes 3.8 ms/token at 512 tokens of context and
-  14.6 ms/token at 32,768.
+- **Generation on the A100.** It was the slowest of the four at batch 1 (43 ms/token), measured with the O(t) writer of
+  this run's code. The GPU time was flat with context (slope 3.0 ns per context token, 95% CI −25 to 31 ns), probably
+  because kernel launches dominate (not profiled), so the O(t) term did not show. 1.0.0 writes in O(1) per new token,
+  but that writer has not been measured on the A100 yet; on CPU it removes the growth with the context (see
+  [O(1) generation](#o1-generation-new-in-10)).
 - **Learning speed within the training length.** Transformer++ learns the copy task in ≤ 200 steps. At the same
   learning rate ASRN needs 1,000 steps when it leaves the initial plateau (1,000–1,200 in the previous run), and
   leaving it within 2,000 steps is not guaranteed (it did in 5 of 6 base runs across both A100 runs). No comparison
@@ -254,11 +293,45 @@ from ~1M tokens per sequence and necessary from ~16M. Group B (`tope_puerta`, `k
 is off by default and intended for training from scratch on long inputs. `RecorteDinamico` clips the gradient per
 parameter group (clock, gate, rest) with an adaptive threshold.
 
+### O(1) generation (new in 1.0)
+
+Writing step by step (`asrn.generate`, i.e. `escribir`) costs O(1) time per new token, independent of how much text
+there is; before 1.0.0 it was O(t). Each table keeps, per bucket, a ring with the 32 most recent positions, exactly the
+keys the previous writer chose among the whole memory, so the new token scores only its 8 × 32 candidates. The Hawkes
+intensity is carried per n-gram key (the clock and the intensity at the key's last occurrence), the same recurrence
+that the whole-text scan uses, and the repetition streak is one number. On CPU, the O(1) writer equals the previous
+O(t) writer and the whole-text forward pass up to 2.2·10⁻⁷, and `escribir()` gives the same token sequences as the
+previous implementation in 192 of 192 combinations of sampling options.
+
+Time per new token on CPU ([`results/escritura_cpu/`](results/escritura_cpu/RESUMEN.md),
+[`benchmarks/medir_escritura.py`](benchmarks/medir_escritura.py)): 4 threads, PyTorch 2.14.1, an ASRN model of 700,484
+parameters, batch 1, no sampling, median of 9 batches of 32 tokens, the two writers interleaved at each context.
+
+| Context (tokens) | O(1) writer (ms/token) | O(t) writer (ms/token) | O(1) writer, prompt (s) | O(t) writer, prompt (s) |
+|---|---|---|---|---|
+| 512 | **12.45** | 15.80 | 0.10 | 0.06 |
+| 2,048 | **12.47** | 16.73 | 0.26 | 0.20 |
+| 8,192 | **10.68** | 19.02 | 0.77 | 0.70 |
+| 32,768 | **11.26** | 37.12 | 3.60 | 2.73 |
+| 131,072 | **9.49** | 91.67 | 29.04 | 20.44 |
+
+The slope of the time per token against the context is −19.21 ns per context token for the O(1) writer (95% CI −41.54
+to 3.12, indistinguishable from zero) and 583.31 ns for the O(t) writer (95% CI 537.13 to 629.49). At 131,072 tokens
+the O(1) writer is 9.7× faster per token, and 1.27× at 512. Its prompt pass also fills the rings and the Hawkes state,
+profiled at about 0.3 s at 32,768 tokens and 1.3 s at 131,072; the differences in the table are larger because the
+prompt time varies from run to run on this shared 4-core machine (the same prompt pass took 14.8–23.5 s at 131,072
+tokens in four repetitions). Memory still grows with the text (each position's cached features), plus fixed rings of
+17 MiB per ASRN layer per sequence at the default sizes, about 120 MiB per sequence for the ~50M benchmark model. The
+O(1) writer has not been measured on the A100 yet: the A100 generation figures above come from the O(t) writer, and
+the notebook's generation section now runs the O(1) writer, so the next Colab run measures it.
+
 ---
 
 ## Installation
 
 ```bash
+pip install git+https://github.com/KIROKOWA/ASRN   # the package only, straight from GitHub
+# or from a clone, with the tests, the benchmark and the examples:
 git clone https://github.com/KIROKOWA/ASRN.git
 cd ASRN
 pip install .                  # Python >= 3.11, PyTorch >= 2.9, NumPy
@@ -411,21 +484,23 @@ python -m asrn --datos tokens.bin --reanudar modelo.pt --guardar modelo.pt --pas
 ## Running the tests
 
 ```bash
-python tests/test_nucleo.py          # 55 tests of the core (a few minutes on CPU)
+python tests/test_nucleo.py          # 57 tests of the core (a few minutes on CPU)
 python tests/test_nucleo.py fsdp     # only the tests whose name contains "fsdp"
-python tests/test_estable.py         # 18 tests of the stable layer, the package API and the English aliases
+python tests/test_estable.py         # 19 tests of the stable layer, the package API and the English aliases
 python tests/verificar_gpu.py        # 7 GPU checks: bf16, checkpoint memory, FSDP with NCCL, torch.compile,
                                      #   GPU = CPU, causality, step-by-step generation = full sequence
 ```
 
-The core tests cover the Triton kernels against their PyTorch paths, gradient checkpointing, saving, loading and
-resuming, meta-device construction, FSDP2 with two CPU processes, causality and edge cases. On CPU, the Triton kernels
-run in the interpreter. For 1.0.0 both suites pass in full on CPU with PyTorch 2.14.1: 55 / 55 and 18 / 18. On the
-Colab A100 machine (October 17, 2026, PyTorch 2.14.1) they pass 55 / 55 and 18 / 18 as well, and the GPU checks pass
-7 / 7, including `torch.compile` (see [`results/banco_a100/`](results/banco_a100/RESUMEN.md)). With
-PyTorch 2.11.0, 53 core tests pass and the two `torch.compile` tests are skipped (they need 2.14), and the stable suite
-passes 18 / 18; on that version, Triton 3.6 runs the kernel tests in its interpreter only with NumPy < 2.4. See the
-[release notes](docs/RELEASE_NOTES.md#verification).
+The core tests cover the Triton kernels against their PyTorch paths, the O(1) writer against the O(t) writer and the
+whole-text pass, gradient checkpointing, saving, loading and resuming, meta-device construction, FSDP2 with two CPU
+processes, causality and edge cases. On CPU, the Triton kernels run in the interpreter. For 1.0.0 both suites pass in
+full on CPU with PyTorch 2.14.1: 57 / 57 and 19 / 19 (76 tests). The A100 run of October 17, 2026 (PyTorch 2.14.1)
+passed the suites of that time, 55 / 55 and 18 / 18, and the GPU checks 7 / 7, including `torch.compile` (see
+[`results/banco_a100/`](results/banco_a100/RESUMEN.md)). With PyTorch 2.11.0 (suites of that time), 53 core tests
+passed and the two `torch.compile` tests were skipped (they need 2.14), and the stable suite passed 18 / 18; on that
+version, Triton 3.6 runs the kernel tests in its interpreter only with NumPy < 2.4. The
+[CI workflow](.github/workflows/tests.yml) runs both suites on CPU with Python 3.11 and 3.13; without Triton, the
+kernel-versus-PyTorch tests are skipped. See the [release notes](docs/RELEASE_NOTES.md#verification).
 
 ## Reproducing the benchmark
 
@@ -437,22 +512,28 @@ python benchmarks/banco_asrn.py costo latencia escritura            # ~5 min
 TRITON_INTERPRET=1 python benchmarks/banco_asrn.py costo_kernel     # saved bytes with the Triton kernel
 python benchmarks/banco_asrn.py calidad ablacion --tareas copia,mqar   # hours on CPU
 python benchmarks/banco_asrn.py resumir                             # tables in results/banco_cpu/RESUMEN.md
+python benchmarks/medir_escritura.py                                # O(1) and O(t) writers: results/escritura_cpu/
 ```
 
-These commands write to `results/banco_cpu/` and replace the shipped results; add `--salida /tmp/banco_cpu` to each
-command to keep them.
+These commands write to `results/banco_cpu/` (`medir_escritura.py` to `results/escritura_cpu/`) and replace the
+shipped results; add `--salida /tmp/banco_cpu` (or another folder) to each command to keep them.
 
 The CPU text task reads the Vim 9.1 documentation from `/usr/share/vim/vim91/doc` (package `vim-runtime`).
 
 **On an A100**, open [`benchmarks/asrn_colab.ipynb`](benchmarks/asrn_colab.ipynb) in Colab with an A100 runtime and
-choose *Run all*. This one notebook runs everything on the GPU with PyTorch 2.14: it installs PyTorch 2.14.1 (the
-session restarts once; then *Run all* again), the test suites and the 7 GPU checks, the GPU stability checks, one layer,
-the ~50M model (also compiled), generation, copy, MQAR, WikiText-103, the ablation and the bounded-quotation experiment.
-It installs the official rivals; if an original rival does not train on that GPU, it falls back to the reimplementation
-in `rivales_lineales.py` and records this in the `implementacion` column. It saves every section to Google Drive as soon
-as the section finishes and resumes after a disconnection. The full run of October 17, 2026 took ~4.7 h of sections on
-an A100, and its results are in `results/banco_a100/` and `results/citas_a100/`; a quick mode is estimated at
-~1 h 45 min.
+choose *Run all*:
+
+[![Open in Colab: reproduce the A100 benchmark](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN/blob/main/benchmarks/asrn_colab.ipynb)
+**Reproduce the A100 benchmark in Colab** (A100 runtime; the full run takes about 4 h 50 min).
+
+This one notebook runs everything on the GPU with PyTorch 2.14: it installs PyTorch 2.14.1 (the session restarts once;
+then *Run all* again), the test suites and the 7 GPU checks, the GPU stability checks, one layer, the ~50M model (also
+compiled), generation (now with the O(1) writer), copy, MQAR, WikiText-103, the ablation and the bounded-quotation
+experiment. It installs the official rivals; if an original rival does not train on that GPU, it falls back to the
+reimplementation in `rivales_lineales.py` and records this in the `implementacion` column. It saves every section to
+Google Drive as soon as the section finishes and resumes after a disconnection. The full run of October 17, 2026 took
+~4.7 h of sections on an A100 (the notebook's first cell gives the time of each section), and its results are in
+`results/banco_a100/` and `results/citas_a100/`; a quick mode is estimated at ~1 h 45 min.
 
 **The bounded-quotation experiment** (CPU; the Colab notebook also runs it on the GPU, into `results/citas_a100/`)
 trains the full 1.0 stable layer and four variants (`sin_hawkes_racha`, `puerta_sin_senales`, `sin_puerta`, `sin_reloj`)

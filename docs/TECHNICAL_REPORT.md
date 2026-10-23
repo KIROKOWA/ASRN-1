@@ -393,9 +393,9 @@ independent of $t$:
 - **Whether to copy: a Hawkes state per $n$-gram key** (`_MemoriaHawkes`). For each key it keeps the clock of its last
   occurrence, $B_u$, and $A=\lambda_n+\alpha$ at that moment; then $\lambda_n(t)=e^{-\kappa_n(B_t-B_u)}A$, and
   afterwards $A\leftarrow\lambda_n(t)+\alpha_t$ and $B_u\leftarrow B_t$. This is the sum of Section 4.5 carried as the
-  recurrence that the whole-text associative scan uses. Keys are looked up in Python dictionaries, computed on the CPU
-  from the sampled tokens (no wait for the GPU); the states stay on the device. The streak was already one number per
-  layer.
+  recurrence that the whole-text associative scan uses. The keys are computed on the CPU from the sampled tokens and
+  looked up in Python dictionaries (no wait for the GPU); the states stay on the device. The streak was already one
+  number per layer.
 - **Sampling helpers.** The quotation-preserving temperature (Section 4.7) and `no_repetir_ngramas` read $n$-gram
   dictionaries updated with each token (`_Ngramas`) instead of rescanning the text, and the generated text lives in a
   preallocated buffer.
@@ -1535,10 +1535,10 @@ state aliasing: the longest written repetition streak stays at 10 tokens, as in 
 them (19–39 in the A100 replication); removing only the Hawkes and streak signals leaves the validation loss practically
 unchanged, so the brake shows in what the model writes, not in the loss. With release 1.0, a ~50M-parameter model trains
 at 163–172k tokens/s uncompiled and 199–210k compiled by parts on a single A100; the release includes a ready-to-run kit
-to scale beyond 100M parameters (`examples/train_100m/`) and supports FSDP2 sharding. It generates in $O(1)$ time per
+to scale beyond 100M parameters (`examples/train_100m/`) and supports FSDP2 sharding. Generation costs $O(1)$ time per
 new token: with a ~0.7M-parameter model on CPU, 9.49–12.47 ms per token from 512 to 131,072 tokens of context, 9.7×
-faster than the earlier $O(t)$ writer at 131,072; on the A100 the $O(1)$ writer has not been measured yet. The large-scale ablation of the regulation
-mechanisms and the other next steps are listed in Section 10.
+faster than the earlier $O(t)$ writer at 131,072; on the A100 the $O(1)$ writer has not been measured yet. The
+large-scale ablation of the regulation mechanisms and the other next steps are listed in Section 10.
 
 The expected results below are **predictions**, each with the experiment that would confirm or refute it.
 
