@@ -495,12 +495,11 @@ The core tests cover the Triton kernels against their PyTorch paths, the O(1) wr
 whole-text pass, gradient checkpointing, saving, loading and resuming, meta-device construction, FSDP2 with two CPU
 processes, causality and edge cases. On CPU, the Triton kernels run in the interpreter. For 1.0.0 both suites pass in
 full on CPU with Python 3.13.16, PyTorch 2.14.1 and Triton 3.8.0: 57 / 57 and 19 / 19 (76 tests). The A100 run of
-October 17, 2026 (PyTorch 2.14.1)
-passed the suites of that time, 55 / 55 and 18 / 18, and the GPU checks 7 / 7, including `torch.compile` (see
-[`results/banco_a100/`](results/banco_a100/RESUMEN.md)). With PyTorch 2.11.0 (suites of that time), 53 core tests
-passed and the two `torch.compile` tests were skipped (they need 2.14), and the stable suite passed 18 / 18; on that
-version, Triton 3.6 runs the kernel tests in its interpreter only with NumPy < 2.4. The
-[CI workflow](.github/workflows/tests.yml) runs both suites on CPU with Python 3.11 and 3.13; without Triton, the
+October 17, 2026 (PyTorch 2.14.1) passed the suites of that time, 55 / 55 and 18 / 18, and the GPU checks 7 / 7,
+including `torch.compile` (see [`results/banco_a100/`](results/banco_a100/RESUMEN.md)). With PyTorch 2.11.0, 55 core
+tests pass and the two `torch.compile` tests are skipped (they need 2.14), and the stable suite passes 19 / 19; on that
+version, Triton 3.6 runs the kernel tests in its interpreter only with NumPy < 2.4. The [CI
+workflow](.github/workflows/tests.yml) runs both suites on CPU with Python 3.11 and 3.13; without Triton, the
 kernel-versus-PyTorch tests are skipped. See the [release notes](docs/RELEASE_NOTES.md#verification).
 
 ## Reproducing the benchmark

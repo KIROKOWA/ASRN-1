@@ -33,8 +33,8 @@ development documents are in Spanish.
 - **The full test suite passes.** The current suites, 57 core tests and 19 tests of the stable layer and the package
   API (76 in total), pass 57 / 57 and 19 / 19 on CPU with PyTorch 2.14.1 (23 October 2026). The suites of the A100 run
   of 17 October (55 and 18 tests) passed 55 / 55 and 18 / 18 both on CPU and on the Colab A100 machine, where the 7 / 7
-  GPU checks also passed, `torch.compile` included. With PyTorch 2.11.0 on CPU (suites of that time), the two
-  `torch.compile` tests of the core were skipped (53 passed) and the stable suite passed 18 / 18. A GitHub Actions
+  GPU checks also passed, `torch.compile` included. With PyTorch 2.11.0 on CPU, the two `torch.compile`
+  tests of the core are skipped (55 pass) and the stable suite passes 19 / 19. A GitHub Actions
   workflow runs both suites on CPU with Python 3.11 and 3.13 (see [Verification](#verification)).
 - **The stable layer is the default.** `asrn.crear_modelo`, `asrn.crear_desde_config` and `asrn.cargar` return models
   whose ASRN layers are `CapaASRNEstable` with protection group A. They have the same parameters as the v89 layer and
@@ -662,6 +662,7 @@ one-process NCCL check on the A100. The next versions build on this:
 | Same CPU, one thread (`OMP_NUM_THREADS=1`), after the reorganization of 1.0 (folder names in English, v85/v87 comparisons removed), 16 October 2026 | `python tests/test_nucleo.py`; `python tests/test_estable.py` | PyTorch 2.14.1 (Triton 3.8, NumPy 2.5.3): **55 / 55** and **18 / 18** pass. PyTorch 2.11.0 (Triton 3.6, NumPy 2.3.5): 53 pass and 2 skipped (`torch.compile`, needs 2.14), **18 / 18** pass |
 | Fresh virtual environment (Python 3.13, PyTorch 2.14.1), 15 October 2026 | `pip install .` (no build isolation, no dependency resolution) | Installs `asrn 1.0.0` and the `asrn-train` entry point |
 | CPU (4 cores, Python 3.13, PyTorch 2.14.1, Triton 3.8), 23 October 2026, with the O(1) writer | `python tests/test_nucleo.py`; `python tests/test_estable.py` (the current suites: 57 and 19 tests, 76 in total) | **57 / 57** and **19 / 19** pass |
+| Same CPU, PyTorch 2.11.0 (Triton 3.6.0, NumPy 2.3.5), 23 October 2026, with the O(1) writer | Same two suites | 55 pass and 2 skipped (`torch.compile`, needs 2.14); **19 / 19** pass |
 | Same CPU, PyTorch 2.14.1, 23 October 2026 | O(1) writer against the O(t) writer and the whole-text forward pass (`test_escritura_o1_igual_que_o_t` in both suites, `test_anillo_y_ngramas_como_su_definicion`): v89 and stable layer, rings that overflow, batches of 1–3, prompts of 1, 2 and 40 tokens, with and without prompt-only copy memory | Equal: max difference 2.2·10⁻⁷ |
 | Same CPU, PyTorch 2.14.1, 23 October 2026 | `escribir()` against the previous O(t) implementation in 192 combinations of sampling options (temperature, top-k, top-p, prompt-only copy memory, quotation-preserving temperature, repetition penalty, no-repeat n-grams), v89 and stable layer | Same token sequences and logits within 10⁻⁴ in **192 / 192** |
 | Same CPU (4 threads, PyTorch 2.14.1), 23 October 2026 | `benchmarks/medir_escritura.py`: ms per new token and prompt time against the context (512 to 131,072 tokens), O(1) against O(t) writer | [`results/escritura_cpu/`](../results/escritura_cpu/RESUMEN.md): O(1) 9.49–12.47 ms per token, slope −19.21 ns per context token (95% CI −41.54 to 3.12); O(t) 15.80–91.67 ms, slope 583.31 ns (537.13 to 629.49) |

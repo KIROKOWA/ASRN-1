@@ -36,8 +36,8 @@ A100, PyTorch 2.11), y `history/docs/` (el whitepaper de v89 y el registro de ve
   API del paquete (76 en total), pasan 57 / 57 y 19 / 19 en CPU con PyTorch 2.14.1 (23 de octubre de 2026). Las
   baterías de la ejecución en la A100 del 17 de octubre (55 y 18 pruebas) pasaron 55 / 55 y 18 / 18 tanto en CPU como
   en la máquina de la A100 de Colab, donde también pasaron las 7 / 7 comprobaciones en GPU, `torch.compile` incluido.
-  Con PyTorch 2.11.0 en CPU (baterías de ese momento) se saltaron las dos pruebas de `torch.compile` del núcleo
-  (pasaron 53) y la batería de la capa estable pasó 18 / 18. Un flujo de GitHub Actions corre las dos baterías en CPU
+  Con PyTorch 2.11.0 en CPU se saltan las dos pruebas de `torch.compile` del núcleo (pasan 55) y la batería
+  de la capa estable pasa 19 / 19. Un flujo de GitHub Actions corre las dos baterías en CPU
   con Python 3.11 y 3.13 (ver [Verificación](#verificación)).
 - **La capa estable es la de por omisión.** `asrn.crear_modelo`, `asrn.crear_desde_config` y `asrn.cargar` devuelven
   modelos cuyas capas ASRN son `CapaASRNEstable` con el grupo A de protecciones. Tienen los mismos parámetros que la
@@ -689,6 +689,7 @@ versiones parten de ahí:
 | La misma CPU, un hilo (`OMP_NUM_THREADS=1`), después de la reorganización de 1.0 (nombres de carpetas en inglés, sin las comparaciones con v85/v87), 16 de octubre de 2026 | `python tests/test_nucleo.py`; `python tests/test_estable.py` | PyTorch 2.14.1 (Triton 3.8, NumPy 2.5.3): pasan **55 / 55** y **18 / 18**. PyTorch 2.11.0 (Triton 3.6, NumPy 2.3.5): 53 pasan y 2 se saltan (`torch.compile`, necesita 2.14); pasan **18 / 18** |
 | Un entorno virtual nuevo (Python 3.13, PyTorch 2.14.1), 15 de octubre de 2026 | `pip install .` (sin aislamiento de compilación y sin resolver dependencias) | Instala `asrn 1.0.0` y el comando `asrn-train` |
 | CPU (4 núcleos, Python 3.13, PyTorch 2.14.1, Triton 3.8), 23 de octubre de 2026, con la escritura O(1) | `python tests/test_nucleo.py`; `python tests/test_estable.py` (las baterías actuales: 57 y 19 pruebas, 76 en total) | Pasan **57 / 57** y **19 / 19** |
+| La misma CPU, PyTorch 2.11.0 (Triton 3.6.0, NumPy 2.3.5), 23 de octubre de 2026, con la escritura O(1) | Las mismas dos baterías | 55 pasan y 2 se saltan (`torch.compile`, necesita 2.14); pasan **19 / 19** |
 | La misma CPU, PyTorch 2.14.1, 23 de octubre de 2026 | Escritura O(1) contra la escritura O(t) y la ida sobre el texto entero (`test_escritura_o1_igual_que_o_t` en las dos baterías, `test_anillo_y_ngramas_como_su_definicion`): capa de v89 y estable, anillos que se desbordan, lotes de 1 a 3, inicios de 1, 2 y 40 piezas, con y sin la memoria de lo ajeno | Iguales: diferencia máxima 2.2·10⁻⁷ |
 | La misma CPU, PyTorch 2.14.1, 23 de octubre de 2026 | `escribir()` contra la implementación O(t) anterior en 192 combinaciones de opciones de muestreo (temperatura, top-k, top-p, memoria de lo ajeno, temperatura que conserva la cita, pena de repetición, prohibición de n-gramas), capa de v89 y estable | Las mismas secuencias de piezas y logits a menos de 10⁻⁴ en **192 / 192** |
 | La misma CPU (4 hilos, PyTorch 2.14.1), 23 de octubre de 2026 | `benchmarks/medir_escritura.py`: ms por pieza nueva y tiempo del inicio según el contexto (de 512 a 131 072 piezas), escritura O(1) contra O(t) | [`results/escritura_cpu/`](../results/escritura_cpu/RESUMEN.md): O(1) 9.49–12.47 ms por pieza, pendiente −19.21 ns por pieza de contexto (IC del 95% de −41.54 a 3.12); O(t) 15.80–91.67 ms, pendiente 583.31 ns (537.13 a 629.49) |

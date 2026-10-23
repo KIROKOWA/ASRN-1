@@ -1144,16 +1144,17 @@ non-parametric test can go below two-sided $p=0.10$ (the t-tests above assume no
 ### 6.8 Tests
 
 In release 1.0.0, `tests/test_nucleo.py` holds 57 tests of the core and `tests/test_estable.py` 19 tests of the stable
-layer and the package API (15 at the time of the stability review, plus the package API, command-line and
-English-alias tests and the writer test), 76 in total, and `tests/verificar_gpu.py` 7 GPU checks. The tests added with
-the $O(1)$ writer are `test_escritura_o1_igual_que_o_t` (in both suites: $O(1)$ writer = $O(t)$ writer = whole-text
-forward, Section 2.11) and `test_anillo_y_ngramas_como_su_definicion` (core). The GitHub Actions workflow
+layer and the package API (15 at the time of the stability review, plus the package API, command-line and English-alias
+tests and the writer test), 76 in total, and `tests/verificar_gpu.py` 7 GPU checks. The tests added with the $O(1)$
+writer are `test_escritura_o1_igual_que_o_t` (in both suites: $O(1)$ writer = $O(t)$ writer = whole-text forward,
+Section 2.11) and `test_anillo_y_ngramas_como_su_definicion` (core). The GitHub Actions workflow
 (`.github/workflows/tests.yml`) runs both suites on CPU with Python 3.11 and 3.13; without Triton the kernel-vs-PyTorch
-tests are skipped. Both suites pass in full on CPU (57 / 57 and 19 / 19; Python 3.13.16, PyTorch 2.14.1, Triton
-3.8.0, 23 October 2026). Tested environments: Python 3.13 with PyTorch 2.11.0 and 2.14.1 (CPU, A100). Before the $O(1)$
-writer, the suites (55 and 18 tests, as in the A100 run) passed in full on CPU with PyTorch 2.14.1 (55 / 55 and
-18 / 18); with PyTorch 2.11.0 the core suite gave 53 passed and 2 skipped (the `torch.compile` tests, which need 2.14)
-and the stable suite 18 / 18.
+tests are skipped. Both suites pass in full on CPU (57 / 57 and 19 / 19; Python 3.13.16, PyTorch 2.14.1, Triton 3.8.0,
+23 October 2026); with PyTorch 2.11.0 (Triton 3.6.0, NumPy 2.3.5) the core suite gives 55 passed and 2 skipped (the
+`torch.compile` tests, which need 2.14) and the stable suite 19 / 19. Tested environments: Python 3.13 with PyTorch
+2.11.0 and 2.14.1 (CPU, A100). Before the $O(1)$ writer, the suites (55 and 18 tests, as in the A100 run) passed in full
+on CPU with PyTorch 2.14.1 (55 / 55 and 18 / 18); with PyTorch 2.11.0 the core suite gave 53 passed and 2 skipped (the
+`torch.compile` tests, which need 2.14) and the stable suite 18 / 18.
 
 On the A100 [A100-Oct17] the suites of that time passed in full: the core suite 55 / 55 (5.3 min), the stable suite
 18 / 18 (1.0 min) and all 7 GPU checks, **including `torch.compile`** (compiled vs eager: logits within

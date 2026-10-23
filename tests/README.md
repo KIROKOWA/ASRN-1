@@ -37,13 +37,13 @@ are skipped and every other test runs the PyTorch path; the GPU checks run only 
 
 - On CPU the Triton kernels run in Triton's interpreter (`TRITON_INTERPRET=1`, set by the tests themselves), which
   checks the arithmetic, not the speed. Without Triton installed, the kernel tests are reported as skipped.
-- On CPU with Python 3.13.16, PyTorch 2.14.1 and Triton 3.8.0 both suites pass in full: 57 / 57 and 19 / 19. The
-  Colab A100 run (PyTorch 2.14.1, 17 October 2026) passed the suites of that time in full, 55 / 55 and 18 / 18, and
+- On CPU with Python 3.13.16, PyTorch 2.14.1 and Triton 3.8.0 both suites pass in full: 57 / 57 and 19 / 19. The Colab
+  A100 run (PyTorch 2.14.1, 17 October 2026) passed the suites of that time in full, 55 / 55 and 18 / 18, and
   `verificar_gpu.py` 7 / 7, `torch.compile` included (field `pruebas` of
-  [`results/banco_a100/resultados.json`](../results/banco_a100/resultados.json)). With PyTorch 2.11.0 the two
-  `torch.compile` tests of the core are skipped (the compiler fails with this model before 2.14); with the suites of
-  that time, 53 passed and 2 were skipped, and the stable suite passed 18 / 18. Tested environments: Python 3.13 with
-  PyTorch 2.11.0 and 2.14.1 (CPU, A100); CI on Python 3.11 and 3.13 (CPU).
+  [`results/banco_a100/resultados.json`](../results/banco_a100/resultados.json)). With PyTorch 2.11.0 (Triton 3.6.0,
+  NumPy 2.3.5) the two `torch.compile` tests of the core are skipped (the compiler fails with this model before 2.14):
+  55 pass and 2 are skipped, and the stable suite passes 19 / 19 (23 October 2026). Tested environments: Python 3.13
+  with PyTorch 2.11.0 and 2.14.1 (CPU, A100); CI on Python 3.11 and 3.13 (CPU).
 - With Triton 3.6 (the version paired with PyTorch 2.11), the interpreter needs **NumPy < 2.4**: with NumPy 2.4 or
   newer the kernel-versus-PyTorch tests fail inside Triton (`TypeError: only 0-dimensional arrays can be converted to
   Python scalars`). Triton 3.8 (PyTorch 2.14) and GPU runs are not affected.
@@ -88,12 +88,12 @@ y todas las demás usan el camino de PyTorch; las comprobaciones en GPU solo cor
 - En CPU los kernels Triton corren en el intérprete de Triton (`TRITON_INTERPRET=1`, que ponen las mismas pruebas): se
   comprueban las cuentas, no la velocidad. Sin Triton instalado, las pruebas de los kernels se informan como saltadas.
 - En CPU con Python 3.13.16, PyTorch 2.14.1 y Triton 3.8.0 las dos baterías pasan completas: 57 / 57 y 19 / 19. La
-  corrida en la A100 de Colab (PyTorch 2.14.1, 17 de octubre de 2026) pasó completas las baterías de entonces, 55 / 55
-  y 18 / 18, y `verificar_gpu.py` 7 / 7, `torch.compile` incluido (campo `pruebas` de
-  [`results/banco_a100/resultados.json`](../results/banco_a100/resultados.json)). Con PyTorch 2.11.0 se saltan las dos
-  pruebas de `torch.compile` del núcleo (el compilador falla con este modelo antes de 2.14); con las baterías de
-  entonces pasaron 53 y se saltaron 2, y la capa estable pasó 18 / 18. Entornos probados: Python 3.13 con PyTorch
-  2.11.0 y 2.14.1 (CPU, A100); la integración continua, Python 3.11 y 3.13 (CPU).
+  corrida en la A100 de Colab (PyTorch 2.14.1, 17 de octubre de 2026) pasó completas las baterías de entonces, 55 / 55 y
+  18 / 18, y `verificar_gpu.py` 7 / 7, `torch.compile` incluido (campo `pruebas` de
+  [`results/banco_a100/resultados.json`](../results/banco_a100/resultados.json)). Con PyTorch 2.11.0 (Triton 3.6.0,
+  NumPy 2.3.5) se saltan las dos pruebas de `torch.compile` del núcleo (el compilador falla con este modelo antes de
+  2.14): pasan 55 y se saltan 2, y la capa estable pasa 19 / 19 (23 de octubre de 2026). Entornos probados: Python 3.13
+  con PyTorch 2.11.0 y 2.14.1 (CPU, A100); la integración continua, Python 3.11 y 3.13 (CPU).
 - Con Triton 3.6 (el de PyTorch 2.11), el intérprete necesita **NumPy < 2.4**: con NumPy 2.4 o más nuevo, las pruebas
   de los kernels contra PyTorch fallan dentro de Triton (`TypeError: only 0-dimensional arrays can be converted to
   Python scalars`). Triton 3.8 (PyTorch 2.14) y la GPU no tienen ese problema.

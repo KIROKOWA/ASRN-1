@@ -513,11 +513,11 @@ dispositivo `meta`, FSDP2 con dos procesos en CPU, la causalidad y los casos lí
 en el intérprete. En 1.0.0 las dos baterías pasan completas en CPU con Python 3.13.16, PyTorch 2.14.1 y Triton 3.8.0:
 57 / 57 y 19 / 19 (76 pruebas). La corrida en la A100 del 17 de octubre de 2026 (PyTorch 2.14.1) pasó las baterías de
 ese momento, 55 / 55 y 18 / 18, y las comprobaciones en GPU 7 / 7, incluida la de `torch.compile` (ver
-[`results/banco_a100/`](results/banco_a100/RESUMEN.md)). Con PyTorch 2.11.0 (baterías de ese momento) pasaron 53
-pruebas del núcleo y se saltaron las dos de `torch.compile` (necesitan 2.14), y la batería de la capa estable pasó
-18 / 18; con esa versión, Triton 3.6 corre las pruebas de los kernels en su intérprete solo con NumPy < 2.4. La
-[integración continua](.github/workflows/tests.yml) corre las dos baterías en CPU con Python 3.11 y 3.13; sin Triton,
-se saltan las pruebas de kernel contra PyTorch. Ver las [notas de la versión](docs/RELEASE_NOTES_es.md#verificación).
+[`results/banco_a100/`](results/banco_a100/RESUMEN.md)). Con PyTorch 2.11.0 pasan 55 pruebas del núcleo y se saltan las
+dos de `torch.compile` (necesitan 2.14), y la batería de la capa estable pasa 19 / 19; con esa versión, Triton 3.6 corre
+las pruebas de los kernels en su intérprete solo con NumPy < 2.4. La [integración continua](.github/workflows/tests.yml)
+corre las dos baterías en CPU con Python 3.11 y 3.13; sin Triton, se saltan las pruebas de kernel contra PyTorch. Ver
+las [notas de la versión](docs/RELEASE_NOTES_es.md#verificación).
 
 ## Reproducir el banco
 

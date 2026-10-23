@@ -1208,7 +1208,9 @@ dos baterías: escritura $O(1)$ = escritura $O(t)$ = ida sobre el texto entero, 
 `test_anillo_y_ngramas_como_su_definicion` (núcleo). El flujo de GitHub Actions (`.github/workflows/tests.yml`) corre
 las dos baterías en CPU con Python 3.11 y 3.13; sin Triton se saltan las pruebas de kernel contra PyTorch. Las dos
 baterías pasan completas en CPU (57 / 57 y 19 / 19; Python 3.13.16, PyTorch 2.14.1, Triton 3.8.0, 23 de octubre de
-2026). Entornos probados: Python 3.13 con PyTorch 2.11.0 y 2.14.1 (CPU, A100). Antes de la escritura $O(1)$, las
+2026); con PyTorch 2.11.0 (Triton 3.6.0, NumPy 2.3.5) la del núcleo da 55 aprobadas y 2 saltadas (las de
+`torch.compile`, que necesitan 2.14) y la de la capa estable 19 / 19. Entornos probados: Python 3.13 con PyTorch 2.11.0
+y 2.14.1 (CPU, A100). Antes de la escritura $O(1)$, las
 baterías (55 y 18 pruebas, como en la corrida de la A100) pasaban completas en CPU con PyTorch 2.14.1 (55 / 55 y
 18 / 18); con PyTorch 2.11.0 la del núcleo daba 53 aprobadas y 2 saltadas (las de `torch.compile`, que necesitan 2.14) y
 la de la capa estable 18 / 18.
