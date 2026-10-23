@@ -81,9 +81,9 @@ lineal eliminan este cuello de botella con un estado de tamaño fijo: la atenci�
 lineal~\cite{katharopoulos2020transformers}, los espacios de estados selectivos (Mamba,
 Mamba-2)~\cite{gu2023mamba,dao2024transformers} y redes recurrentes modernas como RWKV-7~\cite{peng2025rwkv7}. Pero un
 estado fijo no puede guardar al pie de la letra un trozo largo arbitrario: está demostrado, en teoría y en la práctica,
-que estos modelos copian y recuerdan peor~\cite{jelassi2024repeat,arora2023zoology}. Copiar es como un modelo de
-lenguaje reutiliza nombres, números, identificadores y citas de su contexto, lo que implementan las cabezas de
-inducción dentro de los Transformers~\cite{olsson2022induction}.
+que estos modelos copian y recuerdan peor~\cite{jelassi2024repeat,arora2023zoology}. Copiar es la forma en que un
+modelo de lenguaje reutiliza nombres, números, identificadores y citas de su contexto, lo que implementan las cabezas
+de inducción dentro de los Transformers~\cite{olsson2022induction}.
 
 ASRN toma un tercer camino. Conserva el acceso \emph{exacto} a piezas pasadas individuales, como la atención, pero solo
 a un número constante de candidatos por pieza, elegidos con hash aprendido (\emph{recuperación}: de dónde copiar); y
@@ -110,7 +110,7 @@ piezas actual, y cuánto lleva la cita en curso--- para que una puerta decida si
   (sección~\ref{sec:protections}).
 \item \textbf{Una evaluación contra las implementaciones originales} de Mamba-2 (\texttt{mamba\_ssm}, sin
   \texttt{causal-conv1d}) y de RWKV-7 (flash-linear-attention) y contra un Transformer++ con FlashAttention-2 escrito
-  por nosotros con la receta de Llama, con el mismo ancho y casi el mismo número de parámetros, con 3 semillas.
+  por nosotros con la receta de Llama, con el mismo ancho y casi el mismo número de parámetros, y con 3 semillas.
 \end{enumerate}
 Hasta donde sabemos, la combinación de (1)--(3) no se había descrito antes. \emph{No} afirmamos que cada componente sea
 necesario para cualquier tarea: en las tareas de copia pura el núcleo de recuperación basta
@@ -161,8 +161,8 @@ B_t=\sum_{u\le t}\beta_u .
 \label{eq:clock}
 \end{equation}
 $B_t$ es una reparametrización monótona del tiempo que depende de los datos: una pieza puede adelantar mucho el reloj
-(un cambio de tema) o casi nada (dentro de una cita), y $\alpha_s$ dice cuán memorable es la aparición $s$. La memoria se
-desvanece con el núcleo continuo
+(un cambio de tema) o casi nada (dentro de una cita), y $\alpha_s$ dice cuán memorable es la aparición $s$. La memoria
+se desvanece con el núcleo continuo
 \begin{equation}
 K_\kappa(t,s)=\alpha_s\,e^{-\kappa\,(B_t-B_s)},
 \label{eq:kernel}
@@ -180,8 +180,8 @@ anterior:
 \end{equation}
 En la tabla $\tau$, la pieza $t$ solo considera piezas anteriores de su propio casillero, a lo sumo las $C$ más
 recientes: $\Nset_\tau(t)=\{$los $C$ mayores $s<t$ con $\kappa_\tau(s)=\kappa_\tau(t)\}$. Estos conjuntos salen de un
-orden estable de las posiciones por casillero seguido de ventanas de $C$ preguntas contra $2C$ llaves, así que el trabajo
-por pieza está acotado y la causalidad se cumple por construcción ($s<t$). Cada candidato recibe el puntaje
+orden estable de las posiciones por casillero seguido de ventanas de $C$ preguntas contra $2C$ llaves, así que el
+trabajo por pieza está acotado y la causalidad se cumple por construcción ($s<t$). Cada candidato recibe el puntaje
 \begin{equation}
 \mathrm{puntaje}_\tau(t,s)=
 \underbrace{\frac{\langle\varphi_t,\varphi_s\rangle}{\sqrt{Tb}}}_{\text{similitud de hash}}
@@ -398,16 +398,16 @@ ASRN esconde dos semillas que aprendieron y una que se quedó en la meseta inici
 
 \begin{table}[t]
 \centering\small
-\setlength{\tabcolsep}{2pt}
+\setlength{\tabcolsep}{3pt}
 \begin{tabular}{llrrrl}
 \toprule
 & & & & & pérdida $<1$\\
 \textbf{Copia} & lr & 1{,}024 (1$\times$) & 4{,}096 (4$\times$) & 16{,}384 (16$\times$) & en el paso\\
 \midrule
-ASRN, semillas 0, 2 (aprendió) & $10^{-3}$ & 100.00, 100.00 & 99.99, 99.98 & 66.83, 66.49 & 1{,}000, 1{,}000\\
+ASRN, semillas 0, 2 (salió) & $10^{-3}$ & 100.00, 100.00 & 99.99, 99.98 & 66.83, 66.49 & 1{,}000, 1{,}000\\
 ASRN, semilla 1 (meseta) & & 0.10 & 0.15 & 0.18 & nunca\\
 ASRN, media de 3 semillas & & $66.70\pm57.68$ & $66.71\pm57.64$ & $44.50\pm38.38$ & \\
-Transformer++ & $10^{-3}$ & $100.00\pm0.00$ & $0.20\pm0.03$ & $0.22\pm0.01$ & 200 (las 3 semillas)\\
+Transformer++ & $10^{-3}$ & $100.00\pm0.00$ & $0.20\pm0.03$ & $0.22\pm0.01$ & 200 (todas las semillas)\\
 Mamba-2 & $3\cdot10^{-3}$ & $0.19\pm0.07$ & $0.19\pm0.02$ & $0.21\pm0.01$ & nunca\\
 RWKV-7 & $10^{-3}$ & $25.77\pm19.98$ & $0.25\pm0.02$ & $0.22\pm0.01$ & nunca\\
 \midrule
@@ -418,8 +418,8 @@ ASRN & $3\cdot10^{-3}$ & $\mathbf{99.99\pm0.02}$ & $\mathbf{99.99\pm0.01}$ & $\m
 Transformer++ & $3\cdot10^{-3}$ & $1.50\pm0.18$ & $0.56\pm0.18$ & $0.34\pm0.12$ & 0.31 / 0.46 / 0.24\\
 Mamba-2 & $3\cdot10^{-3}$ & $93.20\pm3.27$ & $57.17\pm23.85$ & $26.09\pm25.55$ & 9.11 / 55.48 / 13.68\\
 RWKV-7 & $10^{-3}$ & $65.43\pm31.76$ & $34.16\pm18.51$ & $16.51\pm9.34$ & 9.14 / 13.38 / 27.01\\
-$p$ pareado, ASRN y Mamba-2 & & $p=0.070$ & $p=0.090$ & $p=0.039$ & \\
-$p$ pareado, ASRN y RWKV-7 & & $p=0.20$ & $p=0.025$ & $p=0.0041$ & \\
+$p$ pareado contra Mamba-2 & & $p=0.070$ & $p=0.090$ & $p=0.039$ & \\
+$p$ pareado contra RWKV-7 & & $p=0.20$ & $p=0.025$ & $p=0.0041$ & \\
 \bottomrule
 \end{tabular}
 \caption{Aciertos (\%) en copia (2.5--2.9M parámetros) y en MQAR (4.4--4.9M), 2{,}000 pasos de entrenamiento, media
@@ -437,9 +437,10 @@ está garantizado (lo hicieron 5 de las 6 corridas de la base de las dos corrida
 optimización y no de capacidad: con $3\cdot10^{-3}$, la semilla 0 salió de ella antes del paso 400 y llegó a 100\%,
 99.99\% y 97.62\% (las dos tasas empataron al 100\% en el largo de entrenamiento, así que se eligió la menor). El
 Transformer++ aprende la tarea al menos 4$\times$ antes que las semillas aprendidas de ASRN, pero cae al azar más allá
-de su largo de entrenamiento, lo que estos datos no permiten atribuir a RoPE en distancias no vistas~\cite{press2022alibi}
-en lugar de a una cabeza que aprendió un desplazamiento fijo de 511. Mamba-2 y RWKV-7 no aprendieron dentro de este
-presupuesto, lo que no muestra que no puedan copiar: ASRN mismo se quedó en la misma meseta durante unos 800 pasos.
+de su largo de entrenamiento, lo que estos datos no permiten atribuir a RoPE en distancias no
+vistas~\cite{press2022alibi} en lugar de a una cabeza que aprendió un desplazamiento fijo de 511. Mamba-2 y RWKV-7 no
+aprendieron dentro de este presupuesto, lo que no muestra que no puedan copiar: ASRN mismo se quedó en la misma meseta
+durante unos 800 pasos.
 
 \paragraph{MQAR.} ASRN mantiene su recuperación a medida que crece el número de pares (figura~\ref{fig:copy}, abajo),
 al menos 99.25\% en cada semilla; eligió $3\cdot10^{-3}$ por un casi empate en la semilla 0 (100.00\% contra 99.97\%).
@@ -497,13 +498,13 @@ ASRN de v89). No se sostiene ninguna afirmación general de que ASRN supere a RW
 
 \begin{table}[t]
 \centering\small
-\setlength{\tabcolsep}{2pt}
 \begin{tabular}{llccrr}
 \toprule
 & & \multicolumn{2}{c}{copia: semillas} & copia 4$\times$, & MQAR\\
 & & \multicolumn{2}{c}{que aprendieron} & peor & 2{,}048,\\
 \cmidrule(lr){3-4}
-Variante & Cambio & esta corrida & ambas corridas & aprendida (\%) & media (\%)\\
+& & esta & ambas & aprendida & media\\
+Variante & Cambio & corrida & corridas & (\%) & (\%)\\
 \midrule
 \texttt{estable\_A} (base) & --- & 2 de 3 & 5 de 6 & 99.98 & 99.75\\
 \texttt{estable\_AB} & + grupo B & 2 de 3 & 5 de 6 & 99.89 & 99.29\\
@@ -515,7 +516,7 @@ Variante & Cambio & esta corrida & ambas corridas & aprendida (\%) & media (\%)\
 \texttt{sin\_confirmacion} & confirmación congelada & 3 de 3 & 6 de 6 & 99.93 & 99.88\\
 \texttt{dos\_tablas} & 1 + 1 tablas & 1 de 3 & 2 de 6 & 99.67 & 98.99\\
 \texttt{solo\_local} & sin capa ASRN & 0 de 3 & 0 de 6 & --- & 0.31\\
-\texttt{mezcla\_lse} & pesos por log-normalizador & 1 de 3 & 4 de 6 & 92.67 & 2.61\\
+\texttt{mezcla\_lse} & mezcla por log-normalizador & 1 de 3 & 4 de 6 & 92.67 & 2.61\\
 \bottomrule
 \end{tabular}
 \caption{Ablación: la capa estable con un componente quitado, 3 semillas, con las tasas elegidas para ASRN; la fila de
@@ -525,19 +526,19 @@ función base en el paso 0, con los mismos lotes; \texttt{dos\_tablas} usa 1 + 1
 \label{tab:ablation}
 \end{table}
 
-La copia es bimodal (una corrida o sale de la meseta inicial o se queda en el azar), así que la
-tabla~\ref{tab:ablation} informa aparte las corridas que aprendieron. \textbf{La capa ASRN es lo que resuelve ambas
-tareas}: sin ella (\texttt{solo\_local}, un campo receptivo de 13 piezas) las dos se quedan en el azar en todas las
-semillas de ambas corridas en la A100. \textbf{En estas tareas el núcleo de recuperación basta y los mecanismos de
-regulación no son intrusivos}: las corridas de copia que aprendieron de la base y de las variantes de regulación copian
-con 4$\times$ al menos al 99.89\%, y sus medias de MQAR quedan entre 99.29\% y 99.95\%. \textbf{Tres semillas no pueden
-mostrar que quitar la puerta, el reloj o el sufijo perjudique el aprendizaje}: la base misma se quedó en la meseta de la
-copia con la semilla 1, igual que cinco variantes (en las dos corridas, 5 de 6 de la base contra 4 de 6 sin la puerta,
-el reloj o el sufijo; Fisher $p=0.50$, unilateral). Menos tablas (2 de 6; $p=0.12$) y la corrida de
-\texttt{sin\_sufijo} que dio 87.02\% con 1$\times$ pero 39.77\% con 4$\times$ son solo sugerentes. La mezcla por
-log-normalizador, que salió primero de la meseta de la copia en las 3 semillas de la corrida anterior, aquí lo hizo en 1
-de 3, no aprende MQAR y cuesta +62\% por corrida de copia; queda fuera de 1.0. Sin la puerta, sus señales, Hawkes y racha, o el reloj, una
-corrida de copia tarda 17\%, 15\%, 8\% y 6\% menos; lo que estos mecanismos aportan se mide en la generación abierta.
+La copia es bimodal (una corrida o sale de la meseta inicial o se queda en el azar), así que la tabla~\ref{tab:ablation}
+informa aparte las corridas que aprendieron. \textbf{La capa ASRN es lo que resuelve ambas tareas}: sin ella
+(\texttt{solo\_local}, un campo receptivo de 13 piezas) las dos se quedan en el azar en todas las semillas de ambas
+corridas en la A100. \textbf{En estas tareas el núcleo de recuperación basta y los mecanismos de regulación no son
+intrusivos}: las corridas de copia que aprendieron de la base y de las variantes de regulación copian con 4$\times$ al
+menos al 99.89\%, y sus medias de MQAR quedan entre 99.29\% y 99.95\%. \textbf{Tres semillas no pueden mostrar que
+quitar la puerta, el reloj o el sufijo perjudique el aprendizaje}: la base misma se quedó en la meseta de la copia con
+la semilla 1, igual que cinco variantes (en las dos corridas, 5 de 6 de la base contra 4 de 6 sin la puerta, el reloj o
+el sufijo; Fisher $p=0.50$, unilateral). Menos tablas (2 de 6; $p=0.12$) y la corrida de \texttt{sin\_sufijo} que dio
+87.02\% con 1$\times$ pero 39.77\% con 4$\times$ son solo sugerentes. La mezcla por log-normalizador, que salió primero
+de la meseta de la copia en las 3 semillas de la corrida anterior, aquí lo hizo en 1 de 3, no aprende MQAR y cuesta
++62\% por corrida de copia; queda fuera de 1.0. Sin la puerta, sus señales, Hawkes y racha, o el reloj, una corrida de
+copia tarda 17\%, 15\%, 8\% y 6\% menos; lo que estos mecanismos aportan se mide en la generación abierta.
 
 \subsection{Aprender cuándo dejar de copiar}
 \label{sec:quote}
@@ -567,8 +568,8 @@ selectivos~\cite{gu2023mamba,dao2024transformers} y RWKV-7~\cite{peng2025rwkv7} 
 olvido que depende de los datos; el reloj de ASRN aplica en cambio un tiempo propio dependiente de los datos a
 \emph{coincidencias exactas y dispersas}. Los modelos de estado fijo están limitados al copiar y
 recordar~\cite{jelassi2024repeat,arora2023zoology}; nuestros resultados de MQAR coinciden con esto. Los mecanismos de
-puntero y de copia~\cite{vinyals2015pointer,gu2016copynet,see2017pointergen,merity2016pointer} copian en la salida;
-ASRN copia dentro de cada capa ASRN, sobre vectores. Los modelos de Hawkes neuronales~\cite{mei2017neural,zuo2020transformer}
+puntero y de copia~\cite{vinyals2015pointer,gu2016copynet,see2017pointergen,merity2016pointer} copian en la salida; ASRN
+copia dentro de cada capa ASRN, sobre vectores. Los modelos de Hawkes neuronales~\cite{mei2017neural,zuo2020transformer}
 predicen secuencias de eventos; en ASRN la intensidad de Hawkes~\cite{hawkes1971spectra} es un rasgo interno para la
 puerta. Los escaneos asociativos~\cite{blelloch1990prefix} paralelizan las recurrencias
 lineales~\cite{martin2018parallelizing,smith2023s5}.
@@ -615,10 +616,10 @@ de piezas compartido entre capas, un radix sort de 14 bits, un escaneo paralelo 
 ASRN elimina la dependencia del trabajo de entrenamiento por pieza respecto del largo del contexto para encontrar dónde
 apareció antes el contexto actual y reutilizar lo que vino después; la versión 1.0 agrega protecciones numéricas. A la
 escala probada, entrena a una velocidad casi independiente del largo de la secuencia, su capa es la unidad medida más
-rápida más allá de unas 18--20k piezas, copia más allá de su largo de entrenamiento cuando sale de la meseta inicial (2 de 3
-semillas) y mantiene la recuperación en MQAR con 4$\times$ los pares, y quedó primero en WikiText-103, de forma significativa frente
-al Transformer++ y Mamba-2 pero no frente a RWKV-7. En la generación abierta controlada, su puerta y sus señales de
-repetición aprenden, sin supervisión explícita, a detener las citas en el largo del texto real.
+rápida más allá de unas 18--20k piezas, copia más allá de su largo de entrenamiento cuando sale de la meseta inicial (2
+de 3 semillas) y mantiene la recuperación en MQAR con 4$\times$ los pares, y quedó primero en WikiText-103, de forma
+significativa frente al Transformer++ y Mamba-2 pero no frente a RWKV-7. En la generación abierta controlada, su puerta
+y sus señales de repetición aprenden, sin supervisión explícita, a detener las citas en el largo del texto real.
 
 \section*{Reproducibilidad}
 El código~\cite{calvario2026asrncode} es público (Apache 2.0) y está archivado junto con este preprint: el paquete

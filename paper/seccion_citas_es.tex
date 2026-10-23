@@ -4,9 +4,10 @@
 
 Copia y MQAR no pueden poner a prueba los mecanismos de regulación: toda posición evaluada pide una copia, así que la
 recuperación es todo lo que necesitan, y ahí la puerta, el reloj y las señales de Hawkes y de racha solo mostraron no
-ser intrusivos (con ellos ASRN copia con 4$\times$ al 99.99\% y al 99.98\% en las 2 de 3 semillas que aprendieron y llega a
-99.75\% en MQAR con 4$\times$ los pares; sección~\ref{sec:ablation}). Su trabajo, decidir si copiar y cuándo parar,
-importa al escribir libremente, así que su papel activo se prueba ahí, en un texto cuyas citas tienen un largo acotado.
+ser intrusivos (con ellos ASRN copia con 4$\times$ al 99.99\% y al 99.98\% en las 2 de 3 semillas que aprendieron y
+llega a 99.75\% en MQAR con 4$\times$ los pares; sección~\ref{sec:ablation}). Su trabajo, decidir si copiar y cuándo
+parar, importa al escribir libremente, así que su papel activo se prueba ahí, en un texto cuyas citas tienen un largo
+acotado.
 
 \paragraph{Montaje.} El texto son piezas al azar ($V=64$) en las que, con probabilidad 0.04 por posición, se cita un
 trozo de las últimas 200 piezas de largo uniforme entre 6 y 12; en el texto real el 15.6\% de las piezas es
@@ -38,10 +39,11 @@ con la de la capa completa.}
 \toprule
 & \multicolumn{5}{c}{CPU (corrida principal)} & \multicolumn{2}{c}{replicación en la A100}\\
 \cmidrule(lr){2-6}\cmidrule(lr){7-8}
-Texto & citado & media & máx.\ (por semilla) & $>9$ & pérdida val. & $>9$ & máx.\ (por semilla)\\
+& & & máx. & & & & máx.\\
+Texto & citado & media & (por semilla) & $>9$ & pérdida val. & $>9$ & (por semilla)\\
 \midrule
 Continuación real & 15.6\% & 5.60 & 10 & 0.9\% & --- & 0.9\% & 10\\
-\textbf{ASRN 1.0 (capa completa)} & \textbf{20.9\%} & \textbf{5.24} & \textbf{10} (9/10/10) & \textbf{0.3\%} &
+\textbf{ASRN 1.0 (completa)} & \textbf{20.9\%} & \textbf{5.24} & \textbf{10} (9/10/10) & \textbf{0.3\%} &
 3.7027--3.7056 & \textbf{0.3\%} & \textbf{10} (9/10/10)\\
 sin Hawkes ni racha & 19.0\% & 5.22 & 21 (21/20/20) & 7.2\% & 3.7070--3.7079 & 7.9\% & 19 (17/15/19)\\
 puerta sin señales & 13.9\% & 4.69 & 27 (17/23/27) & 9.3\% & 3.7290--3.7586 & 9.2\% & 39 (24/21/39)\\
