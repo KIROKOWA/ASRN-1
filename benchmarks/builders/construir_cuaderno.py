@@ -60,24 +60,26 @@ inglés, [`docs/TECHNICAL_REPORT.md`](../docs/TECHNICAL_REPORT.md)) y [`benchmar
 Si una librería no se puede instalar, ese modelo usa la reimplementación de `benchmarks/rivales_lineales.py` (con
 los kernels de fla) y el resumen lo dice en cada fila (`implementacion`).
 
-| Sección | Qué responde | A100, `completo` | `rapido` |
+| Sección | Qué responde | A100, `completo` (medido) | `rapido` |
 |---|---|---|---|
 | 0. PyTorch 2.14 | Instala PyTorch 2.14.1 si Colab trae otra versión (la sesión se reinicia una vez) | 2–3 min | igual |
-| 1. Preparación | Código, librerías originales y una prueba de que cada modelo corre y escribe bien | 5–12 min | igual |
-| 2. Pruebas | Las 55 pruebas del núcleo (con las de `torch.compile`), las 18 de la capa estable y las 7 comprobaciones en GPU | 12 min | 12 min |
-| 3. Estabilidad en GPU | ¿El reloj de 32 bits de CUDA se degrada? ¿El kernel `ESTABLE` da lo mismo que PyTorch? ¿La fuga y el reloj corrido se ven en la GPU? Una capa con 1 M de piezas | 3 min | 3 min |
-| 4. Una capa | Tiempo y memoria de ida y vuelta de 1 024 a 262 144 piezas | 4 min | 3 min |
-| 5. Entrenar ~50 M | Piezas por segundo y memoria con 1 a 32 mil piezas por texto, sin compilar y compilado (ASRN y Transformer++) | 15 min | 10 min |
-| 6. Escribir | Milisegundos por pieza nueva con 1 a 64 mil piezas de contexto | 4 min | 3 min |
-| 7. Copia | Copiar desde 512 atrás; con textos 4 y 16 veces más largos | 25 min | 8 min |
-| 8. MQAR | Recordar 64 pares llave-valor (lo más difícil de Zoology); con 2 y 4 veces más pares | 25 min | 8 min |
-| 9. WikiText-103 | Perplejidad con el mismo presupuesto (~45 M de parámetros, 20 M de piezas), con 1 024 y 4 096 | 55 min | 15 min |
-| 10. Ablación | ASRN quitando una pieza a la vez, en copia y MQAR | 55 min | 15 min |
-| 11. Citas acotadas | ¿La puerta y las señales de repetición enseñan cuándo dejar de copiar? 5 variantes de la capa, 6 000 pasos | 30–60 min (3 semillas) | 10–20 min (1 semilla) |
+| 1. Preparación | Código, librerías originales y una prueba de que cada modelo corre y escribe bien | 13 min | igual |
+| 2. Pruebas | Las 55 pruebas del núcleo (con las de `torch.compile`), las 18 de la capa estable y las 7 comprobaciones en GPU | 10 min | 10 min |
+| 3. Estabilidad en GPU | ¿El reloj de 32 bits de CUDA se degrada? ¿El kernel `ESTABLE` da lo mismo que PyTorch? ¿La fuga y el reloj corrido se ven en la GPU? Una capa con 1 M de piezas | 1 min | 1 min |
+| 4. Una capa | Tiempo y memoria de ida y vuelta de 1 024 a 262 144 piezas | 10 min | 3 min |
+| 5. Entrenar ~50 M | Piezas por segundo y memoria con 1 a 32 mil piezas por texto, sin compilar y compilado (ASRN y Transformer++) | 10 min | 10 min |
+| 6. Escribir | Milisegundos por pieza nueva con 1 a 64 mil piezas de contexto | 9 min | 3 min |
+| 7. Copia | Copiar desde 512 atrás; con textos 4 y 16 veces más largos | 32 min | 8 min |
+| 8. MQAR | Recordar 64 pares llave-valor (lo más difícil de Zoology); con 2 y 4 veces más pares | 31 min | 8 min |
+| 9. WikiText-103 | Perplejidad con el mismo presupuesto (~45 M de parámetros, 20 M de piezas), con 1 024 y 4 096 | 51 min | 15 min |
+| 10. Ablación | ASRN quitando una pieza a la vez, en copia y MQAR | 81 min | 15 min |
+| 11. Citas acotadas | ¿La puerta y las señales de repetición enseñan cuándo dejar de copiar? 5 variantes de la capa, 6 000 pasos | 37 min (3 semillas) | 10–20 min (1 semilla) |
 | 12. Resumen | Tablas, gráficas y un ZIP para descargar | 1 min | 1 min |
-| **Total** | | **≈ 4–4.5 h** (~55 unidades) | **≈ 1 h 45 min** (~23 unidades) |
+| **Total** | | **≈ 4 h 50 min** (~62 unidades) | **≈ 1 h 45 min** (~23 unidades) |
 
-(Unidades de Colab con una A100 a ~13 por hora; tu panel de Colab muestra la tasa exacta. Los tiempos son estimados.)
+(Unidades de Colab con una A100 a ~13 por hora; tu panel de Colab muestra la tasa exacta. Los tiempos de `completo` son
+los medidos en la corrida del 17 de octubre de 2026 (`results/banco_a100/`, sin contar la sección 0 ni el resumen); los
+de `rapido`, estimados.)
 
 **Cómo correrlo**
 

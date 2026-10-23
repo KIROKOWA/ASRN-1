@@ -31,8 +31,10 @@ Without a GPU, `verificar_gpu.py` runs on the CPU with small sizes, only to chec
 
 - On CPU the Triton kernels run in Triton's interpreter (`TRITON_INTERPRET=1`, set by the tests themselves), which
   checks the arithmetic, not the speed. Without Triton installed, the kernel tests are reported as skipped.
-- With PyTorch 2.14.1 both suites are expected to pass in full: 55 / 55 and 18 / 18. With PyTorch 2.11.0 the two
-  `torch.compile` tests of the core are skipped (the compiler fails with this model before 2.14): 53 pass and 2 are
+- With PyTorch 2.14.1 both suites are expected to pass in full: 55 / 55 and 18 / 18. On the Colab A100
+  (PyTorch 2.14.1, 17 October 2026) they did, and `verificar_gpu.py` passed 7 / 7, `torch.compile` included (field
+  `pruebas` of [`results/banco_a100/resultados.json`](../results/banco_a100/resultados.json)). With PyTorch 2.11.0 the
+  two `torch.compile` tests of the core are skipped (the compiler fails with this model before 2.14): 53 pass and 2 are
   skipped; the stable suite passes 18 / 18.
 - With Triton 3.6 (the version paired with PyTorch 2.11), the interpreter needs **NumPy < 2.4**: with NumPy 2.4 or
   newer the kernel-versus-PyTorch tests fail inside Triton (`TypeError: only 0-dimensional arrays can be converted to
@@ -72,9 +74,11 @@ corren las dos pruebas de `torch.compile` del núcleo).
 
 - En CPU los kernels Triton corren en el intérprete de Triton (`TRITON_INTERPRET=1`, que ponen las mismas pruebas): se
   comprueban las cuentas, no la velocidad. Sin Triton instalado, las pruebas de los kernels se informan como saltadas.
-- Con PyTorch 2.14.1 se espera que las dos pruebas pasen completas: 55 / 55 y 18 / 18. Con PyTorch 2.11.0 se saltan
-  las dos pruebas de `torch.compile` del núcleo (el compilador falla con este modelo antes de 2.14): 53 pasan y 2 se
-  saltan; la capa estable pasa 18 / 18.
+- Con PyTorch 2.14.1 se espera que las dos pruebas pasen completas: 55 / 55 y 18 / 18. En la A100 de Colab
+  (PyTorch 2.14.1, 17 de octubre de 2026) así fue, y `verificar_gpu.py` pasó 7 / 7, `torch.compile` incluido (campo
+  `pruebas` de [`results/banco_a100/resultados.json`](../results/banco_a100/resultados.json)). Con PyTorch 2.11.0 se
+  saltan las dos pruebas de `torch.compile` del núcleo (el compilador falla con este modelo antes de 2.14): 53 pasan y 2
+  se saltan; la capa estable pasa 18 / 18.
 - Con Triton 3.6 (el de PyTorch 2.11), el intérprete necesita **NumPy < 2.4**: con NumPy 2.4 o más nuevo, las pruebas
   de los kernels contra PyTorch fallan dentro de Triton (`TypeError: only 0-dimensional arrays can be converted to
   Python scalars`). Triton 3.8 (PyTorch 2.14) y la GPU no tienen ese problema.

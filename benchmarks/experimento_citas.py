@@ -18,7 +18,8 @@ Texto: piezas al azar (V = 64, imposibles de predecir) con citas: con probabilid
 de las ultimas 200 piezas, de largo uniforme entre 6 y 12. Asi las citas terminan siempre: en el texto real una racha
 de grupos de 4 piezas ya vistos dura a lo sumo ~9. Un modelo que no sabe cuando termina una cita sigue copiando.
 
-Modelos (todos con la capa estable de 1.0, grupo A de protecciones, 2 capas, d = 64; ver benchmarks/banco_modelos.py):
+Modelos (todos con la capa estable de 1.0, grupo A de protecciones, 2 bloques locales y 1 capa ASRN,
+d = 64; ver benchmarks/banco_modelos.py):
   ASRN 1.0             la capa completa
   sin Hawkes ni racha  u_hawkes, d_racha y sus dos kappas congelados en su valor inicial neutro (la puerta no ve lo
                        repetido)

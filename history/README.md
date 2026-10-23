@@ -2,15 +2,15 @@
 
 Reference material from the development of ASRN v89, the layer that became the core of ASRN 1.0 (`asrn/nucleo.py`).
 It is kept for provenance and reproducibility. **None of it is needed to use ASRN 1.0**: the package (`asrn/`) does not
-import anything from here, and the 1.0 measurements are in [`results/`](../results/README.md). The material is not
-maintained; the documents are in Spanish.
+import anything from here, and the 1.0 measurements are in [`results/`](../results/README.md). It also keeps the
+previous A100 run of the 1.0 benchmark (`results/banco_a100_pt211/`), which the 1.0 documents cite as a replication. The
+material is not maintained; the documents are in Spanish.
 
 | Folder | Contents |
 |---|---|
-| [`docs/`](docs/) | The development reports: `ASRN_v89_Whitepaper.md` (technical record of v86 → v89: the design, the synthetic quotation experiment, the GPU runs), `ARQUITECTURA.md` (how v89 works, with diagrams and the exact formulas; the SVG diagrams are next to it), `ESTABILIDAD_Y_BANCO.md` (the October 2026 review: numerical failure modes, the protections of the stable layer, and the analysis of the 1.0 benchmark) and `RENDIMIENTO.md` (where the training time goes, the speed work and the kernel plan) |
+| [`docs/`](docs/) | The development reports: `ASRN_v89_Whitepaper.md` (technical record of v86 → v89: the design, the synthetic quotation experiment, the GPU runs), `ARQUITECTURA.md` (how v89 works, with diagrams and the exact formulas; the SVG diagrams are next to it), `ESTABILIDAD_Y_BANCO.md` (the October 2026 review: numerical failure modes, the protections of the stable layer, and the analysis of the 1.0 benchmark on the CPU and in its previous A100 run, with PyTorch 2.11) and `RENDIMIENTO.md` (where the training time goes, the speed work and the kernel plan) |
 | [`experiments/`](experiments/) | The per-version speed measurement: `medir_velocidad_v89.py` (same session: same numbers with and without Triton, one layer, the ~50 M model with and without `torch.compile`, where the time goes), its Colab notebook `medir_velocidad_a100.ipynb` and the builder of that notebook in `builders/` |
-| [`results/`](results/README.md) | The development runs on A100 GPUs: runs 1–5 of the v89 GPU verification notebook (`pruebas_gpu_a100.ipynb`, removed in 1.0 and kept in the git history;
-`benchmarks/asrn_colab.ipynb` replaces it) (`corrida_1/` … `corrida_5/`; run 5 is against reimplementations of Mamba-2 and RWKV-7), the local-block variants (`bloques_1/`), the compiled speed (`velocidad/`), the charts (`graficas/`, `graficas.html`) and `hacer_graficas.py`, which draws them |
+| [`results/`](results/README.md) | The development runs on A100 GPUs: runs 1–5 of the v89 GPU verification notebook (`pruebas_gpu_a100.ipynb`, removed in 1.0 and kept in the git history; `benchmarks/asrn_colab.ipynb` replaces it) (`corrida_1/` … `corrida_5/`; run 5 is against reimplementations of Mamba-2 and RWKV-7), the local-block variants (`bloques_1/`), the compiled speed (`velocidad/`), the charts (`graficas/`, `graficas.html`) and `hacer_graficas.py`, which draws them. Also [`banco_a100_pt211/`](results/banco_a100_pt211/RESUMEN.md): the previous A100 runs of the 1.0 benchmark (9 and 11 October 2026, notebook `banco_a100.ipynb`, PyTorch 2.11.0, nothing compiled), formerly `results/banco_a100/`, now replaced by the run of 17 October 2026 with PyTorch 2.14.1 |
 | [`probes/`](probes/) | The numerical-failure probes that justify the protections of the stable layer (`asrn/estable.py`): `reloj.py` (precision of the 32-bit clock), `fuga.py` and `fuga_estable.py` (causal leak with a huge time kernel), `corrimiento.py` (shifting the clock far from the start of the text), `gradientes.py` and `gradientes_raro.py` (gradients and gate signals against length) |
 
 Run the scripts from the repository root, for example `python history/probes/reloj.py` or
@@ -36,15 +36,15 @@ mentions of v85, v86 and v87 in these documents are historical.
 
 Material de referencia del desarrollo de ASRN v89, la capa que se volvió el núcleo de ASRN 1.0 (`asrn/nucleo.py`). Se
 conserva para poder rastrear y reproducir el trabajo. **Nada de esto hace falta para usar ASRN 1.0**: el paquete
-(`asrn/`) no importa nada de aquí, y las mediciones de 1.0 están en [`results/`](../results/README.md). Este material
-no se mantiene; los documentos están en español.
+(`asrn/`) no importa nada de aquí, y las mediciones de 1.0 están en [`results/`](../results/README.md). También guarda
+la corrida anterior del banco de 1.0 en A100 (`results/banco_a100_pt211/`), que los documentos de 1.0 citan como
+réplica. Este material no se mantiene; los documentos están en español.
 
 | Carpeta | Qué hay |
 |---|---|
-| [`docs/`](docs/) | Los informes de desarrollo: `ASRN_v89_Whitepaper.md` (registro técnico de v86 a v89: el diseño, el experimento sintético de citas, las corridas en GPU), `ARQUITECTURA.md` (cómo funciona v89, con diagramas y las fórmulas exactas; los diagramas SVG están al lado), `ESTABILIDAD_Y_BANCO.md` (la revisión de octubre de 2026: modos de falla numérica, las protecciones de la capa estable y el análisis del banco de 1.0) y `RENDIMIENTO.md` (dónde se va el tiempo de entrenamiento, el trabajo de velocidad y el plan de kernels) |
+| [`docs/`](docs/) | Los informes de desarrollo: `ASRN_v89_Whitepaper.md` (registro técnico de v86 a v89: el diseño, el experimento sintético de citas, las corridas en GPU), `ARQUITECTURA.md` (cómo funciona v89, con diagramas y las fórmulas exactas; los diagramas SVG están al lado), `ESTABILIDAD_Y_BANCO.md` (la revisión de octubre de 2026: modos de falla numérica, las protecciones de la capa estable y el análisis del banco de 1.0 en CPU y en su corrida anterior en A100, con PyTorch 2.11) y `RENDIMIENTO.md` (dónde se va el tiempo de entrenamiento, el trabajo de velocidad y el plan de kernels) |
 | [`experiments/`](experiments/) | La medición de velocidad por versión: `medir_velocidad_v89.py` (en una misma sesión: mismas cuentas con y sin Triton, una capa, el modelo de ~50 M con y sin `torch.compile`, dónde se va el tiempo), su cuaderno de Colab `medir_velocidad_a100.ipynb` y el programa que arma ese cuaderno en `builders/` |
-| [`results/`](results/README.md) | Las corridas de desarrollo en GPUs A100: las corridas 1 a 5 del cuaderno de verificación en GPU de v89 (`pruebas_gpu_a100.ipynb`, retirado en 1.0 y guardado en
-el historial de git; lo reemplaza `benchmarks/asrn_colab.ipynb`) (`corrida_1/` … `corrida_5/`; la 5 es contra reimplementaciones de Mamba-2 y RWKV-7), las variantes del bloque local (`bloques_1/`), la velocidad compilada (`velocidad/`), las gráficas (`graficas/`, `graficas.html`) y `hacer_graficas.py`, que las dibuja |
+| [`results/`](results/README.md) | Las corridas de desarrollo en GPUs A100: las corridas 1 a 5 del cuaderno de verificación en GPU de v89 (`pruebas_gpu_a100.ipynb`, retirado en 1.0 y guardado en el historial de git; lo reemplaza `benchmarks/asrn_colab.ipynb`) (`corrida_1/` … `corrida_5/`; la 5 es contra reimplementaciones de Mamba-2 y RWKV-7), las variantes del bloque local (`bloques_1/`), la velocidad compilada (`velocidad/`), las gráficas (`graficas/`, `graficas.html`) y `hacer_graficas.py`, que las dibuja. Además, [`banco_a100_pt211/`](results/banco_a100_pt211/RESUMEN.md): las corridas anteriores del banco de 1.0 en A100 (9 y 11 de octubre de 2026, cuaderno `banco_a100.ipynb`, PyTorch 2.11.0, nada compilado), antes `results/banco_a100/`, hoy reemplazadas por la corrida del 17 de octubre de 2026 con PyTorch 2.14.1 |
 | [`probes/`](probes/) | Las sondas de falla numérica que justifican las protecciones de la capa estable (`asrn/estable.py`): `reloj.py` (precisión del reloj en 32 bits), `fuga.py` y `fuga_estable.py` (fuga causal con un núcleo de tiempo enorme), `corrimiento.py` (correr el reloj lejos del inicio del texto), `gradientes.py` y `gradientes_raro.py` (gradientes y señales de la puerta según el largo) |
 
 Los programas se corren desde la raíz del repositorio, por ejemplo `python history/probes/reloj.py` o
