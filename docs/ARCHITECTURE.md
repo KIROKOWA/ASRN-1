@@ -579,6 +579,4 @@ it helps) and the first 100 M-parameter run with `examples/train_100m/` are on t
 - [`history/docs/ASRN_v89_Whitepaper.md`](../history/docs/ASRN_v89_Whitepaper.md) — v86–v89 history, quotation
   experiment, configuration and FSDP.
 - [`history/docs/RENDIMIENTO.md`](../history/docs/RENDIMIENTO.md) — kernel and speed history.
-- [`history/docs/ARQUITECTURA.md`](../history/docs/ARQUITECTURA.md) — the earlier architecture notes, with the
-  formulas in Spanish.
 - The code in [`asrn/`](../asrn/): every formula and shape above was taken from it.

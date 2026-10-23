@@ -19,8 +19,10 @@ salidas (tests/test_nucleo.py: test_escritura_o1_igual_que_o_t); aqui solo se mi
     python benchmarks/medir_escritura.py --dispositivo cuda   # GPU: results/escritura_gpu/
 
 Por cada contexto: el tiempo de leer la entrada (prefijo) y la mediana de ms por pieza en `repeticiones` tandas de
-`nuevos` piezas (lote 1, sin muestrear: solo el modelo). La pendiente es la de una recta por minimos cuadrados de ms por
-pieza contra el contexto, con su intervalo de 95%."""
+`nuevos` piezas (lote 1, sin muestrear: solo el modelo); las dos escrituras se miden alternadas en cada contexto,
+despues de calentar las dos, y antes de cada largo se lee una entrada de ese largo sin medirla (la primera vez
+que aparece un tamano, el sistema reserva la memoria y eso no es de ninguna de las dos). La pendiente es la de una recta por minimos cuadrados de ms por pieza contra el
+contexto, con su intervalo de 95%."""
 import argparse
 import json
 import os
@@ -78,8 +80,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--dispositivo', default='cpu')
     ap.add_argument('--contextos', default='512,2048,8192,32768,131072')
-    ap.add_argument('--nuevos', type=int, default=16)
-    ap.add_argument('--repeticiones', type=int, default=5)
+    ap.add_argument('--nuevos', type=int, default=32)
+    ap.add_argument('--repeticiones', type=int, default=9)
     ap.add_argument('--salida', default=None)
     a = ap.parse_args()
     dv = torch.device(a.dispositivo)
@@ -98,8 +100,11 @@ def main():
                       'chunk': m.largos[0].chunk},
            'nuevos': a.nuevos, 'repeticiones': a.repeticiones, 'filas': []}
     print(f"Escritura, lote 1, {dv.type}: ms por pieza nueva segun el contexto")
-    for o1 in (True, False):
-        for L0 in contextos:
+    for o1 in (True, False):                         # calentar las dos rutas antes de medir
+        medir(m, contextos[0], o1, a.nuevos, 1, dv, V)
+    for L0 in contextos:
+        medir(m, L0, False, 1, 1, dv, V)             # la primera lectura de cada largo paga la memoria nueva: sin medir
+        for o1 in (True, False):                     # alternadas: el mismo estado de la maquina para las dos
             prefijo, ms, tandas = medir(m, L0, o1, a.nuevos, a.repeticiones, dv, V)
             res['filas'].append({'escritura': 'O(1)' if o1 else 'O(t)', 'contexto': L0, 'prefijo_s': prefijo,
                                  'ms_por_pieza': ms, 'tandas_ms': tandas})

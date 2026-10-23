@@ -44,8 +44,10 @@ Este cuaderno corre, en una **A100 de Google Colab** y con **PyTorch 2.14** (la 
 `torch.compile` compila la capa ASRN y sus kernels Triton), todo lo que respalda el lanzamiento de ASRN 1.0: las pruebas
 del repositorio, las protecciones numéricas en la GPU de verdad, el costo por capa, la velocidad de entrenar (también
 compilado) y de escribir, la calidad en tres tareas contra los modelos originales, la ablación y el experimento de
-citas acotadas. Lo explican el informe técnico ([`docs/TECHNICAL_REPORT_es.md`](../docs/TECHNICAL_REPORT_es.md); en
-inglés, [`docs/TECHNICAL_REPORT.md`](../docs/TECHNICAL_REPORT.md)) y [`benchmarks/README.md`](README.md).
+citas acotadas. Lo explican el informe técnico
+([`docs/TECHNICAL_REPORT_es.md`](https://github.com/KIROKOWA/ASRN/blob/main/docs/TECHNICAL_REPORT_es.md); en inglés,
+[`docs/TECHNICAL_REPORT.md`](https://github.com/KIROKOWA/ASRN/blob/main/docs/TECHNICAL_REPORT.md)) y
+[`benchmarks/README.md`](https://github.com/KIROKOWA/ASRN/blob/main/benchmarks/README.md).
 **Nada viene de corridas anteriores.**
 
 **Los rivales, en su versión más rápida disponible** (Mamba-2 y RWKV-7 originales; el Transformer++ es nuestro):
@@ -99,7 +101,7 @@ tarea, la mejor de dos tasas (1e-3 y 3e-3) con la semilla 0 y esa tasa con las s
 
 code(r'''
 # Configuración
-MODO = 'completo'           # 'completo' (~4-4.5 h) o 'rapido' (~1 h 45 min: menos pasos y una semilla)
+MODO = 'completo'           # 'completo' (~4 h 50 min) o 'rapido' (~1 h 45 min: menos pasos y una semilla)
 SECCIONES = ['pruebas', 'estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext', 'ablacion', 'citas']
 PYTORCH = '2.14.1'          # la version de PyTorch de la corrida (>= 2.14: torch.compile de la capa ASRN)
 GUARDAR_EN_DRIVE = True     # cada resultado se guarda en Drive al terminar; si Colab se desconecta, se sigue de ahí
@@ -517,8 +519,9 @@ md(r'''
 
 ¿La puerta y las señales de repetición (Hawkes y racha) le enseñan al modelo cuándo dejar de copiar? Texto sintético con
 citas de 6 a 12 piezas; la capa completa de 1.0 contra la misma sin las señales de Hawkes y de racha, con una puerta que
-solo ve el estado, sin puerta y sin el reloj ([`benchmarks/experimento_citas.py`](experimento_citas.py); la corrida en
-CPU está en `results/citas/`). Aquí corre en la GPU. Cada semilla se guarda al terminar cada modelo y se retoma si Colab
+solo ve el estado, sin puerta y sin el reloj
+([`benchmarks/experimento_citas.py`](https://github.com/KIROKOWA/ASRN/blob/main/benchmarks/experimento_citas.py); la
+corrida en CPU está en `results/citas/`). Aquí corre en la GPU. Cada semilla se guarda al terminar cada modelo y se retoma si Colab
 se corta.
 ''')
 

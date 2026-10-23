@@ -14,3 +14,17 @@ __pycache__/
 *.fdb_latexmk
 *.out
 paper/*.log
+
+# Packaging and environments
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+*.zip
+
+# LaTeX outputs (the PDFs are build products: attach them to the release and to Zenodo)
+paper/*.pdf
+*.synctex.gz
+*.toc

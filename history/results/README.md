@@ -4,45 +4,26 @@ Lo que se midió de ASRN en GPUs A100 de Google Colab durante el desarrollo de v
 (`banco_a100_pt211/`), tal como salió, incluido lo que no favorece a ASRN. El banco de ASRN 1.0 está en
 [`results/`](../../results/README.md).
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="graficas/capa_tiempo_oscuro.svg">
-  <img alt="Tiempo de una capa contra el largo del texto: ASRN, FlashAttention, Mamba-2, RWKV-7 y la atención ingenua" src="graficas/capa_tiempo_claro.svg">
-</picture>
-
-**Las gráficas interactivas** están en [`graficas.html`](graficas.html) (descárgalo y ábrelo en el navegador: pasar el
-ratón muestra cada número, la leyenda prende y apaga modelos y cada gráfica tiene su tabla). Las de esta página y las
-del README son las SVG de [`graficas/`](graficas/), en versión clara y oscura. Las dos salen de
-`python history/results/hacer_graficas.py` (con `--corrida history/results/corrida_N`, de otra corrida; el cuaderno grande hace
-las de cada corrida nueva y las mete en su zip).
+Los números de cada corrida están en su `resultados.json` (y, cuando lo hay, en su `RESUMEN.md`). Las gráficas de
+desarrollo y los cuadernos ejecutados no forman parte de la versión publicada: se pueden rehacer desde estos JSON.
 
 | Carpeta | Qué hay |
 |---|---|
-| `corrida_1/` | Primera corrida completa de `pruebas_gpu_a100.ipynb`, antes de acelerar ASRN: `RESUMEN.md` (las tablas del cuaderno), `resultados.json`, `verificacion_gpu.json`, las gráficas de entonces y el cuaderno ejecutado |
+| `corrida_1/` | Primera corrida completa de `pruebas_gpu_a100.ipynb`, antes de acelerar ASRN: `RESUMEN.md` (las tablas del cuaderno), `resultados.json`, `verificacion_gpu.json` y las gráficas de entonces |
 | `corrida_2/` | Con el kernel Triton del escaneo |
 | `corrida_3/` | Con los kernels de la atención por casilleros |
-| `corrida_4/` | Agrega "ASRN cada 2" (una capa ASRN cada dos bloques); con el cuaderno ejecutado |
-| `corrida_5/` | Contra Mamba-2 y RWKV-7, 3 semillas: **la comparación principal** (las gráficas salen de aquí) |
+| `corrida_4/` | Agrega "ASRN cada 2" (una capa ASRN cada dos bloques) |
+| `corrida_5/` | Contra Mamba-2 y RWKV-7 (reimplementados), 3 semillas: la comparación principal del desarrollo |
 | `bloques_1/` | Variantes del bloque local (una semilla) |
-| `velocidad/` | `medir_velocidad_a100.ipynb`: la velocidad de cada versión de ASRN en una misma sesión, compilado y sin compilar |
-| `banco_a100_pt211/` | Las corridas anteriores del banco de ASRN 1.0 (9 y 11 de octubre de 2026, cuaderno `banco_a100.ipynb`, PyTorch 2.11.0, nada compilado), antes `results/banco_a100/`: `RESUMEN.md`, `resultados.json` y las gráficas. Las reemplaza la corrida del 17 de octubre de 2026 con PyTorch 2.14.1 ([`results/banco_a100/`](../../results/banco_a100/RESUMEN.md)); los documentos de 1.0 las citan como réplica |
-| `graficas/`, `graficas.html` | Las gráficas (SVG y la página interactiva) |
+| `velocidad/` | La velocidad de cada versión de ASRN en una misma sesión, compilado y sin compilar (`../experiments/`) |
+| `banco_a100_pt211/` | Las corridas anteriores del banco de ASRN 1.0 (9 y 11 de octubre de 2026, cuaderno `banco_a100.ipynb`, PyTorch 2.11.0, nada compilado), antes `results/banco_a100/`: `RESUMEN.md` y `resultados.json`. Las reemplaza la corrida del 17 de octubre de 2026 con PyTorch 2.14.1 ([`results/banco_a100/`](../../results/banco_a100/RESUMEN.md)); los documentos de 1.0 las citan como réplica |
 
 **Lo principal** (quinta corrida, A100 de 80 GB; "ASRN (cada 2)" es la forma por omisión):
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="graficas/texto_perplejidad_oscuro.svg">
-  <img alt="Perplejidad en WikiText-103 por modelo con textos de 1 024 y 4 096 piezas" src="graficas/texto_perplejidad_claro.svg">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="graficas/copia_oscuro.svg">
-  <img alt="Aciertos al copiar de muy atrás con 1, 4 y 16 veces el largo de entrenamiento" src="graficas/copia_claro.svg">
-</picture>
 
 - RWKV-7 predice mejor el texto (perplejidad 47.9 contra 57.0); ASRN queda por delante de Mamba-2 (59.5) y del
   Transformer (64.3).
 - Solo ASRN copia desde lejos, también con textos 4 veces más largos que los de entrenamiento (99.3%).
-- Con textos largos, ASRN es el más rápido: la capa sola y el modelo entero (gráficas en [`graficas.html`](graficas.html)).
+- Con textos largos, ASRN es el más rápido: la capa sola y el modelo entero.
 
 Abajo, cada corrida en orden.
 
@@ -57,7 +38,6 @@ Python 3.13, cuentas en bf16.
 | `resultados.json` | Todos los números (cada corrida, cada medición, cada curva de aprendizaje) |
 | `verificacion_gpu.json` | Las 7 comprobaciones de `verificar_gpu_v89.py` |
 | `*.png` | Las gráficas de esa corrida |
-| `cuaderno_ejecutado_a100.ipynb` | El cuaderno tal como corrió, con todas sus salidas |
 
 ### Qué se comprobó
 
@@ -198,7 +178,7 @@ gradientes calculados por los kernels nuevos, ASRN aprende igual.
 
 A100 de **40 GB**, PyTorch 2.11 (sin compilar), bf16, `asrn_v89.py` sha256 249b32f9af64. Agrega "ASRN cada 2"
 (`largo_cada=2`): casi los mismos parámetros, más bloques locales y la mitad de capas ASRN. Detalle en la sección 5f de
-[`docs/RENDIMIENTO.md`](../docs/RENDIMIENTO.md). Están `resultados.json` y `cuaderno_ejecutado_a100.ipynb` (el cuaderno con todas sus salidas).
+[`docs/RENDIMIENTO.md`](../docs/RENDIMIENTO.md). Está `resultados.json`.
 
 - **Pruebas:** 58 pasan y 2 se saltan (las de `torch.compile`, que necesitan PyTorch 2.14).
 - **Verificación en GPU:** 6 pasan y `torch.compile` se salta (PyTorch 2.11).
@@ -273,11 +253,6 @@ A100 de 80 GB, PyTorch 2.11, bf16, una semilla y la tasa de ASRN (3e-3), `prueba
 `BLOQUES = True`. Cambia el bloque local que va entre capas ASRN, siempre con los mismos parámetros (modelos de ~44
 millones). Detalle en la sección 5i de [`docs/RENDIMIENTO.md`](../docs/RENDIMIENTO.md).
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="graficas/bloques_oscuro.svg">
-  <img alt="Variantes del bloque local: la memoria baja la perplejidad pero rompe la copia con textos más largos" src="graficas/bloques_claro.svg">
-</picture>
-
 | Bloque local | WikiText 1 024 | WikiText 4 096 | Copia 1× / 4× / 16× | Piezas/s (50 M, 1 024) |
 |---|---|---|---|---|
 | Convolución (por omisión) | 56.24 | 52.32 | 100% / 100% / 99.2% | 175 145 |
@@ -293,14 +268,10 @@ millones). Detalle en la sección 5i de [`docs/RENDIMIENTO.md`](../docs/RENDIMIE
 
 ## Velocidad de cada versión en una misma sesión (`velocidad/`)
 
-`medir_velocidad_a100.ipynb` en una A100 de **40 GB** con PyTorch 2.14.1, para poder compilar (`torch.compile` necesita
+`history/experiments/medir_velocidad_v89.py` (desde un cuaderno de Colab de entonces, retirado en 1.0) en una A100 de
+**40 GB** con PyTorch 2.14.1, para poder compilar (`torch.compile` necesita
 2.14). Modelo de 50 millones, bf16. Todo en la misma sesión, así que las comparaciones son justas entre sí (en la
 quinta corrida, otra GPU, los números absolutos son distintos).
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="graficas/historia_velocidad_oscuro.svg">
-  <img alt="Piezas por segundo de cada versión de ASRN y del Transformer con textos de 1 024 piezas" src="graficas/historia_velocidad_claro.svg">
-</picture>
 
 | Piezas por segundo | 1 024 × 32 | 4 096 × 8 | 16 384 × 2 | 32 768 × 1 |
 |---|---|---|---|---|

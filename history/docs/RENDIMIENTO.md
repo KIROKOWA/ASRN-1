@@ -6,11 +6,6 @@ cuál es el plan para el primer kernel propio. Todos los números se pueden repr
 contando cada operación de PyTorch de una ida y vuelta. Las secciones van en el orden en que se hizo el trabajo; el
 resultado de todo junto está aquí abajo y en la sección 6.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../results/graficas/historia_velocidad_oscuro.svg">
-  <img alt="Piezas por segundo del modelo de 50 millones con textos de 1 024: de 45 mil al principio a 214.5 mil con una capa ASRN cada dos bloques y compilado; el Transformer compilado llega a 271.6 mil" src="../results/graficas/historia_velocidad_claro.svg">
-</picture>
-
 **Palabras que se usan:**
 - **kernel**: cada programa que la GPU ejecuta. Cada operación de PyTorch (sumar, ordenar, multiplicar matrices)
   lanza al menos uno.

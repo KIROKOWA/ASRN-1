@@ -597,6 +597,4 @@ la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futu
 - [`history/docs/ASRN_v89_Whitepaper.md`](../history/docs/ASRN_v89_Whitepaper.md): historia de v86 a v89,
   experimento de citas, configuración y FSDP.
 - [`history/docs/RENDIMIENTO.md`](../history/docs/RENDIMIENTO.md): historia del kernel y de la velocidad.
-- [`history/docs/ARQUITECTURA.md`](../history/docs/ARQUITECTURA.md): las notas de arquitectura anteriores, con las
-  fórmulas.
 - El código de [`asrn/`](../asrn/): cada fórmula y cada forma de arriba salen de él.

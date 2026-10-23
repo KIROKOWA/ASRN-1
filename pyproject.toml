@@ -14,7 +14,13 @@ requires-python = ">=3.11"
 dependencies = ["torch>=2.9", "numpy"]
 keywords = ["language model", "sparse attention", "recurrent neural network", "long context", "triton"]
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 
@@ -25,6 +31,9 @@ bench = ["flash-linear-attention", "datasets", "tiktoken", "einops", "matplotlib
 
 [project.urls]
 Repository = "https://github.com/KIROKOWA/ASRN"
+Documentation = "https://github.com/KIROKOWA/ASRN/blob/main/docs/README.md"
+Issues = "https://github.com/KIROKOWA/ASRN/issues"
+Changelog = "https://github.com/KIROKOWA/ASRN/blob/main/CHANGELOG.md"
 
 [project.scripts]
 asrn-train = "asrn.__main__:main"
