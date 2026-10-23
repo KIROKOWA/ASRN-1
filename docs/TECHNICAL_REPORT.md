@@ -1403,12 +1403,11 @@ The kernel proposals that address these limits, estimated from the code, are col
   to 82.8 across seeds); in run 5, with another protocol and a reimplemented RWKV-7, RWKV-7 was best (47.87 vs 57.02).
 - **Copy plateau escape.** Leaving the initial copy plateau within 2,000 steps at $10^{-3}$ is not guaranteed: the base
   ASRN left it in 2 of 3 seeds in this run (5 of 6 across both A100 runs), and 5 of the 24 runs of the 8 light ablation
-  variants (Section 7.1) stayed on it. This is optimization, not capacity: the base's learned runs copy at 4× with
-  ≥ 99.98% (≥ 99.67% in the previous run), and
-  seed 0 with $3\cdot10^{-3}$ left the plateau by step 400. 16× generalization of the learned light-variant runs ranges
-  from 39.5% to 97.4% (4.9% for one `sin_sufijo` run); and at a learning rate of 3e-3 the core copy test left the
-  plateau or not depending on the order of floating-point sums, which made it fail on the Colab machine (now trained at
-  6e-3; Section 6.8).
+  variants (Section 7.1) stayed on it. This is optimization, not capacity: the base's learned runs copy at 4× with ≥
+  99.98% (≥ 99.67% in the previous run), and seed 0 with $3\cdot10^{-3}$ left the plateau by step 400. 16×
+  generalization of the learned light-variant runs ranges from 39.5% to 97.4% (4.9% for one `sin_sufijo` run); and at a
+  learning rate of 3e-3 the core copy test left the plateau or not depending on the order of floating-point sums, which
+  made it fail on the Colab machine (now trained at 6e-3; Section 6.8).
 - **Speed.** Slower than attention and Mamba-2 for single layers below ~18–20k tokens; generation is the slowest
   measured (43 ms/token, most likely launch-bound; not profiled) and $O(t)$ per token (the $O(1)$ design is in Section
   10); memory per layer is about twice attention's.
