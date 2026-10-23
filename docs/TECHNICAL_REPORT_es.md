@@ -1631,7 +1631,7 @@ deducciones se señalan como tales.
 - Blelloch, G. E. (1990). *Prefix Sums and Their Applications.* Technical Report CMU-CS-90-190, Carnegie Mellon
   University.
 - Calvario, A. (2026). *ASRN: Adaptive Sparse Recurrence Network (source code, tests and measurements).*
-  https://github.com/KIROKOWA/ASRN-1
+  https://github.com/KIROKOWA/ASRN
 - Dao, T., Fu, D. Y., Ermon, S., Rudra, A., Ré, C. (2022). *FlashAttention: Fast and Memory-Efficient Exact Attention
   with IO-Awareness.* Advances in Neural Information Processing Systems.
 - Dao, T., Gu, A. (2024). *Transformers are SSMs: Generalized Models and Efficient Algorithms Through Structured State

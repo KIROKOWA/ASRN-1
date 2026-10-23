@@ -1,6 +1,6 @@
 # ASRN — Adaptive Sparse Recurrence Network
 
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/asrn_colab.ipynb)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN/blob/main/benchmarks/asrn_colab.ipynb)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-informational.svg)](docs/RELEASE_NOTES.md)
 [![Tests: 73 passed](https://img.shields.io/badge/tests-73%20passed-brightgreen.svg)](#running-the-tests)
@@ -259,8 +259,8 @@ parameter group (clock, gate, rest) with an adaptive threshold.
 ## Installation
 
 ```bash
-git clone https://github.com/KIROKOWA/ASRN-1.git
-cd ASRN-1
+git clone https://github.com/KIROKOWA/ASRN.git
+cd ASRN
 pip install .                  # Python >= 3.11, PyTorch >= 2.9, NumPy
 pip install ".[bench]"         # optional, for the benchmark: flash-linear-attention, datasets, tiktoken, einops, matplotlib
 ```
@@ -281,10 +281,10 @@ installing. `mamba-ssm` is not part of the `bench` extra and is installed separa
   throughput on an A100). In the 1.0 benchmark (`results/banco_a100/`, PyTorch 2.14.1) it raises the training
   throughput of the ~50M model 1.21–1.23× at every length; the other benchmark sections ran uncompiled.
 - **Colab.** [`benchmarks/asrn_colab.ipynb`](benchmarks/asrn_colab.ipynb)
-  ([open in Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/asrn_colab.ipynb))
+  ([open in Colab](https://colab.research.google.com/github/KIROKOWA/ASRN/blob/main/benchmarks/asrn_colab.ipynb))
   runs every test, the full A100 benchmark and the bounded-quotation experiment with PyTorch 2.14, and
   [`examples/train_100m/`](examples/train_100m/README.md)
-  ([open in Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/examples/train_100m/entrenar_asrn_100m.ipynb))
+  ([open in Colab](https://colab.research.google.com/github/KIROKOWA/ASRN/blob/main/examples/train_100m/entrenar_asrn_100m.ipynb))
   is a ready-to-run Colab kit to train a 103.5M-parameter model on FineWeb (its first run is on the
   [roadmap](#roadmap--future-work-v11)).
 
@@ -575,7 +575,7 @@ FineWeb. The next versions build on this:
 
 ## Citation
 
-If you use ASRN, please cite the software:
+If you use ASRN, please cite the software ([`CITATION.cff`](CITATION.cff) has the same data for GitHub and Zenodo):
 
 ```bibtex
 @software{calvario2026asrn,
@@ -583,7 +583,7 @@ If you use ASRN, please cite the software:
   title   = {{ASRN}: Adaptive Sparse Recurrence Network},
   version = {1.0.0},
   year    = {2026},
-  url     = {https://github.com/KIROKOWA/ASRN-1}
+  url     = {https://github.com/KIROKOWA/ASRN}
 }
 ```
 
@@ -601,6 +601,7 @@ The code is released under the [Apache License 2.0](LICENSE). The paper sources 
 [`paper/`](paper/README.md) are released under CC BY 4.0 ([`paper/LICENSE.md`](paper/LICENSE.md)). Everything else in
 the repository (tests, benchmarks, results, examples, documentation and history) follows the code license.
 
-**Author:** Alexis Calvario — conception, architecture, implementation, experiments and direction of the project.
-Every measured figure in this repository is traceable to runnable code or to the published results; what was deduced
-rather than measured is marked as such. If something does not hold, please open an issue.
+**Author:** Alexis Calvario ([ORCID 0009-0004-0854-6398](https://orcid.org/0009-0004-0854-6398)) — conception,
+architecture, implementation, experiments and direction of the project. Every measured figure in this repository is
+traceable to runnable code or to the published results; what was deduced rather than measured is marked as such. If
+something does not hold, please open an issue.

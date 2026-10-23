@@ -76,7 +76,7 @@ ANCHO, CAPAS = 768, 12         # 103.5 millones de parámetros. Con CAPAS = 14: 
 LARGO, LOTE, ACUMULAR = 1024, 16, 32   # si falta memoria: LOTE = 8 y ACUMULAR = 64 (mismo paso, algo más lento)
 LR = 2e-3                      # tasa de aprendizaje máxima
 COMPILAR = True                # instala PyTorch 2.14 y compila por partes (~25% más rápido; la primera vez tarda unos minutos)
-REPO = 'https://github.com/KIROKOWA/ASRN-1.git'
+REPO = 'https://github.com/KIROKOWA/ASRN.git'
 RAMA = 'main'
 ''')
 
@@ -138,7 +138,7 @@ if not _tiene(CODIGO):
                 z.extractall('/content/zip_asrn')
             raices = sorted(glob.glob('/content/zip_asrn/**/asrn/nucleo.py', recursive=True), key=len)
             if not raices:
-                raise RuntimeError('Ese ZIP no tiene asrn/nucleo.py: descarga el ZIP del repositorio ASRN-1')
+                raise RuntimeError('Ese ZIP no tiene asrn/nucleo.py: descarga el ZIP del repositorio ASRN')
             shutil.copytree(os.path.dirname(os.path.dirname(raices[0])), tmp)   # raices[0] = <raiz>/asrn/nucleo.py
     if not _tiene(tmp):
         raise RuntimeError('Ese código no tiene la carpeta examples/train_100m: descarga la versión más nueva del '

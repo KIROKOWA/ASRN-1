@@ -1,6 +1,6 @@
 # ASRN — Adaptive Sparse Recurrence Network (Red de Recurrencia Dispersa Adaptativa)
 
-[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/asrn_colab.ipynb)
+[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN/blob/main/benchmarks/asrn_colab.ipynb)
 [![Licencia: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Versión 1.0.0](https://img.shields.io/badge/version-1.0.0-informational.svg)](docs/RELEASE_NOTES_es.md)
 [![Pruebas: 73 pasan](https://img.shields.io/badge/tests-73%20passed-brightgreen.svg)](#correr-las-pruebas)
@@ -268,8 +268,8 @@ grupos de parámetros (reloj, puerta, resto) con un umbral que se adapta.
 ## Instalación
 
 ```bash
-git clone https://github.com/KIROKOWA/ASRN-1.git
-cd ASRN-1
+git clone https://github.com/KIROKOWA/ASRN.git
+cd ASRN
 pip install .                  # Python >= 3.11, PyTorch >= 2.9, NumPy
 pip install ".[bench]"         # opcional, para el banco: flash-linear-attention, datasets, tiktoken, einops, matplotlib
 ```
@@ -290,10 +290,10 @@ instalarlo. `mamba-ssm` no forma parte del extra `bench` y se instala aparte (el
   entrenamiento en una A100). En el banco de la versión 1.0 (`results/banco_a100/`, PyTorch 2.14.1) sube la velocidad
   de entrenamiento del modelo de ~50 M 1.21–1.23 veces a todo largo; las otras secciones del banco no se compilaron.
 - **Colab.** [`benchmarks/asrn_colab.ipynb`](benchmarks/asrn_colab.ipynb)
-  ([abrir en Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/benchmarks/asrn_colab.ipynb))
+  ([abrir en Colab](https://colab.research.google.com/github/KIROKOWA/ASRN/blob/main/benchmarks/asrn_colab.ipynb))
   corre todas las pruebas, el banco completo en una A100 y el experimento de citas con PyTorch 2.14, y
   [`examples/train_100m/`](examples/train_100m/README.md)
-  ([abrir en Colab](https://colab.research.google.com/github/KIROKOWA/ASRN-1/blob/main/examples/train_100m/entrenar_asrn_100m.ipynb))
+  ([abrir en Colab](https://colab.research.google.com/github/KIROKOWA/ASRN/blob/main/examples/train_100m/entrenar_asrn_100m.ipynb))
   es un kit de Colab, listo para correr, para entrenar un modelo de 103.5 M de parámetros con FineWeb (su primera
   corrida está en la [hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11)).
 
@@ -596,7 +596,7 @@ correr para un modelo de 103.5 M de parámetros con FineWeb. Las próximas versi
 
 ## Cómo citar
 
-Si usas ASRN, cita el software:
+Si usas ASRN, cita el software ([`CITATION.cff`](CITATION.cff) tiene los mismos datos para GitHub y Zenodo):
 
 ```bibtex
 @software{calvario2026asrn,
@@ -604,7 +604,7 @@ Si usas ASRN, cita el software:
   title   = {{ASRN}: Adaptive Sparse Recurrence Network},
   version = {1.0.0},
   year    = {2026},
-  url     = {https://github.com/KIROKOWA/ASRN-1}
+  url     = {https://github.com/KIROKOWA/ASRN}
 }
 ```
 
@@ -622,6 +622,7 @@ El código se publica con la [licencia Apache 2.0](LICENSE). Las fuentes y las f
 [`paper/`](paper/README.md) se publican con CC BY 4.0 ([`paper/LICENSE.md`](paper/LICENSE.md)). Todo lo demás del
 repositorio (pruebas, banco, resultados, ejemplos, documentación e historia) sigue la licencia del código.
 
-**Autor:** Alexis Calvario — concepción, arquitectura, implementación, experimentos y dirección del proyecto. Cada
-cifra medida de este repositorio se puede rastrear hasta código que se puede correr o hasta los resultados publicados;
-lo que se dedujo sin medirse está marcado como tal. Si algo no se sostiene, abre un issue.
+**Autor:** Alexis Calvario ([ORCID 0009-0004-0854-6398](https://orcid.org/0009-0004-0854-6398)) — concepción,
+arquitectura, implementación, experimentos y dirección del proyecto. Cada cifra medida de este repositorio se puede
+rastrear hasta código que se puede correr o hasta los resultados publicados; lo que se dedujo sin medirse está marcado
+como tal. Si algo no se sostiene, abre un issue.

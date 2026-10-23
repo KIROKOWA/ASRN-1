@@ -24,7 +24,7 @@ classifiers = [
 bench = ["flash-linear-attention", "datasets", "tiktoken", "einops", "matplotlib"]
 
 [project.urls]
-Repository = "https://github.com/KIROKOWA/ASRN-1"
+Repository = "https://github.com/KIROKOWA/ASRN"
 
 [project.scripts]
 asrn-train = "asrn.__main__:main"

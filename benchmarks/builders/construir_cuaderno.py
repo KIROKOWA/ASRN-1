@@ -106,7 +106,7 @@ GUARDAR_EN_DRIVE = True     # cada resultado se guarda en Drive al terminar; si 
 CARPETA_DRIVE = 'ASRN/colab_pt214'
 MAMBA_COMPILADO = True      # intenta causal-conv1d compilado (el camino fusionado de Mamba-2); si no hay rueda para
                             # esta version de PyTorch y compilarlo tarda mas de 8 min, Mamba-2 usa conv1d de PyTorch
-REPO = 'https://github.com/KIROKOWA/ASRN-1.git'
+REPO = 'https://github.com/KIROKOWA/ASRN.git'
 RAMA = 'main'
 # Para CONTINUAR una corrida (los resultados en Drive se conservan; lo ya hecho no se repite):
 SEMILLAS = None             # None: las del perfil (3). 1: solo la semilla 0 (con sus dos tasas) de lo que falte
@@ -156,7 +156,7 @@ md(r'''
 code(r'''
 import os, subprocess, sys
 for _n, _v in dict(MODO='completo', GUARDAR_EN_DRIVE=True, CARPETA_DRIVE='ASRN/colab_pt214', MAMBA_COMPILADO=True,
-                   REPO='https://github.com/KIROKOWA/ASRN-1.git', RAMA='main', SEMILLAS=None,
+                   REPO='https://github.com/KIROKOWA/ASRN.git', RAMA='main', SEMILLAS=None,
                    REHACER=[], TASAS_EXTRA={},
                    SECCIONES=['pruebas', 'estabilidad', 'capa', 'modelo', 'escritura', 'copia', 'mqar', 'wikitext',
                               'ablacion', 'citas']).items():
