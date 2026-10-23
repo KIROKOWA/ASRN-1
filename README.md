@@ -203,26 +203,26 @@ run itself.
    Hawkes and streak signals and without the confirmation.
 3. **Their active role is validated in controlled open-ended generation.** In a controlled synthetic experiment with
    bounded quotations ([`benchmarks/experimento_citas.py`](benchmarks/experimento_citas.py): random tokens with
-   occasional quotations of 6–12 tokens; 2 layers, d = 64, 6,000 steps, 3 seeds; [results](results/citas/RESUMEN.md)),
-   the full 1.0 layer was compared with the same layer without the Hawkes and streak signals, with a gate that sees only
-   the hidden state, with no gate, and without the proper-time clock. From the language-modelling loss alone, without
-   explicit supervision, the full layer's gate learned to push copying when a quotation starts (+0.6 to +0.8 at a streak
-   of one token) and to close hard once a streak outgrows the quotations in the data (−7.7 to −9.2 from 12 tokens on).
-   This brakes *state aliasing*: without the streak, a 5-token and a 50-token quotation are the same state. With default
-   sampling (T = 0.8, top-k 40), the longest written repetition streak is 10 tokens with the full layer (real text: 10),
-   against 21 without the Hawkes and streak signals, 27 with a signal-blind gate and 23 with no gate; streaks longer
-   than 9 tokens are 0.3% of all streaks (real text: 0.9%), against 7.2%, 9.3% and 11.8%. Removing only the Hawkes and
-   streak signals leaves the validation loss practically unchanged (3.703–3.706 against 3.707–3.708), so the effect
-   shows in what the model writes, not in its loss. Without the clock the layer writes like the full one (longest streak
-   10, 0.2% of streaks above 9, same loss): this task has no topic shifts, which is what the clock is for, so its role
-   is still to be tested. A known limit: how often quotations start is not calibrated (quoted fraction 20.9% at T = 0.8
-   and 9.3% at T = 1, against 15.6% in the real text). The same experiment on the A100
-   ([results](results/citas_a100/RESUMEN.md)) replicates the result. The gate learned the same response (+0.6 to +0.7
-   at a streak of one token, −7.6 to −8.4 from 12 tokens on); with default sampling the longest streak is 10 tokens
-   with the full layer, against 19, 39 and 21, and streaks longer than 9 are 0.3%, against 7.9%, 9.2% and 12.0%. Across
-   the four sampling settings, the longest streak per seed is 9–12 with the full layer and 9–10 without the clock,
-   against 14–24 without the Hawkes and streak signals, 15–39 with a signal-blind gate and 18–31 with no gate. The
-   validation loss is again practically unchanged without those signals (3.703–3.705 against 3.706–3.709).
+   occasional quotations of 6–12 tokens; 2 local blocks and 1 ASRN layer, d = 64, 6,000 steps, 3 seeds;
+   [results](results/citas/RESUMEN.md)), the full 1.0 layer was compared with the same layer without the Hawkes and
+   streak signals, with a gate that sees only the hidden state, with no gate, and without the proper-time clock. From
+   the language-modelling loss alone, without explicit supervision, the full layer's gate learned to push copying when a
+   quotation starts (+0.6 to +0.8 at a streak of one token) and to close hard once a streak outgrows the quotations in
+   the data (−7.7 to −9.2 from 12 tokens on). This brakes *state aliasing*: without the streak, a 5-token and a 50-token
+   quotation are the same state. With default sampling (T = 0.8, top-k 40), the longest written repetition streak is 10
+   tokens with the full layer (real text: 10), against 21 without the Hawkes and streak signals, 27 with a signal-blind
+   gate and 23 with no gate; streaks longer than 9 tokens are 0.3% of all streaks (real text: 0.9%), against 7.2%, 9.3%
+   and 11.8%. Removing only the Hawkes and streak signals leaves the validation loss practically unchanged (3.703–3.706
+   against 3.707–3.708), so the effect shows in what the model writes, not in its loss. Without the clock the layer
+   writes like the full one (longest streak 10, 0.2% of streaks above 9, same loss): this task has no topic shifts,
+   which is what the clock is for, so its role is still to be tested. A known limit: how often quotations start is not
+   calibrated (quoted fraction 20.9% at T = 0.8 and 9.3% at T = 1, against 15.6% in the real text). The same experiment
+   on the A100 ([results](results/citas_a100/RESUMEN.md)) replicates the result. The gate learned the same response
+   (+0.6 to +0.7 at a streak of one token, −7.6 to −8.4 from 12 tokens on); with default sampling the longest streak is
+   10 tokens with the full layer, against 19, 39 and 21, and streaks longer than 9 are 0.3%, against 7.9%, 9.2% and
+   12.0%. Across the four sampling settings, the longest streak per seed is 9–12 with the full layer and 9–10 without
+   the clock, against 14–24 without the Hawkes and streak signals, 15–39 with a signal-blind gate and 18–31 with no
+   gate. The validation loss is again practically unchanged without those signals (3.703–3.705 against 3.706–3.709).
 4. **Retrieval refinements.** The exact suffix, the confirmation and the number of tables refine retrieval; their
    individual contribution is not separable on these saturated tasks. With only two tables, copy was learned in 1 of 3
    seeds in each A100 run, which is suggestive. Mixing the tables by log-sum-exp (`mezcla_lse`) left the copy plateau

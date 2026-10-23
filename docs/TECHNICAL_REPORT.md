@@ -1235,16 +1235,16 @@ generation of text that contains quotations of bounded length. The experiment ru
 `results/citas_a100/` for the replication on the A100).
 
 **Setup.** Text is random, unpredictable tokens ($V=64$) in which, with probability 0.04 per position, a span of the
-last 200 tokens of uniform length 6–12 is quoted. In the real continuation, runs of already-seen 4-grams therefore rarely
-exceed 9 tokens (0.9% do; the longest is 10), and 15.6% of tokens are quoted. Five models are trained with the same seed,
-data and recipe ($d=64$, 2 layers, $L=256$, batch 16, learning rate $3\cdot10^{-3}$, 6,000 steps on fresh text):
-the full 1.0 layer; the same layer without the Hawkes and streak signals (`sin_hawkes_racha`: $u^{\mathrm{hk}}$, $d_r$
-and both decay rates frozen at their neutral initial values, so the gate does not see repetition); a gate that sees only
-the hidden state (`puerta_sin_senales`); no gate (`sin_puerta`, the gate fixed at 1); and no proper-time clock
-(`sin_reloj`: $\beta=1$, $\alpha=1$, $\gamma=0$, so time counts tokens). Each model writes 128 tokens after 128-token
-prompts of 64 validation texts, at $T=0.8$ with top-$k$=40 (the default) and at $T=1$, with and without prompt-only copy
-memory; the full layer also writes with the quotation-preserving temperature off. Seeds 0, 1 and 2; streaks are pooled
-over the three seeds.
+last 200 tokens of uniform length 6–12 is quoted. In the real continuation, runs of already-seen 4-grams therefore
+rarely exceed 9 tokens (0.9% do; the longest is 10), and 15.6% of tokens are quoted. Five models are trained with the
+same seed, data and recipe ($d=64$, 2 local blocks and 1 ASRN layer, $L=256$, batch 16, learning rate $3\cdot10^{-3}$,
+6,000 steps on fresh text): the full 1.0 layer; the same layer without the Hawkes and streak signals
+(`sin_hawkes_racha`: $u^{\mathrm{hk}}$, $d_r$ and both decay rates frozen at their neutral initial values, so the gate
+does not see repetition); a gate that sees only the hidden state (`puerta_sin_senales`); no gate (`sin_puerta`, the gate
+fixed at 1); and no proper-time clock (`sin_reloj`: $\beta=1$, $\alpha=1$, $\gamma=0$, so time counts tokens). Each
+model writes 128 tokens after 128-token prompts of 64 validation texts, at $T=0.8$ with top-$k$=40 (the default) and at
+$T=1$, with and without prompt-only copy memory; the full layer also writes with the quotation-preserving temperature
+off. Seeds 0, 1 and 2; streaks are pooled over the three seeds.
 
 | Default sampling: $T=0.8$, top-$k$=40, seeds 0–2 [CPU] | quoted | mean run | max run (per seed) | runs > 9 | validation loss |
 |---|---|---|---|---|---|
@@ -1288,23 +1288,23 @@ notebook, reproduce the CPU result:
 Across all sampling conditions the full layer's longest streak per seed is 9–12 (12 only with prompt-only copy memory
 off at $T=0.8$) and without the clock 9–10, against 14–24 without the Hawkes and streak signals, 15–39 with a gate
 without signals and 18–31 without a gate. Without Hawkes and streak the validation loss is 0.001–0.004 higher; with a
-gate without signals or no gate, 0.025–0.045 higher. The learned gate response has the same shape (first ASRN layer):
+gate without signals or no gate, 0.025–0.045 higher. The learned gate response has the same shape:
 +0.64 to +0.75 at $\rho\approx1.1$ and −7.65 to −8.41 from $\rho\approx12.3$ on.
 
 **Why a non-monotone response.** These mechanisms fix *state aliasing* (Section 2.8): without the streak, a 5-token and
 a 50-token quotation are the same state, and the gate can only apply one average continuation rate. The learned response
 rises and then falls, which a monotone function of the streak cannot express.
 
-**Scope.** This is a controlled synthetic experiment: one task, three seeds, $d=64$, 2 layers, on CPU and replicated on
-one A100. It removes the Hawkes and streak signals together and the gate's inputs as a whole, so it validates the gate
-and its repetition signals, not each signal separately. The proper-time clock has no measurable effect here, as expected
-for a task without topic shifts; whether the clock helps when the text changes topic is hypothesis 7 of the roadmap
-(Section 10). One known limit remains: how often a quotation *starts* is not calibrated — the full layer quotes
-20.9–22.2% of tokens at $T=0.8$ and 9.3–11.2% at $T=1$ (21.8–24.2% and 10.1–11.8% on the A100), against 15.6% in the
-real text (the quotation-preserving temperature covers only the continuation of a quotation). The ablation of each
-mechanism at scale on natural corpora is the main experiment planned for v1.1. An earlier version of this experiment,
-run during development against the pre-v89 layer, is described in the v89 whitepaper in `history/docs/`; its
-implementations are no longer part of the repository and its figures are not used here.
+**Scope.** This is a controlled synthetic experiment: one task, three seeds, $d=64$, one ASRN layer, on CPU and
+replicated on one A100. It removes the Hawkes and streak signals together and the gate's inputs as a whole, so it
+validates the gate and its repetition signals, not each signal separately. The proper-time clock has no measurable
+effect here, as expected for a task without topic shifts; whether the clock helps when the text changes topic is
+hypothesis 7 of the roadmap (Section 10). One known limit remains: how often a quotation *starts* is not calibrated —
+the full layer quotes 20.9–22.2% of tokens at $T=0.8$ and 9.3–11.2% at $T=1$ (21.8–24.2% and 10.1–11.8% on the A100),
+against 15.6% in the real text (the quotation-preserving temperature covers only the continuation of a quotation). The
+ablation of each mechanism at scale on natural corpora is the main experiment planned for v1.1. An earlier version of
+this experiment, run during development against the pre-v89 layer, is described in the v89 whitepaper in
+`history/docs/`; its implementations are no longer part of the repository and its figures are not used here.
 
 ### 7.3 Per-component evidence audit
 

@@ -1301,15 +1301,15 @@ CPU y en `results/citas_a100/` para la replicación en la A100).
 **Montaje.** El texto son piezas al azar, imposibles de predecir ($V=64$), en las que, con probabilidad 0.04 por
 posición, se cita un trozo de las últimas 200 piezas de largo uniforme entre 6 y 12. En la continuación real, las rachas
 de grupos de 4 piezas ya vistos rara vez pasan de 9 (lo hace el 0.9%; la más larga es de 10), y el 15.6% de las piezas
-es citado. Se entrenan cinco modelos con la misma semilla, los mismos datos y la misma receta ($d=64$, 2 capas,
-$L=256$, lote 16, tasa de aprendizaje $3\cdot10^{-3}$, 6 000 pasos con texto fresco): la capa completa de 1.0; la
-misma capa sin las señales de Hawkes y de racha (`sin_hawkes_racha`: $u^{\mathrm{hk}}$, $d_r$ y las dos tasas de olvido
-congeladas en su valor inicial neutro, así que la puerta no ve lo repetido); una puerta que solo ve el estado oculto
-(`puerta_sin_senales`); sin puerta (`sin_puerta`, la puerta fija en 1); y sin el reloj de tiempo propio (`sin_reloj`:
-$\beta=1$, $\alpha=1$, $\gamma=0$, así que el tiempo cuenta piezas). Cada modelo escribe 128 piezas después de un inicio
-de 128 piezas de 64 textos de validación, con $T=0.8$ y top-$k$=40 (el valor por omisión) y con $T=1$, con y sin la
-memoria de lo ajeno; la capa completa también escribe con la temperatura que conserva la cita apagada. Semillas 0, 1 y
-2; las rachas se juntan de las tres semillas.
+es citado. Se entrenan cinco modelos con la misma semilla, los mismos datos y la misma receta ($d=64$, 2 bloques locales
+y 1 capa ASRN, $L=256$, lote 16, tasa de aprendizaje $3\cdot10^{-3}$, 6 000 pasos con texto fresco): la capa completa de
+1.0; la misma capa sin las señales de Hawkes y de racha (`sin_hawkes_racha`: $u^{\mathrm{hk}}$, $d_r$ y las dos tasas de
+olvido congeladas en su valor inicial neutro, así que la puerta no ve lo repetido); una puerta que solo ve el estado
+oculto (`puerta_sin_senales`); sin puerta (`sin_puerta`, la puerta fija en 1); y sin el reloj de tiempo propio
+(`sin_reloj`: $\beta=1$, $\alpha=1$, $\gamma=0$, así que el tiempo cuenta piezas). Cada modelo escribe 128 piezas
+después de un inicio de 128 piezas de 64 textos de validación, con $T=0.8$ y top-$k$=40 (el valor por omisión) y con
+$T=1$, con y sin la memoria de lo ajeno; la capa completa también escribe con la temperatura que conserva la cita
+apagada. Semillas 0, 1 y 2; las rachas se juntan de las tres semillas.
 
 | Muestreo por omisión: $T=0.8$, top-$k$=40, semillas 0–2 [CPU] | citado | racha media | racha máxima (por semilla) | rachas > 9 | pérdida de validación |
 |---|---|---|---|---|---|
@@ -1355,22 +1355,22 @@ En todas las condiciones de muestreo, la racha más larga de la capa completa po
 memoria de lo ajeno desactivada y $T=0.8$) y sin el reloj de 9–10, contra 14–24 sin las señales de Hawkes y de racha,
 15–39 con una puerta sin señales y 18–31 sin puerta. Sin Hawkes ni racha, la pérdida de validación es 0.001–0.004 más
 alta; con una puerta sin señales o sin puerta, 0.025–0.045 más alta. La respuesta aprendida de la puerta tiene la misma
-forma (primera capa ASRN): +0.64 a +0.75 con $\rho\approx1.1$ y −7.65 a −8.41 desde $\rho\approx12.3$.
+forma: +0.64 a +0.75 con $\rho\approx1.1$ y −7.65 a −8.41 desde $\rho\approx12.3$.
 
 **Por qué una respuesta no monótona.** Estos mecanismos corrigen el *aliasing de estado* (sección 2.8): sin la racha,
 una cita de 5 piezas y una de 50 son el mismo estado, y la puerta solo puede aplicar una tasa media de continuación. La
 respuesta aprendida sube y después baja, algo que una función monótona de la racha no puede expresar.
 
-**Alcance.** Es un experimento sintético controlado: una sola tarea, tres semillas, $d=64$, 2 capas, en CPU y replicado
-en una A100. Quita juntas las señales de Hawkes y de racha, y las entradas de la puerta en bloque, así que valida la
-puerta y sus señales de repetición, no cada señal por separado. El reloj de tiempo propio no tiene un efecto medible
-aquí, como se espera en una tarea sin cambios de tema; si el reloj ayuda cuando el texto cambia de tema es la hipótesis
-7 de la hoja de ruta (sección 10). Queda un límite conocido: cuán seguido *empieza* una cita no está calibrado — la capa
-completa cita el 20.9–22.2% de las piezas con $T=0.8$ y el 9.3–11.2% con $T=1$ (21.8–24.2% y 10.1–11.8% en la A100),
-contra 15.6% del texto real (la temperatura que conserva la cita cubre solo la continuación de una cita). La ablación de
-cada mecanismo a gran escala en corpus naturales es el experimento principal previsto para v1.1. Una versión anterior de
-este experimento, corrida durante el desarrollo contra la capa anterior a v89, está descrita en el whitepaper de v89 en
-`history/docs/`; sus implementaciones ya no son parte del repositorio y sus cifras no se usan aquí.
+**Alcance.** Es un experimento sintético controlado: una sola tarea, tres semillas, $d=64$, una capa ASRN, en CPU y
+replicado en una A100. Quita juntas las señales de Hawkes y de racha, y las entradas de la puerta en bloque, así que
+valida la puerta y sus señales de repetición, no cada señal por separado. El reloj de tiempo propio no tiene un efecto
+medible aquí, como se espera en una tarea sin cambios de tema; si el reloj ayuda cuando el texto cambia de tema es la
+hipótesis 7 de la hoja de ruta (sección 10). Queda un límite conocido: cuán seguido *empieza* una cita no está calibrado
+— la capa completa cita el 20.9–22.2% de las piezas con $T=0.8$ y el 9.3–11.2% con $T=1$ (21.8–24.2% y 10.1–11.8% en la
+A100), contra 15.6% del texto real (la temperatura que conserva la cita cubre solo la continuación de una cita). La
+ablación de cada mecanismo a gran escala en corpus naturales es el experimento principal previsto para v1.1. Una versión
+anterior de este experimento, corrida durante el desarrollo contra la capa anterior a v89, está descrita en el
+whitepaper de v89 en `history/docs/`; sus implementaciones ya no son parte del repositorio y sus cifras no se usan aquí.
 
 ### 7.3 Auditoría de la evidencia por componente
 

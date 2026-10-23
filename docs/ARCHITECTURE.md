@@ -486,8 +486,8 @@ copy and MQAR) reads accordingly:
   without its signals (`puerta_sin_senales`), 99.95% without the clock (`sin_reloj`) and 99.53% without Hawkes and the
   streak (`sin_hawkes_racha`).
 - **Regulation, validated in controlled open-ended generation.** In the controlled synthetic bounded-quotation
-  experiment ([`benchmarks/experimento_citas.py`](../benchmarks/experimento_citas.py); d = 64, 2 layers, 6,000 steps, 3
-  seeds; [results](../results/citas/RESUMEN.md)), the full 1.0 layer was compared with the same layer without the Hawkes
+  experiment ([`benchmarks/experimento_citas.py`](../benchmarks/experimento_citas.py); d = 64, 2 local blocks and 1 ASRN
+  layer, 6,000 steps, 3 seeds; [results](../results/citas/RESUMEN.md)), the full 1.0 layer was compared with the same layer without the Hawkes
   and streak signals, with a gate that sees only the hidden state, with no gate, and without the clock. The full layer's
   gate learned from the language-modelling loss alone, without explicit supervision, to push copying when a quotation
   starts (+0.6 to +0.8 at a streak of one token) and to close hard past the data's quotation lengths (the streak

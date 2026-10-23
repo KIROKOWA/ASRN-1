@@ -522,24 +522,24 @@ copia al escribir libremente. La ablación corrió en la A100 con 3 semillas y l
   variantes salvo `solo_local` y `mezcla_lse` dan ≥ 97.92% en cada semilla.
 - **Mecanismos de regulación: validados al escribir libremente, en condiciones controladas.** En el experimento
   sintético controlado de citas de largo acotado (`benchmarks/experimento_citas.py`: piezas al azar con citas de 6 a 12
-  piezas de vez en cuando; d = 64, 2 capas, 6 000 pasos, semillas 0–2; [resultados](../results/citas/RESUMEN.md)), la
-  capa completa de 1.0 se compara con la misma capa sin las señales de Hawkes y de racha (`sin_hawkes_racha`), con una
-  puerta que solo ve el estado oculto (`puerta_sin_senales`), sin puerta (`sin_puerta`) y sin el reloj (`sin_reloj`).
-  Solo con la pérdida del modelo de lenguaje, sin supervisión explícita, la puerta de la capa completa aprende un
-  "acantilado": un empujón a copiar cuando empieza una cita (+0.6 a +0.8 con una racha de una pieza) y un freno fuerte
-  cuando la racha supera las citas de los datos (−7.7 a −9.2 desde 12 piezas). Así frena el *aliasing de estado* (sin la
-  racha, una cita de 5 piezas y una de 50 son el mismo estado). Con el muestreo por omisión (T = 0.8, top-k 40), la
-  racha escrita más larga es de 10 piezas (texto real: 10) contra 21, 27 y 23 en las tres primeras variantes, y las
-  rachas de más de 9 piezas son el 0.3% de todas (texto real: 0.9%) contra 7.2%, 9.3% y 11.8%. Quitar solo las señales
-  de Hawkes y de racha casi no cambia la pérdida de validación (3.703–3.706 contra 3.707–3.708); las variantes sin las
-  señales de la puerta o sin puerta pierden 0.03–0.05. El mismo experimento en la A100
-  ([resultados](../results/citas_a100/RESUMEN.md)) lo replica: la puerta aprende el mismo acantilado (+0.6 a +0.7 con
-  una racha de una pieza, −7.6 a −8.4 desde 12 piezas); con el muestreo por omisión la racha más larga es de 10 piezas
-  contra 19, 39 y 21, y las rachas de más de 9 son el 0.3% contra 7.9%, 9.2% y 12.0%; en los cuatro modos de muestreo
-  la racha más larga por semilla es 9–12 con la capa completa y 9–10 sin el reloj, contra 14–24, 15–39 y 18–31 en las
-  tres primeras variantes; y la pérdida de validación es 3.703–3.705 con la capa completa contra 3.706–3.709 sin las
-  señales de Hawkes y de racha, 3.735–3.748 sin las señales de la puerta, 3.728–3.731 sin puerta y 3.704–3.705 sin el
-  reloj. Límites conocidos: sin el reloj, la capa escribe como la completa (racha más larga 10; 0.2% de rachas de más
+  piezas de vez en cuando; d = 64, 2 bloques locales y 1 capa ASRN, 6 000 pasos, semillas 0–2;
+  [resultados](../results/citas/RESUMEN.md)), la capa completa de 1.0 se compara con la misma capa sin las señales de
+  Hawkes y de racha (`sin_hawkes_racha`), con una puerta que solo ve el estado oculto (`puerta_sin_senales`), sin puerta
+  (`sin_puerta`) y sin el reloj (`sin_reloj`). Solo con la pérdida del modelo de lenguaje, sin supervisión explícita, la
+  puerta de la capa completa aprende un "acantilado": un empujón a copiar cuando empieza una cita (+0.6 a +0.8 con una
+  racha de una pieza) y un freno fuerte cuando la racha supera las citas de los datos (−7.7 a −9.2 desde 12 piezas). Así
+  frena el *aliasing de estado* (sin la racha, una cita de 5 piezas y una de 50 son el mismo estado). Con el muestreo
+  por omisión (T = 0.8, top-k 40), la racha escrita más larga es de 10 piezas (texto real: 10) contra 21, 27 y 23 en las
+  tres primeras variantes, y las rachas de más de 9 piezas son el 0.3% de todas (texto real: 0.9%) contra 7.2%, 9.3% y
+  11.8%. Quitar solo las señales de Hawkes y de racha casi no cambia la pérdida de validación (3.703–3.706 contra
+  3.707–3.708); las variantes sin las señales de la puerta o sin puerta pierden 0.03–0.05. El mismo experimento en la
+  A100 ([resultados](../results/citas_a100/RESUMEN.md)) lo replica: la puerta aprende el mismo acantilado (+0.6 a +0.7
+  con una racha de una pieza, −7.6 a −8.4 desde 12 piezas); con el muestreo por omisión la racha más larga es de 10
+  piezas contra 19, 39 y 21, y las rachas de más de 9 son el 0.3% contra 7.9%, 9.2% y 12.0%; en los cuatro modos de
+  muestreo la racha más larga por semilla es 9–12 con la capa completa y 9–10 sin el reloj, contra 14–24, 15–39 y 18–31
+  en las tres primeras variantes; y la pérdida de validación es 3.703–3.705 con la capa completa contra 3.706–3.709 sin
+  las señales de Hawkes y de racha, 3.735–3.748 sin las señales de la puerta, 3.728–3.731 sin puerta y 3.704–3.705 sin
+  el reloj. Límites conocidos: sin el reloj, la capa escribe como la completa (racha más larga 10; 0.2% de rachas de más
   de 9 en CPU, 0.4% en la A100; la misma pérdida), así que el papel propio del reloj, que tiene que ver con cambios de
   tema que esta tarea no tiene, no está probado; cuán seguido empieza una cita no está calibrado (fracción citada 20.9%
   con T = 0.8 y 9.3% con T = 1 en CPU, 21.8% y 10.1% en la A100, contra 15.6% del texto real); y es una sola tarea

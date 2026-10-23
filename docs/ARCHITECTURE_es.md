@@ -496,20 +496,20 @@ cuándo parar. La ablación en la A100 ([reporte técnico](TECHNICAL_REPORT_es.m
   sin la puerta (`sin_puerta`), 99.50% sin sus señales (`puerta_sin_senales`), 99.95% sin el reloj (`sin_reloj`) y
   99.53% sin Hawkes ni la racha (`sin_hawkes_racha`).
 - **Regulación: validada al escribir libremente, en condiciones controladas.** En el experimento sintético controlado de
-  citas de largo acotado ([`benchmarks/experimento_citas.py`](../benchmarks/experimento_citas.py); d = 64, 2 capas, 6
-  000 pasos, 3 semillas; [resultados](../results/citas/RESUMEN.md)), la capa completa de 1.0 se comparó con la misma
-  capa sin las señales de Hawkes y de racha, con una puerta que solo ve el estado oculto, sin puerta y sin el reloj. La
-  puerta de la capa completa aprendió solo con la pérdida del modelo de lenguaje, sin supervisión explícita, a empujar
-  la copia cuando empieza una cita (+0.6 a +0.8 con una racha de una pieza) y a cortarla pasado el largo de las citas de
-  los datos (la respuesta a la racha f(ℓ) forma un "acantilado": −7.7 a −9.2 desde ℓ ≈ 12). Así frena el aliasing de
-  estado: con el muestreo por omisión, la racha de repetición escrita más larga es de 10 piezas con la capa completa
-  (texto real: 10), contra 21 sin las señales de Hawkes y de racha, 27 con una puerta que no ve las señales y 23 sin
-  puerta, mientras que quitar solo las señales de Hawkes y de racha casi no cambia la pérdida de validación (3.703–3.706
-  contra 3.707–3.708). Sin el reloj, la capa escribe como la completa (racha más larga 10, la misma pérdida): la tarea
-  no tiene cambios de tema, así que el papel propio del reloj falta probarlo. La réplica en la A100
-  ([resultados](../results/citas_a100/RESUMEN.md), mismas variantes y semillas) coincide: la puerta da +0.6 a +0.7
-  con una racha de una pieza y −7.6 a −8.4 desde ℓ ≈ 12; la racha más larga es 10 con la capa completa y sin el
-  reloj, contra 19, 39 y 21; la pérdida de validación, 3.703–3.705 contra 3.706–3.709 sin Hawkes ni racha.
+  citas de largo acotado ([`benchmarks/experimento_citas.py`](../benchmarks/experimento_citas.py); d = 64, 2 bloques
+  locales y 1 capa ASRN, 6 000 pasos, 3 semillas; [resultados](../results/citas/RESUMEN.md)), la capa completa de 1.0 se
+  comparó con la misma capa sin las señales de Hawkes y de racha, con una puerta que solo ve el estado oculto, sin
+  puerta y sin el reloj. La puerta de la capa completa aprendió solo con la pérdida del modelo de lenguaje, sin
+  supervisión explícita, a empujar la copia cuando empieza una cita (+0.6 a +0.8 con una racha de una pieza) y a
+  cortarla pasado el largo de las citas de los datos (la respuesta a la racha f(ℓ) forma un "acantilado": −7.7 a −9.2
+  desde ℓ ≈ 12). Así frena el aliasing de estado: con el muestreo por omisión, la racha de repetición escrita más larga
+  es de 10 piezas con la capa completa (texto real: 10), contra 21 sin las señales de Hawkes y de racha, 27 con una
+  puerta que no ve las señales y 23 sin puerta, mientras que quitar solo las señales de Hawkes y de racha casi no cambia
+  la pérdida de validación (3.703–3.706 contra 3.707–3.708). Sin el reloj, la capa escribe como la completa (racha más
+  larga 10, la misma pérdida): la tarea no tiene cambios de tema, así que el papel propio del reloj falta probarlo. La
+  réplica en la A100 ([resultados](../results/citas_a100/RESUMEN.md), mismas variantes y semillas) coincide: la puerta
+  da +0.6 a +0.7 con una racha de una pieza y −7.6 a −8.4 desde ℓ ≈ 12; la racha más larga es 10 con la capa completa y
+  sin el reloj, contra 19, 39 y 21; la pérdida de validación, 3.703–3.705 contra 3.706–3.709 sin Hawkes ni racha.
 - **El grupo B de protecciones** está apagado por omisión y no tuvo costo ni efecto más allá de la variación entre
   semillas (aprendió la copia en 2 de 3 semillas, como la base; MQAR 99.29% con 4× los pares; tiempo por corrida −3% en
   copia y +5% en MQAR).

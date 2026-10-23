@@ -210,7 +210,7 @@ la misma corrida de calidad.
    confirmación.
 3. **Su papel activo se valida en escritura libre, en condiciones controladas.** En un experimento sintético controlado
    con citas de largo acotado ([`benchmarks/experimento_citas.py`](benchmarks/experimento_citas.py): piezas al azar con
-   citas de 6 a 12 piezas de vez en cuando; 2 capas, d = 64, 6 000 pasos, 3 semillas;
+   citas de 6 a 12 piezas de vez en cuando; 2 bloques locales y 1 capa ASRN, d = 64, 6 000 pasos, 3 semillas;
    [resultados](results/citas/RESUMEN.md)), la capa completa de 1.0 se comparó con la misma capa sin las señales de
    Hawkes y de racha, con una puerta que solo ve el estado oculto, sin puerta y sin el reloj de tiempo propio. Solo con
    la pérdida del modelo de lenguaje y sin supervisión explícita, la puerta de la capa completa aprendió a empujar la

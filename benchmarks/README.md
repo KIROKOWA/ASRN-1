@@ -52,9 +52,9 @@ Colab, `pip install ".[bench]"` installs the same Python extras except `mamba-ss
 ## The bounded-quotation experiment (`experimento_citas.py`)
 
 Does the regulation machinery of the layer (the copy gate, the Hawkes intensity and the streak) teach the model when to
-stop copying? The training text is random tokens (V = 64) with quotations of 6 to 12 tokens copied from the last 200,
-so real quotations always end. Five models with the ASRN 1.0 stable layer (protection group A, 2 layers, d = 64) are
-trained with the same seed, data and recipe (lr 3e-3, batch 16, length 256, 6,000 steps by default):
+stop copying? The training text is random tokens (V = 64) with quotations of 6 to 12 tokens copied from the last 200, so
+real quotations always end. Five models with the ASRN 1.0 stable layer (protection group A, 2 local blocks and 1 ASRN
+layer, d = 64) are trained with the same seed, data and recipe (lr 3e-3, batch 16, length 256, 6,000 steps by default):
 
 | Variant | What changes |
 |---|---|
@@ -152,9 +152,9 @@ usa la reimplementación de `rivales_lineales.py` y lo anota en el campo `implem
 
 ¿Los mecanismos de regulación de la capa (la puerta de copia, la intensidad de Hawkes y la racha) le enseñan al modelo
 cuándo dejar de copiar? El texto de entrenamiento son piezas al azar (V = 64) con citas de 6 a 12 piezas copiadas de las
-últimas 200, así que las citas reales siempre terminan. Se entrenan cinco modelos con la capa estable de ASRN 1.0
-(grupo A de protecciones, 2 capas, d = 64), con la misma semilla, los mismos datos y la misma receta (lr 3e-3, lote 16,
-largo 256, 6 000 pasos por omisión):
+últimas 200, así que las citas reales siempre terminan. Se entrenan cinco modelos con la capa estable de ASRN 1.0 (grupo
+A de protecciones, 2 bloques locales y 1 capa ASRN, d = 64), con la misma semilla, los mismos datos y la misma receta
+(lr 3e-3, lote 16, largo 256, 6 000 pasos por omisión):
 
 | Variante | Qué cambia |
 |---|---|
