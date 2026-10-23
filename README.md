@@ -494,7 +494,8 @@ python tests/verificar_gpu.py        # 7 GPU checks: bf16, checkpoint memory, FS
 The core tests cover the Triton kernels against their PyTorch paths, the O(1) writer against the O(t) writer and the
 whole-text pass, gradient checkpointing, saving, loading and resuming, meta-device construction, FSDP2 with two CPU
 processes, causality and edge cases. On CPU, the Triton kernels run in the interpreter. For 1.0.0 both suites pass in
-full on CPU with PyTorch 2.14.1: 57 / 57 and 19 / 19 (76 tests). The A100 run of October 17, 2026 (PyTorch 2.14.1)
+full on CPU with Python 3.13.16, PyTorch 2.14.1 and Triton 3.8.0: 57 / 57 and 19 / 19 (76 tests). The A100 run of
+October 17, 2026 (PyTorch 2.14.1)
 passed the suites of that time, 55 / 55 and 18 / 18, and the GPU checks 7 / 7, including `torch.compile` (see
 [`results/banco_a100/`](results/banco_a100/RESUMEN.md)). With PyTorch 2.11.0 (suites of that time), 53 core tests
 passed and the two `torch.compile` tests were skipped (they need 2.14), and the stable suite passed 18 / 18; on that
@@ -557,8 +558,9 @@ asrn/                     the package (pip install .)
 ├── __main__.py           python -m asrn / asrn-train: the training command line with the stable layer
 ├── estable.py            CapaASRNEstable, Protecciones, convertir(), RecorteDinamico
 └── nucleo.py             the v89 core: CapaASRN and its Triton kernels (incl. the ESTABLE mode), BloqueLocal,
-                          ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir, guardar/cargar, FSDP, CLI
-tests/                    the test suites: test_nucleo.py (55 tests of the core), test_estable.py (18 tests of the
+                          ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir (the O(1) writer),
+                          guardar/cargar, FSDP, CLI
+tests/                    the test suites: test_nucleo.py (57 tests of the core), test_estable.py (19 tests of the
                           stable layer and the API), verificar_gpu.py (7 GPU checks)
 benchmarks/               the 1.0 benchmark and the experiments, with the Colab notebooks that run them
 ├── asrn_colab.ipynb      the Colab notebook: every test, the A100 benchmark and the quotation experiment
@@ -567,18 +569,27 @@ benchmarks/               the 1.0 benchmark and the experiments, with the Colab 
 │                         banco_modelos.py (ASRN, its ablation variants and the reference layers)
 ├── modelos_oficiales.py  Transformer++ and the official Mamba-2 and RWKV-7; rivales_lineales.py (reimplementations)
 ├── experimento_citas.py  the bounded-quotation experiment with the 1.0 stable layer (CPU or GPU)
+├── medir_escritura.py    time per new token against the context, O(1) and O(t) writers (CPU or GPU)
 └── builders/             scripts that generate the Colab notebooks (asrn_colab.ipynb and the 100M kit's)
 results/                  measured results, as they came out
 ├── banco_a100/           the A100 run, Oct 17, 2026 (PyTorch 2.14.1): JSON, summary, charts
-├── banco_cpu/            CPU runs: JSON, summary
+├── banco_cpu/            CPU runs (generation measured with the O(t) writer): JSON, summary
 ├── citas/                the bounded-quotation experiment: per-seed JSON and logs, then the joined summary
-└── citas_a100/           the same experiment on the A100 (GPU replication): per-seed JSON and the joined summary
+├── citas_a100/           the same experiment on the A100 (GPU replication): per-seed JSON and the joined summary
+└── escritura_cpu/        the O(1) and O(t) writers on CPU, Oct 23, 2026: JSON, summary
 examples/train_100m/      ready-to-run Colab kit to train a 103.5M-parameter ASRN on FineWeb
-docs/                     ARCHITECTURE.md, TECHNICAL_REPORT.md, RELEASE_NOTES.md (each also in Spanish, *_es.md)
+docs/                     ARCHITECTURE.md, TECHNICAL_REPORT.md, RELEASE_NOTES.md (each also in Spanish, *_es.md);
+                          asrn_architecture.svg and asrn_arquitectura.svg (the diagram above, English and Spanish),
+                          drawn by hacer_diagrama.py
 paper/                    the preprint: LaTeX sources (English and Spanish), figures, bibliography, Zenodo metadata
 history/                  development history of v85-v89 (docs, experiments, results, probes) and the previous A100 run
-                          (results/banco_a100_pt211/, PyTorch 2.11, kept as a replication); not part of the release
+                          (results/banco_a100_pt211/, PyTorch 2.11, kept as a replication); not part of the package,
+                          kept because the documents cite it as evidence
+.github/                  the CI workflow (workflows/tests.yml: both test suites on CPU, Python 3.11 and 3.13) and the
+                          issue templates
 pyproject.toml            package metadata; also requirements.txt, LICENSE, README.md, README.es.md
+CHANGELOG.md              the changes of each version; also CITATION.cff (citation metadata) and SECURITY.md (security
+                          policy: loading checkpoints)
 ```
 
 Folder guides, each with what is there, how to run it and where its outputs go: [benchmarks/](benchmarks/README.md) ·
@@ -589,9 +600,10 @@ Folder guides, each with what is there, how to run it and where its outputs go: 
 
 | Document | Contents |
 |---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [español](docs/ARCHITECTURE_es.md) | Package layout, model and layer data flow (Mermaid diagrams), the clock pipeline, training and generation paths |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [español](docs/ARCHITECTURE_es.md) | The architecture diagram, package layout, model and layer data flow (Mermaid diagrams), the clock pipeline, training and generation paths |
 | [docs/TECHNICAL_REPORT.md](docs/TECHNICAL_REPORT.md) · [español](docs/TECHNICAL_REPORT_es.md) | Full method and equations, numerical stability, every benchmark figure with its caveats, the ablation and a per-component evidence audit |
 | [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) · [español](docs/RELEASE_NOTES_es.md) | Changes in 1.0 and compatibility |
+| [CHANGELOG.md](CHANGELOG.md) | The short list of changes of each version |
 | [results/README.md](results/README.md) | Index of the raw results |
 | [benchmarks/README.md](benchmarks/README.md) · [examples/train_100m/README.md](examples/train_100m/README.md) | The benchmark files and the 100M training kit |
 | [history/README.md](history/README.md) | Development history, with a map from pre-1.0 paths to the 1.0 layout |
@@ -622,7 +634,10 @@ Folder guides, each with what is there, how to run it and where its outputs go: 
   thread count and PyTorch version tried, and it passes on the Colab A100 machine (October 17 run); the plateau itself
   remains a property of copy learning.
 - **Speed and memory.** There is a ~12 ms floor per layer on short inputs. The layer uses about twice attention's memory
-  per token. Generation is the slowest of the four models and O(t) per token; O(1)-time generation is on the roadmap.
+  per token. On the A100, generation was the slowest of the four models (measured with the O(t) writer; most likely
+  bound by kernel launches). With the O(1) writer of 1.0.0 the cost per new token is constant in the context (CPU
+  measurement), but the A100 figure is pending. Memory per sequence still grows with the text, plus the fixed rings
+  (17 MiB per ASRN layer per sequence at the default sizes).
 - **Regulation mechanisms on natural text.** The gate, the clock and the Hawkes and streak signals are non-intrusive on
   copy and MQAR. The active role of the gate and of the Hawkes and streak signals is validated in one controlled
   synthetic experiment (3 seeds, d = 64, on CPU and replicated on the A100); the clock had no measurable effect there,
@@ -645,7 +660,8 @@ FineWeb. The next versions build on this:
 - **Kernels.** A Triton kernel for log-normalizer table mixing (`mezcla_lse`) only if more seeds show that it leaves
   the copy plateau earlier, and the kernel proposals of the [technical report](docs/TECHNICAL_REPORT.md): a persistent
   sliding window, a shared n-gram sort, a 14-bit radix sort and a grid-parallel scan.
-- **Generation in O(1) time per token**, with per-bucket ring buffers and n-gram hash maps.
+- **Generation on the GPU.** Measure the O(1) writer on the A100 and cut the per-token kernel launches of generation
+  (for example with CUDA Graphs), which dominate on the GPU.
 - **Scale.** The first 100M-parameter run on FineWeb with `examples/train_100m/`.
 - **Regulation at scale.** A large-scale ablation of the gate, the clock and the Hawkes and streak signals on natural
   corpora with distractors and topic shifts.

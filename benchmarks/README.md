@@ -6,13 +6,14 @@ measured results are in [`results/`](../results/README.md); the analysis is in t
 
 | File | What it does | Writes to |
 |---|---|---|
-| `banco_asrn.py` | The benchmark entry point, with a `cpu` and an `a100` profile. Sections: `costo` (exact forward + backward FLOPs and bytes saved for the backward pass, per layer), `latencia` (one layer's forward + backward time against length), `escritura` (time per generated token against context), `calidad` (copy, MQAR and text, ASRN against Transformer, Mamba-2 and RWKV-7), `ablacion` (ASRN removing one piece at a time), `resumir` (Markdown tables from the JSON) | `results/banco_cpu/` (change with `--salida`) |
-| `banco_gpu.py` | The GPU-only sections, called by `asrn_colab.ipynb`: stability on the GPU (32-bit clock with CUDA `cumsum`, `ESTABLE` kernel, causal leak, shifted clock, TF32), one layer alone, a ~50 M model, generation, and the charts | the notebook's output folder |
+| `banco_asrn.py` | The benchmark entry point, with a `cpu` and an `a100` profile. Sections: `costo` (exact forward + backward FLOPs and bytes saved for the backward pass, per layer), `latencia` (one layer's forward + backward time against length), `escritura` (time per generated token against context, with the writer `escribir()` uses: O(1) per token in 1.0; the committed `results/banco_cpu/` figures were measured with the earlier O(t) writer), `calidad` (copy, MQAR and text, ASRN against Transformer, Mamba-2 and RWKV-7), `ablacion` (ASRN removing one piece at a time), `resumir` (Markdown tables from the JSON) | `results/banco_cpu/` (change with `--salida`) |
+| `banco_gpu.py` | The GPU-only sections, called by `asrn_colab.ipynb`: stability on the GPU (32-bit clock with CUDA `cumsum`, `ESTABLE` kernel, causal leak, shifted clock, TF32), one layer alone, a ~50 M model, generation (ASRN with the O(1) writer of 1.0, the new tokens passed from the CPU as `escribir()` does), and the charts | the notebook's output folder |
 | `banco_modelos.py` | ASRN and its ablation variants, and the reference layers used for the exact cost | — |
 | `modelos_oficiales.py` | The rivals in their original versions: Transformer++ (Llama recipe with FlashAttention-2), Mamba-2 (`mamba_ssm`) and RWKV-7 (`flash-linear-attention`), with step-by-step generation | — |
 | `rivales_lineales.py` | Reimplementations of Mamba-2 and RWKV-7 (recurrence with the flash-linear-attention kernels on a GPU, plain PyTorch otherwise). Used when an original cannot be installed, and by the core tests | — |
 | `experimento_citas.py` | The bounded-quotation experiment with the ASRN 1.0 stable layer (CPU, or GPU with `--dispositivo cuda`), see below | `results/citas/` (the notebook's GPU run: `results/citas_a100/`) |
-| `asrn_colab.ipynb` | **The one Colab notebook** (A100, PyTorch 2.14): the test suites and the 7 GPU checks, GPU stability, one layer, the ~50 M model (also compiled), generation, copy, MQAR, WikiText-103, the ablation and the bounded-quotation experiment against the original rivals. It saves every finished section to Google Drive and resumes after a disconnection | Drive folder `ASRN/colab_pt214`, then `asrn_colab.zip` |
+| `medir_escritura.py` | Time per new token when writing, against the context, for the O(1) writer of 1.0 and the previous O(t) one (`_Escritor(modelo, o1=False)`), which give the same outputs: an ASRN model of 700,484 parameters (d = 128, 2 ASRN layers), batch 1, no sampling, the median of `--repeticiones` (9) batches of `--nuevos` (32) tokens at each of `--contextos` (512 to 131,072 tokens), the two writers interleaved; also the slope of ms per token against the context with its 95% interval (needs SciPy). CPU by default, GPU with `--dispositivo cuda` | `results/escritura_cpu/` (on a GPU: `results/escritura_gpu/`; change with `--salida`) |
+| `asrn_colab.ipynb` | **The one Colab notebook** (A100, PyTorch 2.14): the test suites and the 7 GPU checks, GPU stability, one layer, the ~50 M model (also compiled), generation (the O(1) writer), copy, MQAR, WikiText-103, the ablation and the bounded-quotation experiment against the original rivals. It saves every finished section to Google Drive and resumes after a disconnection | Drive folder `ASRN/colab_pt214`, then `asrn_colab.zip` |
 | `builders/` | The scripts that generate the Colab notebooks: `asrn_colab.ipynb` and the 100M kit's (see below) | the `.ipynb` files |
 
 ## Running on CPU
@@ -22,6 +23,7 @@ python benchmarks/banco_asrn.py costo latencia escritura            # ~5 min
 TRITON_INTERPRET=1 python benchmarks/banco_asrn.py costo_kernel     # saved bytes with the Triton kernel
 python benchmarks/banco_asrn.py calidad ablacion --tareas copia,mqar   # hours on CPU
 python benchmarks/banco_asrn.py resumir                             # tables in results/banco_cpu/RESUMEN.md
+python benchmarks/medir_escritura.py                                # O(1) against O(t) writing: results/escritura_cpu/
 ```
 
 Each section replaces its part of `results/banco_cpu/resultados.json` (the committed results); to keep them, write
@@ -39,15 +41,21 @@ sets `MODO` (`'completo'` or `'rapido'`), `SECCIONES`, `PYTORCH`, `REPO` and `RA
 4 h 50 min (~62 Colab compute units, at ~13 per hour on an A100); the table in the notebook's first cell gives the
 measured time of each section (the `rapido` mode is estimated at about 1 h 45 min).
 
+**Generation on the A100.** The notebook's generation section (section 6) now measures ASRN with the O(1) writer of
+1.0, with the new tokens passed from the CPU as `escribir()` does. The generation figures of the 17 October 2026 run
+(`results/banco_a100/`) were measured with the previous O(t) writer, so the O(1) writer has not been measured on the
+A100 yet: the next run measures it.
+
 **How the rivals get installed.** After PyTorch 2.14, the notebook installs, in this order:
 `pip install -r requirements.txt`; `pip install flash-linear-attention datasets tiktoken einops ninja packaging wheel
 matplotlib` (RWKV-7 comes from `flash-linear-attention`); then `mamba-ssm` with `--no-build-isolation` and
 `MAMBA_SKIP_CUDA_BUILD=TRUE`, which skips compiling the Mamba-1 CUDA extension (Mamba-2 uses the authors' Triton SSD
-kernels). With `MAMBA_COMPILADO = True` it also tries a compiled `causal-conv1d` (the fused path of Mamba-2); if there is
-no ready wheel and compiling takes more than 8 minutes, Mamba-2 uses PyTorch's conv1d. Setting `ASRN_SIN_MAMBA=1` skips
-`mamba-ssm`. The notebook first checks that each original trains and generates on that GPU; if one cannot train, it
-uses the reimplementation from `rivales_lineales.py` and records it in the `implementacion` field of each row. Outside
-Colab, `pip install ".[bench]"` installs the same Python extras except `mamba-ssm`, which is installed separately.
+kernels). With `MAMBA_COMPILADO = True` it also tries a compiled `causal-conv1d` (the fused path of Mamba-2); if there
+is no ready wheel and compiling takes more than 8 minutes, Mamba-2 uses PyTorch's conv1d. Setting `ASRN_SIN_MAMBA=1`
+skips `mamba-ssm`. The notebook first checks that each original trains and generates on that GPU; if one cannot train,
+it uses the reimplementation from `rivales_lineales.py` and records it in the `implementacion` field of each row.
+Outside Colab, `pip install ".[bench]"` installs the same Python extras except `mamba-ssm`, which is installed
+separately.
 
 ## The bounded-quotation experiment (`experimento_citas.py`)
 
@@ -105,13 +113,14 @@ A100. Los resultados medidos están en [`results/`](../results/README.md); el an
 
 | Archivo | Qué hace | Dónde escribe |
 |---|---|---|
-| `banco_asrn.py` | El banco en sí, con perfiles `cpu` y `a100`. Secciones: `costo` (FLOPs exactos de ida y vuelta y bytes guardados para la vuelta, por capa), `latencia` (ida y vuelta de una capa según el largo), `escritura` (tiempo por pieza nueva según el contexto), `calidad` (copia, MQAR y texto, ASRN contra Transformer, Mamba-2 y RWKV-7), `ablacion` (ASRN quitando una pieza a la vez), `resumir` (tablas en Markdown desde el JSON) | `results/banco_cpu/` (se cambia con `--salida`) |
-| `banco_gpu.py` | Lo que solo se mide en GPU, desde `asrn_colab.ipynb`: estabilidad en la GPU (reloj de 32 bits con `cumsum` de CUDA, kernel `ESTABLE`, fuga causal, reloj corrido, TF32), una capa sola, un modelo de ~50 M, escritura y las gráficas | la carpeta de salida del cuaderno |
+| `banco_asrn.py` | El banco en sí, con perfiles `cpu` y `a100`. Secciones: `costo` (FLOPs exactos de ida y vuelta y bytes guardados para la vuelta, por capa), `latencia` (ida y vuelta de una capa según el largo), `escritura` (tiempo por pieza nueva según el contexto, con la escritura que usa `escribir()`: O(1) por pieza en 1.0; las cifras de `results/banco_cpu/` del repositorio se midieron con la escritura O(t) de antes), `calidad` (copia, MQAR y texto, ASRN contra Transformer, Mamba-2 y RWKV-7), `ablacion` (ASRN quitando una pieza a la vez), `resumir` (tablas en Markdown desde el JSON) | `results/banco_cpu/` (se cambia con `--salida`) |
+| `banco_gpu.py` | Lo que solo se mide en GPU, desde `asrn_colab.ipynb`: estabilidad en la GPU (reloj de 32 bits con `cumsum` de CUDA, kernel `ESTABLE`, fuga causal, reloj corrido, TF32), una capa sola, un modelo de ~50 M, escritura (ASRN con la escritura O(1) de 1.0, con las piezas nuevas pasadas desde la CPU como hace `escribir()`) y las gráficas | la carpeta de salida del cuaderno |
 | `banco_modelos.py` | ASRN y sus variantes de ablación, y las capas de referencia para el costo exacto | — |
 | `modelos_oficiales.py` | Los rivales en su versión original: Transformer++ (receta de Llama con FlashAttention-2), Mamba-2 (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`), con escritura paso a paso | — |
 | `rivales_lineales.py` | Reimplementaciones de Mamba-2 y RWKV-7 (la recurrencia con los kernels de flash-linear-attention en GPU; PyTorch normal si no). Se usan si un original no se puede instalar, y en las pruebas del núcleo | — |
 | `experimento_citas.py` | El experimento de citas acotadas con la capa estable de ASRN 1.0 (CPU, o GPU con `--dispositivo cuda`), ver abajo | `results/citas/` (la corrida del cuaderno en GPU: `results/citas_a100/`) |
-| `asrn_colab.ipynb` | **El único cuaderno de Colab** (A100, PyTorch 2.14): las baterías de pruebas y las 7 comprobaciones en GPU, estabilidad en la GPU, una capa, el modelo de ~50 M (también compilado), escritura, copia, MQAR, WikiText-103, la ablación y el experimento de citas acotadas contra los rivales originales. Guarda cada sección terminada en Google Drive y retoma si Colab se desconecta | carpeta `ASRN/colab_pt214` de Drive y después `asrn_colab.zip` |
+| `medir_escritura.py` | Tiempo por pieza nueva al escribir, según el contexto, con la escritura O(1) de 1.0 y la O(t) de antes (`_Escritor(modelo, o1=False)`), que dan las mismas salidas: un modelo ASRN de 700 484 parámetros (d = 128, 2 capas ASRN), lote 1, sin muestrear, la mediana de `--repeticiones` (9) tandas de `--nuevos` (32) piezas en cada uno de los `--contextos` (de 512 a 131 072 piezas), las dos escrituras alternadas; también la pendiente de los ms por pieza según el contexto con su intervalo de 95% (necesita SciPy). En CPU por omisión, en GPU con `--dispositivo cuda` | `results/escritura_cpu/` (en una GPU: `results/escritura_gpu/`; se cambia con `--salida`) |
+| `asrn_colab.ipynb` | **El único cuaderno de Colab** (A100, PyTorch 2.14): las baterías de pruebas y las 7 comprobaciones en GPU, estabilidad en la GPU, una capa, el modelo de ~50 M (también compilado), escritura (la escritura O(1)), copia, MQAR, WikiText-103, la ablación y el experimento de citas acotadas contra los rivales originales. Guarda cada sección terminada en Google Drive y retoma si Colab se desconecta | carpeta `ASRN/colab_pt214` de Drive y después `asrn_colab.zip` |
 | `builders/` | Los programas que arman los cuadernos de Colab: `asrn_colab.ipynb` y el del kit de 100M (ver abajo) | los `.ipynb` |
 
 ### Correr en CPU
@@ -121,6 +130,7 @@ python benchmarks/banco_asrn.py costo latencia escritura            # ~5 min
 TRITON_INTERPRET=1 python benchmarks/banco_asrn.py costo_kernel     # bytes guardados con el kernel Triton
 python benchmarks/banco_asrn.py calidad ablacion --tareas copia,mqar   # horas en CPU
 python benchmarks/banco_asrn.py resumir                             # tablas en results/banco_cpu/RESUMEN.md
+python benchmarks/medir_escritura.py                                # escritura O(1) contra O(t): results/escritura_cpu/
 ```
 
 Cada sección reemplaza su parte de `results/banco_cpu/resultados.json` (los resultados del repositorio); para
@@ -137,6 +147,11 @@ repositorio (o pide el ZIP de la rama si no puede clonarlo). Al final descarga `
 `RESUMEN.md`, las gráficas y la carpeta `citas/`. En el modo `completo`, la corrida del 17 de octubre de 2026 tardó
 unas 4 h 50 min (~62 unidades de Colab, a ~13 por hora con una A100); la tabla de la primera celda del cuaderno da el
 tiempo medido de cada sección (el modo `rapido` se estima en unas 1 h 45 min).
+
+**La escritura en la A100.** La sección de escritura del cuaderno (la sección 6) ahora mide ASRN con la escritura O(1)
+de 1.0, con las piezas nuevas pasadas desde la CPU como hace `escribir()`. Las cifras de escritura de la corrida del
+17 de octubre de 2026 (`results/banco_a100/`) se midieron con la escritura O(t) anterior, así que la escritura O(1)
+todavía no se midió en la A100: la próxima corrida la mide.
 
 **Cómo se instalan los rivales.** Después de PyTorch 2.14, el cuaderno instala, en este orden:
 `pip install -r requirements.txt`; `pip install flash-linear-attention datasets tiktoken einops ninja packaging wheel

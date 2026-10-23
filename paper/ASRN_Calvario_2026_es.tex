@@ -48,27 +48,29 @@ guiada por un proceso de Hawkes}
 \noindent El trabajo por pieza de la atención crece con el contexto, mientras que los modelos de tiempo lineal como
 Mamba-2 y RWKV-7 mantienen un estado de tamaño fijo y pierden la recuperación exacta de trozos lejanos. ASRN (Adaptive
 Sparse Recurrence Network, red de recurrencia dispersa adaptativa) es una capa de modelo de lenguaje que recupera
-apariciones anteriores exactas con trabajo acotado por pieza: cada pieza atiende solo a sus $C$ compañeros más
-recientes en casilleros de hash de signo aprendidos y copia la pieza que \emph{vino después} de cada coincidencia; un
-\emph{reloj de tiempo propio} aprendido, $B_t=\sum_{u\le t}\beta_u$, fija el olvido $\alpha_s e^{-\kappa(B_t-B_s)}$
-tanto de los puntajes de recuperación como de una intensidad autoexcitada (de Hawkes) sobre grupos de $n$ piezas
-repetidos; y una puerta lee esas intensidades y una racha de repetición mediante una respuesta \emph{no monótona}
-aprendida para decidir cuándo copiar. La versión 1.0 agrega a la capa de v89 protecciones numéricas (máscara exacta, un
-reloj de 64 bits, topes) que cierran una fuga causal y una deriva del reloj medidas, a cambio de +7.5\% de tiempo y
-+5.2\% de memoria con 262k piezas. En una A100, con 262{,}144 piezas una capa ASRN es 21.6$\times$ más rápida que la
-atención con FlashAttention-2, 7.6$\times$ más rápida que RWKV-7 y 2.5$\times$ más rápida que un bloque de Mamba-2 sin
-\texttt{causal-conv1d}; un modelo de $\approx$50M parámetros entrena a 163--172k piezas/s de 1k a 32k piezas por
-secuencia (199--210k compilado), 2.08$\times$ la velocidad de nuestro Transformer++ con 32k (2.20$\times$ con ambos
-compilados), que es más rápido por debajo de unas 2.4k piezas (5.4k compilados). Con 2.5--46M parámetros y 3 semillas,
-ASRN copia con 4$\times$ el largo de entrenamiento cuando sale de la meseta inicial (99.99\% y 99.98\%; la tercera
-semilla se quedó en ella), mantiene la recuperación en MQAR con 4$\times$ los pares (99.75\%; Mamba-2 26.1\%, RWKV-7
-16.5\%, ninguno del todo convergido) y llega a una perplejidad de 67.9 en WikiText-103, contra 93.3 del Transformer++
-($p=0.002$), 74.3 de Mamba-2 ($p=0.008$) y 75.8 de RWKV-7 (no significativo, $p=0.13$), lejos de converger. Es más
-lento con entradas cortas, usa cerca del doble de memoria que la atención y es el que escribe más lento
-(43\,ms/pieza). En un experimento controlado de citas acotadas (3 semillas, en CPU y en la A100), la puerta aprende sin
-supervisión explícita cuándo dejar de copiar: la repetición escrita más larga se queda en 10 piezas, como en el texto
-real, contra 19--39 sin sus señales de repetición o sin puerta (quitar solo las señales de Hawkes y de racha deja
-prácticamente igual la pérdida de validación).
+apariciones anteriores exactas con trabajo acotado por pieza: cada pieza atiende solo a sus $C$ compañeros más recientes
+en casilleros de hash de signo aprendidos y copia la pieza que \emph{vino después} de cada coincidencia; un \emph{reloj
+de tiempo propio} aprendido, $B_t=\sum_{u\le t}\beta_u$, fija el olvido $\alpha_s e^{-\kappa(B_t-B_s)}$ tanto de los
+puntajes de recuperación como de una intensidad autoexcitada (de Hawkes) sobre grupos de $n$ piezas repetidos; y una
+puerta lee esas intensidades y una racha de repetición mediante una respuesta \emph{no monótona} aprendida para decidir
+cuándo copiar. La versión 1.0 agrega a la capa de v89 protecciones numéricas (máscara exacta, un reloj de 64 bits,
+topes) que cierran una fuga causal y una deriva del reloj medidas, a cambio de +7.5\% de tiempo y +5.2\% de memoria con
+262k piezas, y escribe en tiempo $O(1)$ por pieza nueva. En una A100, con 262{,}144 piezas una capa ASRN es 21.6$\times$
+más rápida que la atención con FlashAttention-2, 7.6$\times$ más rápida que RWKV-7 y 2.5$\times$ más rápida que un
+bloque de Mamba-2 sin \texttt{causal-conv1d}; un modelo de $\approx$50M parámetros entrena a 163--172k piezas/s de 1k a
+32k piezas por secuencia (199--210k compilado), 2.08$\times$ la velocidad de nuestro Transformer++ con 32k (2.20$\times$
+con ambos compilados), que es más rápido por debajo de unas 2.4k piezas (5.4k compilados). Con 2.5--46M parámetros y 3
+semillas, ASRN copia con 4$\times$ el largo de entrenamiento cuando sale de la meseta inicial (99.99\% y 99.98\%; la
+tercera semilla se quedó en ella), mantiene la recuperación en MQAR con 4$\times$ los pares (99.75\%; Mamba-2 26.1\%,
+RWKV-7 16.5\%, ninguno del todo convergido) y llega a una perplejidad de 67.9 en WikiText-103, contra 93.3 del
+Transformer++ ($p=0.002$), 74.3 de Mamba-2 ($p=0.008$) y 75.8 de RWKV-7 (no significativo, $p=0.13$), lejos de
+converger. Es más lento con entradas cortas, usa cerca del doble de memoria que la atención y fue el que escribió más
+lento en la A100 (43\,ms/pieza, medido con la escritura $O(t)$ anterior; en CPU la escritura $O(1)$ se mantiene en
+9.5--12.5\,ms/pieza de 512 a 131k piezas de contexto, 9.7$\times$ más rápida que la $O(t)$ con 131k). En un experimento
+controlado de citas acotadas (3 semillas, en CPU y en la A100), la puerta aprende sin supervisión explícita cuándo dejar
+de copiar: la repetición escrita más larga se queda en 10 piezas, como en el texto real, contra 19--39 sin sus señales
+de repetición o sin puerta (quitar solo las señales de Hawkes y de racha deja prácticamente igual la pérdida de
+validación).
 \end{abstract}
 
 \section{Introducción}
@@ -246,6 +248,7 @@ clave del grupo de piezas, la aparición anterior del mismo grupo es el elemento
 \begin{equation}
 S_i=a_i\,(S_{i-1}+\alpha_{i-1}),\qquad
 a_i=\begin{cases}e^{-\kappa_n(B_i-B_{i-1})}&\text{mismo grupo que }i-1\\0&\text{si no.}\end{cases}
+\label{eq:scan}
 \end{equation}
 
 \paragraph{Inicialización, complejidad y generación.} $w_\alpha$, $\gamma$, $w_n$, $u_n$, $\delta_j$,
@@ -253,12 +256,17 @@ $w^{\mathrm{suf}}$, $w_{\mathrm{conf}}$ y $W_q$ empiezan en cero y $\beta_t=\alp
 lo que calculaba la capa más simple sin reloj, Hawkes ni racha. Por pieza y por tabla, ASRN puntúa una ventana de $2C$
 llaves; solo el orden por casillero crece con $N$ ($O(N\log N)$ con un ordenamiento por comparación; en la GPU, un radix
 sort con un número fijo de pasadas), y la memoria guardada es $O(N)$. Contada en CPU, una capa con $d=512$ cuesta 5.19 y
-5.13 MFLOP por pieza con 1{,}024 y 16{,}384 piezas, contra 9.44 y 56.62 de la atención. Al escribir, cada pieza nueva se
-puntúa contra toda la caché ($O(t)$ por pieza en la versión 1.0); por omisión, sus candidatos se limitan a las
-posiciones cuya continuación está dentro del texto de inicio (\emph{memoria de lo ajeno}), para que el modelo no quede
-atrapado copiando su propia salida, y una \emph{temperatura que conserva la cita} reescala la distribución muestreada
-para que las piezas que continuarían un grupo de 4 ya visto conserven la probabilidad que les da el propio modelo con
-$T=1$.
+5.13 MFLOP por pieza con 1{,}024 y 16{,}384 piezas, contra 9.44 y 56.62 de la atención. Al escribir, cada tabla guarda,
+por casillero, un anillo con las $C$ posiciones más recientes, que son justo las llaves a las que atiende una pieza
+nueva, y cada clave de grupo de piezas lleva el reloj $B_u$ de su última aparición y $A=\lambda_n(u)+\alpha_u$, de modo
+que $\lambda_n(t)=e^{-\kappa_n(B_t-B_u)}A$ y luego $A\leftarrow\lambda_n(t)+\alpha_t$, $B_u\leftarrow B_t$ (la
+recurrencia~\eqref{eq:scan} llevada paso a paso); la racha es un solo número. Así, cada pieza nueva cuesta tiempo
+$O(1)$, sin importar el contexto, mientras que la memoria sigue creciendo con el texto (los rasgos guardados de cada
+posición, más anillos fijos de 17\,MiB por capa y por secuencia con los tamaños por omisión). Por omisión, los
+candidatos se limitan a las posiciones cuya continuación está dentro del texto de inicio (\emph{memoria de lo ajeno}),
+para que el modelo no quede atrapado copiando su propia salida, y una \emph{temperatura que conserva la cita} reescala
+la distribución muestreada para que las piezas que continuarían un grupo de 4 ya visto conserven la probabilidad que les
+da el propio modelo con $T=1$.
 
 \subsection{Protecciones numéricas (ASRN 1.0)}
 \label{sec:protections}
@@ -373,11 +381,17 @@ Mamba-2 sin fusionar y 3.38--3.55$\times$ más rápido que RWKV-7. Compilado por
 mueve a $\approx$5.4k piezas (el Transformer++ es 1.25$\times$ más rápido con 1{,}024 y ASRN 2.20$\times$ más rápido con
 32{,}768). La memoria pico de ASRN (23.5\,GB) es 8\%, 11\% y 23\% menor que la del Transformer++, Mamba-2 y RWKV-7.
 
-\paragraph{Generación.} Con lote 1, ASRN es el que escribe más lento: unos 43\,ms por pieza nueva (media 43.05 sobre
-contextos de 1k--64k piezas), contra 14.75 del Transformer++, 24.84 de Mamba-2 y 36.51 de RWKV-7. El término $O(t)$ de
-ASRN queda escondido debajo de los costos fijos (pendiente ajustada de 3.0\,ns por pieza de contexto, IC del 95\%
-$-25$ a 31). La pasada del prefijo sobre 65{,}536 piezas tarda 0.140\,s en ASRN, 0.387\,s en el Transformer++ y
-0.139\,s en Mamba-2 (RWKV-7: 110.9--130.9\,s con cualquier largo, sobre todo compilación o autoajuste de kernels).
+\paragraph{Generación.} Con lote 1 y la escritura $O(t)$ anterior, ASRN fue el que escribió más lento: unos 43\,ms por
+pieza nueva (media 43.05 sobre contextos de 1k--64k piezas), contra 14.75 del Transformer++, 24.84 de Mamba-2 y 36.51 de
+RWKV-7. El término $O(t)$ quedó escondido debajo de un costo fijo por pieza (pendiente ajustada de 3.0\,ns por pieza de
+contexto, IC del 95\% $-25$ a 31), muy probablemente los lanzamientos de kernels (no se perfiló). La pasada del prefijo
+sobre 65{,}536 piezas tarda 0.140\,s en ASRN, 0.387\,s en el Transformer++ y 0.139\,s en Mamba-2 (RWKV-7:
+110.9--130.9\,s con cualquier largo, sobre todo compilación o autoajuste de kernels). La escritura $O(1)$ de la versión
+1.0 da las mismas salidas (diferencia máxima de $2.2\cdot10^{-7}$ contra la pasada del texto entero), pero todavía no se
+midió en la A100. En CPU (4 hilos, un modelo de 0.70M parámetros con 2 capas ASRN, lote 1;
+\nolinkurl{results/escritura_cpu/}) se mantiene en 9.5--12.5\,ms por pieza nueva de 512 a 131{,}072 piezas de contexto
+(pendiente de $-19$\,ns por pieza de contexto, IC del 95\% $-42$ a 3), mientras que la escritura $O(t)$ crece de 15.8 a
+91.7\,ms (583\,ns, IC 537 a 629): 1.27$\times$ más rápida con 512 piezas y 9.7$\times$ con 131{,}072.
 
 \subsection{Copia a larga distancia y recuperación asociativa}
 \label{sec:copy}
@@ -590,8 +604,9 @@ lineales~\cite{martin2018parallelizing,smith2023s5}.
   desarrollo anterior con un RWKV-7 reimplementado encontró el orden opuesto.
 \item \textbf{Velocidad, memoria y modelos de referencia.} Por debajo de $\approx$18--20k piezas una capa ASRN es más
   lenta que la atención y que el bloque de Mamba-2, y con 1{,}024 piezas el Transformer++ entrena más rápido; ASRN
-  necesita el doble de memoria que la atención y es el que escribe más lento. Mamba-2 corrió sin fusionar y sin
-  compilar, solo ASRN y el Transformer++ se compilaron, y no se hizo ninguna comparación a igual cómputo.
+  necesita el doble de memoria que la atención y fue el que escribió más lento en la A100 (con la escritura $O(t)$; la
+  $O(1)$ todavía no se midió ahí), y su memoria al escribir sigue creciendo con el texto. Mamba-2 corrió sin fusionar
+  y sin compilar, solo ASRN y el Transformer++ se compilaron, y no se hizo ninguna comparación a igual cómputo.
 \item \textbf{Mecanismos de regulación.} Su papel activo descansa en un solo experimento sintético (tres semillas,
   $d=64$, Hawkes y racha quitados juntos); el reloj no tuvo un efecto medible ahí, y su papel en los cambios de tema no
   está probado.
@@ -605,9 +620,9 @@ FineWeb~\cite{penedo2024fineweb} en \nolinkurl{examples/train_100m/} y un barrid
 ablación a gran escala de los mecanismos de regulación} en corpus naturales con distractores y cambios de tema, con al
 menos 5 semillas; \textbf{grillas de tasas de aprendizaje más anchas y presupuestos más largos} ($3\cdot10^{-4}$ y
 $6\cdot10^{-4}$ para el Transformer++, $6\cdot10^{-3}$ para ASRN y Mamba-2, más pasos y semillas para la meseta de la
-copia); \textbf{generación en tiempo $O(1)$}, con un búfer circular por casillero y un mapa hash por grupo de piezas con
-el estado de Hawkes de su última aparición; \textbf{modelos de referencia compilados y fusionados} (capa sola y
-generación compiladas o con CUDA Graphs, Mamba-2 y RWKV-7 compilados, Mamba-2 con \texttt{causal-conv1d}); y
+copia); \textbf{la generación en la GPU}: medir la escritura $O(1)$ en la A100 y recortar sus lanzamientos de kernels
+por pieza (por ejemplo, con CUDA Graphs), que muy probablemente dominan ahí; \textbf{modelos de referencia compilados y
+fusionados} (capa sola compilada, Mamba-2 y RWKV-7 compilados, Mamba-2 con \texttt{causal-conv1d}); y
 \textbf{trabajo de kernels} que no cambia el modelo (una ventana deslizante persistente, un solo ordenamiento de grupos
 de piezas compartido entre capas, un radix sort de 14 bits, un escaneo paralelo en la grilla).
 
@@ -624,13 +639,18 @@ y sus señales de repetición aprenden, sin supervisión explícita, a detener l
 \section*{Reproducibilidad}
 El código~\cite{calvario2026asrncode} es público (Apache 2.0) y está archivado junto con este preprint: el paquete
 \texttt{asrn} (\nolinkurl{asrn/nucleo.py}, el núcleo de v89; \nolinkurl{asrn/estable.py}, la capa estable de la versión
-1.0); las pruebas (55 del núcleo y 18 de la capa estable en \nolinkurl{tests/}; 7 verificaciones de GPU en
-\nolinkurl{tests/verificar_gpu.py}); un cuaderno para todas las secciones del banco en la A100
-(\nolinkurl{benchmarks/asrn_colab.ipynb}); y el experimento de citas acotadas
-(\nolinkurl{benchmarks/experimento_citas.py}). Los resultados crudos están en \nolinkurl{results/banco_a100/},
+1.0); las pruebas (57 del núcleo y 19 de la capa estable en \nolinkurl{tests/}, que la integración continua corre en
+CPU; 7 verificaciones de GPU en \nolinkurl{tests/verificar_gpu.py}); un cuaderno para todas las secciones del banco en
+la A100 (\nolinkurl{benchmarks/asrn_colab.ipynb}); el experimento de citas acotadas
+(\nolinkurl{benchmarks/experimento_citas.py}); y la medición del tiempo de escritura
+(\nolinkurl{benchmarks/medir_escritura.py}). Los resultados crudos están en \nolinkurl{results/banco_a100/},
 \nolinkurl{results/citas/} y \nolinkurl{results/citas_a100/}, de los que \nolinkurl{paper/hacer_figuras.py} dibuja las
-figuras; huella del código \texttt{5164e1f32513}. La historia del desarrollo, que aquí no se usa como resultado, está en
-\nolinkurl{history/}; \nolinkurl{docs/TECHNICAL_REPORT_es.md} es la versión larga de este preprint.
+figuras, y en \nolinkurl{results/escritura_cpu/}. Los resultados de la A100 vienen de la huella del código
+\texttt{5164e1f32513}, los primeros 12 dígitos hexadecimales del SHA-256 de las fuentes del paquete, de la raíz y del
+banco, que el cuaderno imprime; la versión 1.0.0 solo difiere de ese código en la generación (la escritura $O(1)$ y sus
+mediciones) y en los docstrings, y su pasada hacia adelante y sus gradientes son idénticos bit a bit. La historia del
+desarrollo, que aquí no se usa como resultado, está en \nolinkurl{history/}; \nolinkurl{docs/TECHNICAL_REPORT_es.md} es
+la versión larga de este preprint.
 
 \section*{Contribuciones del autor}
 Alexis Calvario concibió, diseñó, implementó y dirigió ASRN: la idea de una capa de copia que encuentra dónde apareció

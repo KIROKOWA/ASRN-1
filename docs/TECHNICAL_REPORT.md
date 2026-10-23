@@ -1149,7 +1149,8 @@ English-alias tests and the writer test), 76 in total, and `tests/verificar_gpu.
 the $O(1)$ writer are `test_escritura_o1_igual_que_o_t` (in both suites: $O(1)$ writer = $O(t)$ writer = whole-text
 forward, Section 2.11) and `test_anillo_y_ngramas_como_su_definicion` (core). The GitHub Actions workflow
 (`.github/workflows/tests.yml`) runs both suites on CPU with Python 3.11 and 3.13; without Triton the kernel-vs-PyTorch
-tests are skipped. Tested environments: Python 3.13 with PyTorch 2.11.0 and 2.14.1 (CPU, A100). Before the $O(1)$
+tests are skipped. Both suites pass in full on CPU (57 / 57 and 19 / 19; Python 3.13.16, PyTorch 2.14.1, Triton
+3.8.0, 23 October 2026). Tested environments: Python 3.13 with PyTorch 2.11.0 and 2.14.1 (CPU, A100). Before the $O(1)$
 writer, the suites (55 and 18 tests, as in the A100 run) passed in full on CPU with PyTorch 2.14.1 (55 / 55 and
 18 / 18); with PyTorch 2.11.0 the core suite gave 53 passed and 2 skipped (the `torch.compile` tests, which need 2.14)
 and the stable suite 18 / 18.

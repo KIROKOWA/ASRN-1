@@ -1,9 +1,8 @@
 # ASRN — Adaptive Sparse Recurrence Network (Red de Recurrencia Dispersa Adaptativa)
 
-[![Abrir en Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN/blob/main/benchmarks/asrn_colab.ipynb)
+[![pruebas](https://github.com/KIROKOWA/ASRN/actions/workflows/tests.yml/badge.svg)](https://github.com/KIROKOWA/ASRN/actions/workflows/tests.yml)
 [![Licencia: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Versión 1.0.0](https://img.shields.io/badge/version-1.0.0-informational.svg)](docs/RELEASE_NOTES_es.md)
-[![Pruebas: 73 pasan](https://img.shields.io/badge/tests-73%20passed-brightgreen.svg)](#correr-las-pruebas)
 [![DOI: pendiente (Zenodo)](https://img.shields.io/badge/DOI-pending%20(Zenodo)-lightgrey.svg)](#cómo-citar)
 
 **Copia exacta de largo alcance para modelos de lenguaje, con trabajo acotado por pieza: tablas de hash aprendidas
@@ -12,6 +11,27 @@ encuentran dónde apareció antes el contexto actual, y una capa con puerta copi
 [English version](README.md) · [Arquitectura](docs/ARCHITECTURE_es.md) ·
 [Reporte técnico](docs/TECHNICAL_REPORT_es.md) · [Notas de la versión](docs/RELEASE_NOTES_es.md) ·
 [Resultados](results/README.md) · Versión 1.0.0 · Licencia Apache 2.0
+
+### Instalar y usar
+
+```bash
+pip install git+https://github.com/KIROKOWA/ASRN      # Python >= 3.11, PyTorch >= 2.9; corre en CPU o GPU
+```
+
+```python
+import torch, asrn
+
+piezas = torch.tensor(list(open(asrn.nucleo.__file__, 'rb').read()))   # los bytes de un texto como piezas (V = 256)
+modelo = asrn.crear_modelo(V=256, d=64, n_capas=4, semilla=0)          # bloques locales + capas ASRN (capa estable)
+asrn.entrenar(modelo, piezas, largo=256, lote=8, pasos=200)            # AdamW, calentamiento + coseno; imprime pérdidas
+secuencias, logits = asrn.escribir(modelo, piezas[:512], n_nuevos=200) # 200 piezas nuevas, trabajo O(1) por pieza
+print(bytes(secuencias[0, 512:].tolist()).decode('utf-8', 'replace'))
+```
+
+Probado con Python 3.13 y PyTorch 2.11.0 y 2.14.1 (CPU y una NVIDIA A100); la
+[integración continua](.github/workflows/tests.yml) corre las dos baterías de pruebas en CPU con Python 3.11 y 3.13.
+Para seguir: los [primeros pasos](#primeros-pasos), el [kit para entrenar 100 M](examples/train_100m/README.md) en Colab
+o [reproducir el banco en la A100](#reproducir-el-banco) en Colab (unas 4 h 50 min).
 
 ---
 
@@ -28,13 +48,24 @@ capa copia el vector de la pieza que siguió a cada coincidencia. Una puerta dec
 Hawkes sobre grupos repetidos de 1 a 4 piezas y una racha de repetición, esta última a través de una respuesta no
 monótona aprendida. Todas las recurrencias se calculan con un escaneo asociativo paralelo, con kernels Triton
 fusionados en GPU. La memoria de activaciones es O(N), y al entrenar cada pieza puntúa como mucho 8 × 32 candidatos por
-capa, sea cual sea el largo (los ordenamientos por casillero y por grupo de piezas son radix en GPU); escribir paso a
-paso es O(t) por pieza en 1.0, y la escritura en tiempo O(1) está en la
-[hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11).
+capa, sea cual sea el largo (los ordenamientos por casillero y por grupo de piezas son radix en GPU). Escribir paso a
+paso cuesta tiempo O(1) por pieza nueva, sea cual sea el largo del texto: cada tabla guarda un anillo con las 32
+posiciones más recientes de cada casillero, y la intensidad de Hawkes se lleva por grupo de piezas como un estado que se
+actualiza. Su memoria sí crece con el texto, porque lo que se copia hay que guardarlo.
 
 El modelo completo apila bloques locales causales (una convolución corta y una capa densa) y pone una capa ASRN después
-de cada dos bloques. No tiene tabla de posiciones. El [documento de arquitectura](docs/ARCHITECTURE_es.md) tiene los
-diagramas, y el [reporte técnico](docs/TECHNICAL_REPORT_es.md) tiene cada fórmula.
+de cada dos bloques. No tiene tabla de posiciones. El diagrama muestra el modelo y el interior de una capa ASRN; el
+[documento de arquitectura](docs/ARCHITECTURE_es.md) tiene los diagramas detallados, y el
+[reporte técnico](docs/TECHNICAL_REPORT_es.md) tiene cada fórmula.
+
+<p align="center"><img src="docs/asrn_arquitectura.svg" width="100%"
+alt="Arquitectura de ASRN 1.0. Izquierda: el modelo de lenguaje, bloques locales causales con una capa ASRN cada dos
+bloques, una LayerNorm final y una salida atada a la tabla de entrada. Derecha: dentro de una capa ASRN. Dónde copiar:
+hashes de signo aprendidos ponen cada posición en un casillero de cada una de 8 tablas, y cada pieza puntúa a sus 32
+compañeros de casillero más recientes y copia la pieza que siguió a cada coincidencia. Un reloj de tiempo propio
+aprendido fija el olvido con el tiempo. Si copiar: los vistos de grupos de 1 a 4 piezas, las intensidades de Hawkes y
+una racha de repetición alimentan una puerta. Abajo: el costo de entrenar, la escritura O(1) por pieza nueva y las
+protecciones numéricas de la capa estable."></p>
 
 > Los nombres del código y los comentarios están en español, el idioma del autor. El paquete también exporta alias en
 > inglés de sus nombres principales (`asrn.ASRNLayer`, `asrn.create_model`, `asrn.train`, ...; ver
@@ -42,10 +73,10 @@ diagramas, y el [reporte técnico](docs/TECHNICAL_REPORT_es.md) tiene cada fórm
 
 ### Por dónde empezar
 
-1. **Instalar** el paquete: [Instalación](#instalación) (`pip install .`).
+1. **Instalar** el paquete: [Instalación](#instalación) (`pip install .` desde una copia, o directo desde GitHub).
 2. **Probarlo** en CPU en segundos: [Primeros pasos](#primeros-pasos) arma una capa y un modelo completo, y la
    [línea de comandos](#línea-de-comandos) entrena uno.
-3. **Comprobarlo**: [Correr las pruebas](#correr-las-pruebas) (73 pruebas en CPU, 7 comprobaciones en GPU).
+3. **Comprobarlo**: [Correr las pruebas](#correr-las-pruebas) (76 pruebas en CPU, 7 comprobaciones en GPU).
 4. **Reproducir el banco** en CPU o en Colab con una A100: [Reproducir el banco](#reproducir-el-banco). Los resultados
    publicados están en [`results/`](results/README.md).
 5. **Entender cómo funciona**: la [arquitectura](docs/ARCHITECTURE_es.md) (diagramas), el
@@ -59,11 +90,14 @@ diagramas, y el [reporte técnico](docs/TECHNICAL_REPORT_es.md) tiene cada fórm
   (`CapaASRNEstable`), con el grupo A de protecciones numéricas encendido. Tiene los mismos parámetros que la capa del
   núcleo de v89 y calcula la misma función salvo el redondeo (1.3·10⁻⁷ en los logits). Los archivos guardados cargan en
   cualquiera de las dos capas, y `asrn.cargar` lee modelos guardados desde v83 hasta v89.
+- **Escritura en tiempo O(1) por pieza nueva** (`asrn.escribir`). Coincide con la escritura O(t) anterior y con la
+  pasada por el texto entero salvo 2.2·10⁻⁷; ver [Escritura en O(1)](#escritura-en-o1-nuevo-en-10).
 - **Una línea de comandos para entrenar**: `python -m asrn` (instalada también como `asrn-train`), con FSDP para
   varios procesos.
 - **Un banco de pruebas en una NVIDIA A100** contra Mamba-2 (`mamba_ssm`) y RWKV-7 (`flash-linear-attention`)
   originales y contra nuestro Transformer++. El banco registra lo que favorece a ASRN y lo que no.
-- **La historia de desarrollo** de v85–v89 en [`history/`](history/README.md). No forma parte del lanzamiento.
+- **La historia de desarrollo** de v85–v89 en [`history/`](history/README.md). No forma parte del paquete; se conserva
+  porque los documentos la citan como evidencia.
 
 La lista completa de cambios está en las [notas de la versión](docs/RELEASE_NOTES_es.md).
 
@@ -75,11 +109,13 @@ Los modelos se entrenaron y midieron en una NVIDIA A100-SXM4-80GB en Colab, el 1
 2.14.1, en bf16. Solo las dos filas de entrenamiento compilado están compiladas; las demás no se compilaron. En las
 filas de calidad, cada modelo usó la mejor de dos tasas de aprendizaje (10⁻³, 3·10⁻³) con la semilla 0, y las cifras
 son la media ± la desviación estándar de 3 semillas, salvo que la celda diga otra cosa. ASRN es la capa estable de la
-versión 1.0 (grupo A). Cada número de la tabla está en [`results/banco_a100/`](results/banco_a100/RESUMEN.md), y los
-valores p de la nota ³ son pruebas t pareadas con sus valores por semilla. La corrida anterior en la A100 (9 y 11
-de octubre, PyTorch 2.11, sin compilar) se conserva como réplica en
-[`history/results/banco_a100_pt211/`](history/results/banco_a100_pt211/RESUMEN.md), y la corrida anterior del
-desarrollo que cita la nota ³ está en [`history/results/`](history/results/README.md).
+versión 1.0 (grupo A). La pasada hacia adelante y los gradientes de 1.0.0 son idénticos bit a bit a los del código de
+esta corrida, así que cada número vale sin cambios para 1.0.0, salvo el tiempo de escritura, que se midió con la
+escritura O(t) anterior (nota ⁴). Cada número de la tabla está en
+[`results/banco_a100/`](results/banco_a100/RESUMEN.md), y los valores p de la nota ³ son pruebas t pareadas con sus
+valores por semilla. La corrida anterior en la A100 (9 y 11 de octubre, PyTorch 2.11, sin compilar) se conserva
+como réplica en [`history/results/banco_a100_pt211/`](history/results/banco_a100_pt211/RESUMEN.md), y la corrida
+anterior del desarrollo que cita la nota ³ está en [`history/results/`](history/results/README.md).
 
 | Medición | ASRN 1.0 | Transformer++ | Mamba-2 | RWKV-7 |
 |---|---|---|---|---|
@@ -90,7 +126,7 @@ desarrollo que cita la nota ³ está en [`history/results/`](history/results/REA
 | Modelo de ~50 M, entrenamiento con 32 768 piezas por texto (piezas/s) | **163 023** | 78 400 | 114 544 | 45 895 |
 | Modelo de ~50 M compilado, entrenamiento con 1 024 piezas por texto (piezas/s) ⁶ | 210 413 | **262 909** | — | — |
 | Modelo de ~50 M compilado, entrenamiento con 32 768 piezas por texto (piezas/s) ⁶ | **198 826** | 90 540 | — | — |
-| Modelo de ~50 M, escritura con 65 536 piezas de contexto (ms/pieza) | 43.1 | **15.2** ⁴ | 24.5 | 39.5 |
+| Modelo de ~50 M, escritura con 65 536 piezas de contexto (ms/pieza) ⁴ | 43.1 | **15.2** | 24.5 | 39.5 |
 | Copia, exactitud con 4× el largo de entrenamiento (%) | **99.99, 99.98** (2 de 3 semillas) ⁷ | 0.2 ± 0.0 | 0.2 ± 0.0 ¹ | 0.2 ± 0.0 ¹ |
 | MQAR, exactitud con 4× los pares de entrenamiento (%) | **99.7 ± 0.4** | 0.3 ± 0.1 ² | 26.1 ± 25.6 | 16.5 ± 9.3 |
 | WikiText-103, perplejidad con 1 024 de contexto (~45 M de parámetros) | **67.91 ± 1.00** | 93.27 ± 1.07 ⁵ | 74.25 ± 0.92 | 75.81 ± 6.39 ³ |
@@ -104,7 +140,10 @@ en este protocolo, no un límite de la atención.
 ³ ASRN queda por delante de RWKV-7 en cada semilla, pero la diferencia no es significativa (p pareada = 0.13, n = 3;
 0.084 con 4 096 piezas). En una corrida anterior del desarrollo, con otro protocolo y una reimplementación de RWKV-7,
 RWKV-7 fue el mejor en texto (47.87 contra 57.02 de ASRN).
-⁴ Tiempo por pieza nueva con lote 1, medido después del prefijo. El paso del prefijo ahora calcula los logits solo de la
+⁴ Las cifras de escritura de ASRN (tiempo por pieza, prefijo y memoria) se midieron con la escritura O(t) del código de
+esta corrida. 1.0.0 escribe en O(1) por pieza nueva, y esa escritura todavía no se ha medido en la A100 (en CPU su
+tiempo por pieza no crece con el contexto: ver [Escritura en O(1)](#escritura-en-o1-nuevo-en-10)).
+Tiempo por pieza nueva con lote 1, medido después del prefijo. El paso del prefijo ahora calcula los logits solo de la
 última posición (la corrida anterior los calculaba en las 65 536 posiciones del prefijo del Transformer++). Medido de
 nuevo con 65 536 piezas, el prefijo tarda 0.387 s en el Transformer++, 0.140 s en ASRN y 0.139 s en Mamba-2, y la
 memoria pico de toda la escritura, con el prefijo, es 2.53, 3.82 y 1.26 GB. El prefijo de RWKV-7 (111–131 s a todo
@@ -175,10 +214,11 @@ exacta de números de pieza, un sesgo inductivo alineado con la copia y MQAR. El
   compilan los dos.
 - **Memoria por capa.** Una capa ASRN necesita unos 40 KiB de memoria pico de entrenamiento por pieza, contra 20 KiB de
   la atención y 31 KiB de un bloque de Mamba-2 (RWKV-7: 79 KiB).
-- **Escritura.** Es la más lenta de las cuatro con lote 1 (43 ms por pieza). En la GPU el tiempo es plano con el
-  contexto (pendiente de 3.0 ns por pieza de contexto, IC 95% de −25 a 31 ns), probablemente porque lo dominan los
-  lanzamientos de kernels (no se perfiló). El algoritmo es O(t) por pieza nueva: en CPU, con un modelo chico, tarda
-  3.8 ms por pieza con 512 piezas de contexto y 14.6 ms con 32 768.
+- **Escritura en la A100.** Fue la más lenta de las cuatro con lote 1 (43 ms por pieza), medida con la escritura O(t)
+  del código de esta corrida. En la GPU el tiempo fue plano con el contexto (pendiente de 3.0 ns por pieza de contexto,
+  IC 95% de −25 a 31 ns), probablemente porque lo dominan los lanzamientos de kernels (no se perfiló), así que el
+  término O(t) no se notó. 1.0.0 escribe en O(1) por pieza nueva, pero esa escritura todavía no se ha medido en la
+  A100; en CPU quita el crecimiento con el contexto (ver [Escritura en O(1)](#escritura-en-o1-nuevo-en-10)).
 - **Velocidad para aprender dentro del largo entrenado.** El Transformer++ aprende la copia en ≤ 200 pasos. Con la
   misma tasa, ASRN necesita 1 000 pasos cuando sale de la meseta inicial (1 000–1 200 en la corrida anterior), y salir
   de ella en 2 000 pasos no está garantizado (salió en 5 de 6 entrenamientos de la base en las dos corridas en la
@@ -263,11 +303,48 @@ por texto y hace falta desde ~16 millones. El grupo B (`tope_puerta`, `kappa_min
 apagado por omisión y pensado para entrenar desde cero con textos largos. `RecorteDinamico` recorta el gradiente por
 grupos de parámetros (reloj, puerta, resto) con un umbral que se adapta.
 
+### Escritura en O(1) (nuevo en 1.0)
+
+Escribir paso a paso (`asrn.escribir`) cuesta tiempo O(1) por pieza nueva, sin importar cuánto texto haya; antes de
+1.0.0 era O(t). Cada tabla guarda, por casillero, un anillo con las 32 posiciones más recientes, que son justo las
+llaves que la escritura anterior elegía entre toda la memoria, así que la pieza nueva puntúa solo a sus 8 × 32
+candidatos. La intensidad de Hawkes se lleva por llave de grupo de piezas (el reloj y la intensidad en la última
+aparición de la llave), con la misma recurrencia que usa el escaneo del texto entero, y la racha de repetición es un
+solo número. En CPU, la escritura O(1) es igual a la escritura O(t) anterior y a la pasada por el texto entero salvo
+2.2·10⁻⁷, y `escribir()` da las mismas secuencias de piezas que la implementación anterior en 192 de 192 combinaciones
+de opciones de muestreo.
+
+Tiempo por pieza nueva en CPU ([`results/escritura_cpu/`](results/escritura_cpu/RESUMEN.md),
+[`benchmarks/medir_escritura.py`](benchmarks/medir_escritura.py)): 4 hilos, PyTorch 2.14.1, un modelo ASRN de
+700 484 parámetros, lote 1, sin muestrear, mediana de 9 tandas de 32 piezas, las dos escrituras alternadas en cada
+contexto.
+
+| Contexto (piezas) | Escritura O(1) (ms/pieza) | Escritura O(t) (ms/pieza) | Escritura O(1), prefijo (s) | Escritura O(t), prefijo (s) |
+|---|---|---|---|---|
+| 512 | **12.45** | 15.80 | 0.10 | 0.06 |
+| 2 048 | **12.47** | 16.73 | 0.26 | 0.20 |
+| 8 192 | **10.68** | 19.02 | 0.77 | 0.70 |
+| 32 768 | **11.26** | 37.12 | 3.60 | 2.73 |
+| 131 072 | **9.49** | 91.67 | 29.04 | 20.44 |
+
+La pendiente del tiempo por pieza contra el contexto es de −19.21 ns por pieza de contexto con la escritura O(1)
+(IC 95% de −41.54 a 3.12, indistinguible de cero) y de 583.31 ns con la escritura O(t) (IC 95% de 537.13 a 629.49).
+Con 131 072 piezas la escritura O(1) es 9.7 veces más rápida por pieza, y 1.27 veces con 512. Su paso por el prefijo
+además llena los anillos y el estado de Hawkes, lo que se perfiló en unos 0.3 s con 32 768 piezas y 1.3 s con 131 072;
+las diferencias de la tabla son mayores porque el tiempo del prefijo varía de una corrida a otra en esta máquina
+compartida de 4 núcleos (el mismo paso por el prefijo tardó de 14.8 a 23.5 s con 131 072 piezas en cuatro
+repeticiones). La memoria sigue creciendo con el texto (lo que se guarda de cada posición), más anillos fijos de 17 MiB
+por capa ASRN y por texto con los tamaños por omisión, unos 120 MiB por texto en el modelo de ~50 M del banco. La
+escritura O(1) todavía no se ha medido en la A100: las cifras de escritura en la A100 de arriba son de la escritura
+O(t), y la sección de escritura del cuaderno ahora corre la escritura O(1), así que la próxima corrida en Colab la mide.
+
 ---
 
 ## Instalación
 
 ```bash
+pip install git+https://github.com/KIROKOWA/ASRN   # solo el paquete, directo desde GitHub
+# o desde una copia, con las pruebas, el banco y los ejemplos:
 git clone https://github.com/KIROKOWA/ASRN.git
 cd ASRN
 pip install .                  # Python >= 3.11, PyTorch >= 2.9, NumPy
@@ -423,22 +500,24 @@ python -m asrn --datos piezas.bin --reanudar modelo.pt --guardar modelo.pt --pas
 ## Correr las pruebas
 
 ```bash
-python tests/test_nucleo.py          # 55 pruebas del núcleo (minutos en CPU)
+python tests/test_nucleo.py          # 57 pruebas del núcleo (minutos en CPU)
 python tests/test_nucleo.py fsdp     # solo las pruebas cuyo nombre contiene "fsdp"
-python tests/test_estable.py         # 18 pruebas de la capa estable, la API del paquete y los alias en inglés
+python tests/test_estable.py         # 19 pruebas de la capa estable, la API del paquete y los alias en inglés
 python tests/verificar_gpu.py        # 7 comprobaciones en GPU: bf16, memoria con checkpoint, FSDP con NCCL,
                                      #   torch.compile, GPU = CPU, causalidad, escribir paso a paso = texto entero
 ```
 
-Las pruebas del núcleo cubren los kernels Triton contra sus caminos en PyTorch, el checkpoint de gradientes, guardar,
-cargar y reanudar, la construcción en el dispositivo `meta`, FSDP2 con dos procesos en CPU, la causalidad y los casos
-límite. En CPU, los kernels Triton corren en el intérprete. En 1.0.0 las dos baterías pasan completas en CPU con
-PyTorch 2.14.1: 55 / 55 y 18 / 18. En la máquina A100 de Colab (17 de octubre de 2026, PyTorch 2.14.1) también pasan
-55 / 55 y 18 / 18, y las comprobaciones en GPU pasan 7 / 7, incluida la de `torch.compile` (ver
-[`results/banco_a100/`](results/banco_a100/RESUMEN.md)). Con PyTorch 2.11.0 pasan 53 pruebas del núcleo y se saltan
-las dos de `torch.compile` (necesitan 2.14), y la batería de la capa estable pasa 18 / 18; con esa versión, Triton 3.6
-corre las pruebas de los kernels en su intérprete solo con NumPy < 2.4. Ver las
-[notas de la versión](docs/RELEASE_NOTES_es.md#verificación).
+Las pruebas del núcleo cubren los kernels Triton contra sus caminos en PyTorch, la escritura O(1) contra la O(t) y
+contra la pasada por el texto entero, el checkpoint de gradientes, guardar, cargar y reanudar, la construcción en el
+dispositivo `meta`, FSDP2 con dos procesos en CPU, la causalidad y los casos límite. En CPU, los kernels Triton corren
+en el intérprete. En 1.0.0 las dos baterías pasan completas en CPU con Python 3.13.16, PyTorch 2.14.1 y Triton 3.8.0:
+57 / 57 y 19 / 19 (76 pruebas). La corrida en la A100 del 17 de octubre de 2026 (PyTorch 2.14.1) pasó las baterías de
+ese momento, 55 / 55 y 18 / 18, y las comprobaciones en GPU 7 / 7, incluida la de `torch.compile` (ver
+[`results/banco_a100/`](results/banco_a100/RESUMEN.md)). Con PyTorch 2.11.0 (baterías de ese momento) pasaron 53
+pruebas del núcleo y se saltaron las dos de `torch.compile` (necesitan 2.14), y la batería de la capa estable pasó
+18 / 18; con esa versión, Triton 3.6 corre las pruebas de los kernels en su intérprete solo con NumPy < 2.4. La
+[integración continua](.github/workflows/tests.yml) corre las dos baterías en CPU con Python 3.11 y 3.13; sin Triton,
+se saltan las pruebas de kernel contra PyTorch. Ver las [notas de la versión](docs/RELEASE_NOTES_es.md#verificación).
 
 ## Reproducir el banco
 
@@ -450,22 +529,28 @@ python benchmarks/banco_asrn.py costo latencia escritura            # ~5 min
 TRITON_INTERPRET=1 python benchmarks/banco_asrn.py costo_kernel     # bytes guardados con el kernel Triton
 python benchmarks/banco_asrn.py calidad ablacion --tareas copia,mqar   # horas en CPU
 python benchmarks/banco_asrn.py resumir                             # tablas en results/banco_cpu/RESUMEN.md
+python benchmarks/medir_escritura.py                                # escrituras O(1) y O(t): results/escritura_cpu/
 ```
 
-Estos comandos escriben en `results/banco_cpu/` y reemplazan los resultados publicados; agrega
-`--salida /tmp/banco_cpu` a cada comando para conservarlos.
+Estos comandos escriben en `results/banco_cpu/` (`medir_escritura.py` en `results/escritura_cpu/`) y reemplazan los
+resultados publicados; agrega `--salida /tmp/banco_cpu` (u otra carpeta) a cada comando para conservarlos.
 
 La tarea de texto en CPU lee la documentación de Vim 9.1 de `/usr/share/vim/vim91/doc` (paquete `vim-runtime`).
 
 **En una A100**, abre [`benchmarks/asrn_colab.ipynb`](benchmarks/asrn_colab.ipynb) en Colab con un entorno A100 y
-elige *Ejecutar todas*. Este único cuaderno corre todo en la GPU con PyTorch 2.14: instala PyTorch 2.14.1 (la sesión se
-reinicia una vez; después, *Ejecutar todas* otra vez), las baterías de pruebas y las 7 comprobaciones en GPU, la
-estabilidad en GPU, una capa, el modelo de ~50 M (también compilado), la escritura, copia, MQAR, WikiText-103, la
+elige *Ejecutar todas*:
+
+[![Abrir en Colab: reproducir el banco en la A100](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/KIROKOWA/ASRN/blob/main/benchmarks/asrn_colab.ipynb)
+**Reproducir el banco en la A100 en Colab** (entorno A100; la corrida completa tarda unas 4 h 50 min).
+
+Este único cuaderno corre todo en la GPU con PyTorch 2.14: instala PyTorch 2.14.1 (la sesión se reinicia una vez;
+después, *Ejecutar todas* otra vez), las baterías de pruebas y las 7 comprobaciones en GPU, la estabilidad en GPU, una
+capa, el modelo de ~50 M (también compilado), la escritura (ahora con la escritura O(1)), copia, MQAR, WikiText-103, la
 ablación y el experimento de citas acotadas. Instala los rivales originales; si uno no entrena en esa GPU, usa en su
 lugar la reimplementación de `rivales_lineales.py` y lo anota en la columna `implementacion`. Guarda cada sección en
 Google Drive apenas termina y retoma solo si Colab se desconecta. La corrida completa del 17 de octubre de 2026 tardó
-~4.7 h de secciones en una A100, y sus resultados están en `results/banco_a100/` y `results/citas_a100/`; un modo
-rápido se estima en ~1 h 45 min.
+~4.7 h de secciones en una A100 (la primera celda del cuaderno da el tiempo de cada sección), y sus resultados están en
+`results/banco_a100/` y `results/citas_a100/`; un modo rápido se estima en ~1 h 45 min.
 
 **El experimento de citas acotadas** (en CPU; el cuaderno de Colab también lo corre en la GPU, en
 `results/citas_a100/`) entrena la capa estable completa de 1.0 y cuatro variantes (`sin_hawkes_racha`,
@@ -490,8 +575,9 @@ asrn/                     el paquete (pip install .)
 ├── __main__.py           python -m asrn / asrn-train: la línea de comandos para entrenar, con la capa estable
 ├── estable.py            CapaASRNEstable, Protecciones, convertir(), RecorteDinamico
 └── nucleo.py             el núcleo de v89: CapaASRN y sus kernels Triton (incluido el modo ESTABLE), BloqueLocal,
-                          ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir, guardar/cargar, FSDP, CLI
-tests/                    las baterías de pruebas: test_nucleo.py (55 pruebas del núcleo), test_estable.py (18 pruebas
+                          ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir (la escritura O(1)),
+                          guardar/cargar, FSDP, CLI
+tests/                    las baterías de pruebas: test_nucleo.py (57 pruebas del núcleo), test_estable.py (19 pruebas
                           de la capa estable y la API), verificar_gpu.py (7 comprobaciones en GPU)
 benchmarks/               el banco de la 1.0 y los experimentos, con los cuadernos de Colab que los corren
 ├── asrn_colab.ipynb      el cuaderno de Colab: todas las pruebas, el banco en A100 y el experimento de citas
@@ -500,19 +586,27 @@ benchmarks/               el banco de la 1.0 y los experimentos, con los cuadern
 │                         banco_modelos.py (ASRN, sus variantes de ablación y las capas de referencia)
 ├── modelos_oficiales.py  el Transformer++ y Mamba-2 y RWKV-7 originales; rivales_lineales.py (reimplementaciones)
 ├── experimento_citas.py  el experimento de citas acotadas con la capa estable de 1.0 (CPU o GPU)
+├── medir_escritura.py    tiempo por pieza nueva según el contexto, escrituras O(1) y O(t) (CPU o GPU)
 └── builders/             programas que arman los cuadernos de Colab (asrn_colab.ipynb y el del kit de 100M)
 results/                  los resultados medidos, tal como salieron
 ├── banco_a100/           la corrida en A100 del 17 de octubre de 2026 (PyTorch 2.14.1): JSON, resumen, gráficas
-├── banco_cpu/            corridas en CPU: JSON, resumen
+├── banco_cpu/            corridas en CPU (la escritura, medida con la escritura O(t)): JSON, resumen
 ├── citas/                el experimento de citas acotadas: JSON y registros por semilla, y después el resumen
-└── citas_a100/           el mismo experimento en la A100 (réplica en GPU): JSON por semilla y el resumen
+├── citas_a100/           el mismo experimento en la A100 (réplica en GPU): JSON por semilla y el resumen
+└── escritura_cpu/        las escrituras O(1) y O(t) en CPU, 23 de octubre de 2026: JSON, resumen
 examples/train_100m/      kit de Colab, listo para correr, para entrenar un ASRN de 103.5 M de parámetros con FineWeb
-docs/                     ARCHITECTURE.md, TECHNICAL_REPORT.md, RELEASE_NOTES.md (cada uno también en español, *_es.md)
+docs/                     ARCHITECTURE.md, TECHNICAL_REPORT.md, RELEASE_NOTES.md (cada uno también en español, *_es.md);
+                          asrn_arquitectura.svg y asrn_architecture.svg (el diagrama de arriba, en español y en
+                          inglés), dibujados por hacer_diagrama.py
 paper/                    el preprint: fuentes LaTeX (inglés y español), figuras, bibliografía, metadatos de Zenodo
 history/                  historia de desarrollo de v85-v89 (documentos, experimentos, resultados, sondas) y la corrida
                           anterior en A100 (results/banco_a100_pt211/, PyTorch 2.11, conservada como réplica); no
-                          forma parte del lanzamiento
+                          forma parte del paquete, se conserva porque los documentos la citan como evidencia
+.github/                  la integración continua (workflows/tests.yml: las dos baterías de pruebas en CPU, Python 3.11
+                          y 3.13) y las plantillas de issues
 pyproject.toml            metadatos del paquete; además requirements.txt, LICENSE, README.md, README.es.md
+CHANGELOG.md              los cambios de cada versión; además CITATION.cff (datos para citar) y SECURITY.md (política
+                          de seguridad: cargar archivos guardados)
 ```
 
 Guías de cada carpeta, con qué hay, cómo correrlo y dónde quedan sus salidas: [benchmarks/](benchmarks/README.md) ·
@@ -523,9 +617,10 @@ Guías de cada carpeta, con qué hay, cómo correrlo y dónde quedan sus salidas
 
 | Documento | Contenido |
 |---|---|
-| [docs/ARCHITECTURE_es.md](docs/ARCHITECTURE_es.md) · [English](docs/ARCHITECTURE.md) | El paquete, el flujo de datos del modelo y de la capa (diagramas Mermaid), el reloj, los caminos de entrenar y escribir |
+| [docs/ARCHITECTURE_es.md](docs/ARCHITECTURE_es.md) · [English](docs/ARCHITECTURE.md) | El diagrama de la arquitectura, el paquete, el flujo de datos del modelo y de la capa (diagramas Mermaid), el reloj, los caminos de entrenar y escribir |
 | [docs/TECHNICAL_REPORT_es.md](docs/TECHNICAL_REPORT_es.md) · [English](docs/TECHNICAL_REPORT.md) | El método y las ecuaciones, la estabilidad numérica, cada cifra del banco con sus salvedades, la ablación y una revisión de la evidencia pieza por pieza |
 | [docs/RELEASE_NOTES_es.md](docs/RELEASE_NOTES_es.md) · [English](docs/RELEASE_NOTES.md) | Los cambios de la 1.0 y la compatibilidad |
+| [CHANGELOG.md](CHANGELOG.md) | La lista corta de cambios de cada versión (en inglés) |
 | [results/README.md](results/README.md) | Índice de los resultados tal como salieron |
 | [benchmarks/README.md](benchmarks/README.md) · [examples/train_100m/README.md](examples/train_100m/README.md) | Los archivos del banco; el kit para entrenar 100 M |
 | [history/README.md](history/README.md) | La historia de desarrollo, con la correspondencia entre las rutas de antes de 1.0 y las de ahora |
@@ -560,8 +655,10 @@ Guías de cada carpeta, con qué hay, cómo correrlo y dónde quedan sus salidas
   la meseta en todas las semillas, hilos y versiones de PyTorch probados, y pasa en la máquina A100 de Colab (corrida
   del 17 de octubre); la meseta en sí sigue siendo una propiedad del aprendizaje de la copia.
 - **Velocidad y memoria.** Hay un piso de ~12 ms por capa con textos cortos. La capa usa cerca del doble de memoria por
-  pieza que la atención. La escritura es la más lenta de los cuatro modelos y es O(t) por pieza; la escritura en tiempo
-  O(1) está en la hoja de ruta.
+  pieza que la atención. En la A100, la escritura fue la más lenta de los cuatro modelos (medida con la escritura O(t);
+  muy probablemente limitada por los lanzamientos de kernels). Con la escritura O(1) de 1.0.0 el costo por pieza nueva
+  es constante con el contexto (medición en CPU), pero la cifra en la A100 está pendiente. La memoria por texto sigue
+  creciendo con el texto, más los anillos fijos (17 MiB por capa ASRN y por texto con los tamaños por omisión).
 - **Mecanismos de regulación en texto natural.** La puerta, el reloj y las señales de Hawkes y de racha no interfieren
   en copia ni en MQAR. El papel activo de la puerta y de las señales de Hawkes y de racha se valida en un experimento
   sintético controlado (3 semillas, d = 64, en CPU y repetido en la A100); el reloj no tuvo un efecto medible ahí, y su
@@ -585,7 +682,8 @@ correr para un modelo de 103.5 M de parámetros con FineWeb. Las próximas versi
   semillas muestran que sale antes de la meseta de la copia, y las propuestas de kernel del
   [reporte técnico](docs/TECHNICAL_REPORT_es.md): una ventana deslizante persistente, un ordenamiento de grupos de
   piezas compartido, un radix sort de 14 bits y un escaneo paralelo en toda la grilla.
-- **Escritura en tiempo O(1) por pieza**, con anillos por casillero y tablas hash por grupo de piezas.
+- **Escritura en la GPU.** Medir la escritura O(1) en la A100 y recortar los lanzamientos de kernels por pieza de la
+  escritura (por ejemplo con CUDA Graphs), que dominan en la GPU.
 - **Escala.** La primera corrida de 100 M de parámetros con FineWeb usando `examples/train_100m/`.
 - **Regulación a gran escala.** Una ablación a gran escala de la puerta, el reloj y las señales de Hawkes y de racha
   en corpus naturales con distractores y cambios de tema.
