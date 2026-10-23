@@ -430,6 +430,7 @@ def seccion_escritura_gpu(res, contextos=None, nuevos=32):
                         esc = asrn._Escritor(m)
                         esc.inicio(x, capacidad=L0 + nuevos + 2)
                         paso = esc.paso
+                        pieza = pieza.cpu()          # como en escribir(): la pieza nueva sale del muestreo en la CPU
                     else:
                         estado, _ = m.prefijo(x, L0 + nuevos + 2)
                         paso = (lambda p, e=estado: m.paso(p, e))

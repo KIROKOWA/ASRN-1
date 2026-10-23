@@ -115,6 +115,54 @@ def test_escribir_paso_a_paso_igual_que_entero():
         assert (entero - pasos).abs().max() < TOL, (mover, (entero - pasos).abs().max())
 
 
+def test_escritura_o1_igual_que_o_t():
+    """La escritura O(1) (anillos por casillero, Hawkes por clave) da lo mismo que la O(t) (cada pieza contra toda la
+    memoria) y que el modelo con el texto entero: con casilleros que se llenan (el anillo pisa a los viejos), lotes de
+    varios textos, entradas de 1 y 2 piezas, con y sin memoria de lo ajeno, y memoria que tiene que crecer."""
+    for mover in (False, True):
+        m = _modelo(chunk=4, n_bits=2)                # 4 casilleros por tabla, 4 por anillo: se llenan enseguida
+        if mover:
+            _mover_lo_nuevo(m.largos)
+        m.eval()
+        for B, L0, n in ((2, 40, 50), (1, 2, 30), (3, 1, 20)):
+            x = _texto_con_repeticiones(B, L0 + n, 60)
+            for ajeno in (False, True):
+                salidas = {}
+                for o1 in (True, False):
+                    esc = v89._Escritor(m, memoria_de_lo_ajeno=ajeno, o1=o1)
+                    lgs = [esc.inicio(x[:, :L0], capacidad=L0 + 3)]
+                    lgs += [esc.paso(x[:, t]) for t in range(L0, L0 + n - 1)]
+                    salidas[o1] = torch.stack(lgs, 1)
+                assert (salidas[True] - salidas[False]).abs().max() < TOL, (mover, B, L0, ajeno)
+                if not ajeno:
+                    with torch.no_grad():
+                        entero = m(x[:, :L0 + n - 1])[:, L0 - 1:]
+                    assert (salidas[True] - entero).abs().max() < TOL, (mover, B, L0)
+
+
+def test_anillo_y_ngramas_como_su_definicion():
+    """_anillo_desde guarda en cada casillero las C posiciones mas recientes; _anillo_meter sigue igual; _Ngramas da lo
+    mismo que _continuaciones_de_cita sobre el texto entero, pieza a pieza."""
+    g = torch.Generator().manual_seed(0)
+    B, L, T, nc, C = 2, 70, 3, 5, 4
+    ids = torch.randint(0, nc, (B, L, T), generator=g, dtype=torch.int32)
+    anillo, cuenta = v89._anillo_desde(ids, 50, C, nc)
+    for t in range(50, L):
+        v89._anillo_meter(anillo, cuenta, ids[:, t], t)
+    for b in range(B):
+        for tau in range(T):
+            for k in range(nc):
+                pos = [p for p in range(L) if ids[b, p, tau] == k]
+                assert cuenta[b, tau, k] == len(pos)
+                assert sorted(p for p in anillo[b, tau, k].tolist() if p >= 0) == pos[-C:], (b, tau, k)
+    x = torch.randint(0, 6, (2, 40), generator=g)
+    for n in (1, 2, 4):
+        ng = v89._Ngramas(x[:, :3].tolist(), n)
+        for t in range(3, 40):
+            assert torch.equal(ng.siguientes(6, 'cpu'), v89._continuaciones_de_cita(x[:, :t], 6, n)), (n, t)
+            ng.agregar(x[:, t].tolist())
+
+
 def test_rivales_lineales_nucleos_y_causalidad():
     """Mamba-2 y RWKV-7 (rivales_lineales.py, los rivales de las pruebas en GPU): la recurrencia paso a paso de cada
     uno da lo mismo que su definicion escrita de otra forma; los modelos son causales, aprenden (gradientes finitos en

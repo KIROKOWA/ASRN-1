@@ -126,6 +126,24 @@ def test_escritura_paso_a_paso_igual_que_entero():
     assert esc.cache[0]['B'].dtype == torch.float64                     # el reloj de la escritura, en 64 bits
 
 
+def test_escritura_o1_igual_que_o_t():
+    """La capa estable al escribir en O(1) (anillos, Hawkes por clave, mascara exacta y reloj de 64 bits) da lo mismo
+    que la escritura O(t) y que el modelo con el texto entero."""
+    m = est.convertir(_modelo(chunk=4, n_bits=2))
+    m.eval()
+    x = _texto(2, 70, 60)
+    with torch.no_grad():
+        entero = m(x)
+        for ajeno in (False, True):
+            salidas = {}
+            for o1 in (True, False):
+                esc = v89._Escritor(m, memoria_de_lo_ajeno=ajeno, o1=o1)
+                salidas[o1] = torch.stack([esc.inicio(x[:, :30])] + [esc.paso(x[:, t]) for t in range(30, 70)], 1)
+            assert (salidas[True] - salidas[False]).abs().max() < 1e-5, ajeno
+            if not ajeno:
+                assert (salidas[True] - entero[:, 29:]).abs().max() < 1e-5
+
+
 def test_convertir_guardar_cargar():
     m = _modelo()
     x = _texto(2, 90, 60)

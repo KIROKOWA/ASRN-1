@@ -172,6 +172,19 @@ def _anteriores(sig, n, desde=1):
     return F.pad(sig, (previo, 0), value=float('nan')).unfold(1, n, 1)[:, :L].flip(-1)
 
 
+def _claves_de(sig, c, n):
+    """(B, L, n) claves (64 bits) de los grupos de 1..n piezas que terminan en cada posicion: sig (B, L) firmas, c (n,)
+    coeficientes de 64 bits en el mismo dispositivo. Las mismas operaciones, en el mismo orden, en CPU y en GPU: la
+    escritura calcula en la CPU las claves de las piezas nuevas y salen los mismos bits que en el texto entero."""
+    with torch.autocast(device_type=sig.device.type, enabled=False):
+        previas = _anteriores(sig.double(), n, desde=0)                      # (B, L, n): t, t-1, ...
+        clave, claves = torch.zeros_like(previas[..., 0]), []
+        for k in range(n):
+            clave = clave + previas[..., k] * c[k]
+            claves.append(clave)
+        return torch.stack(claves, -1)
+
+
 def escaneo(a, b):
     """S_i = a_i * S_{i-1} + b_i sobre la ultima dimension. Con gradiente, la vuelta es otro escaneo, de derecha a
     izquierda (_Escaneo). En GPU con Triton, la ida y la vuelta son un kernel cada una (_escaneo_triton); si no, el
@@ -675,13 +688,7 @@ class CapaASRN(nn.Module):
     def _claves_vistos(self, sig):
         """(B, L, vistos) claves (64 bits) de los grupos de 1..vistos palabras que terminan en cada posicion. Las
         claves se comparan por igualdad exacta: se suman siempre en el mismo orden (un paso por palabra del grupo)."""
-        with torch.autocast(device_type=sig.device.type, enabled=False):
-            previas = _anteriores(sig.double(), self.vistos, desde=0)            # (B, L, vistos): t, t-1, ...
-            clave, claves = torch.zeros_like(previas[..., 0]), []
-            for n in range(self.vistos):
-                clave = clave + previas[..., n] * self.c_vistos[n]
-                claves.append(clave)
-            return torch.stack(claves, -1)
+        return _claves_de(sig, self.c_vistos, self.vistos)
 
     def _ordenar_claves(self, claves):
         """claves (B, L, n) -> orden (B, n, L) estable (por clave y, dentro de cada clave, por posicion) y repetido
@@ -911,6 +918,46 @@ class CapaASRN(nn.Module):
         return {'salida': out.sum(2), 'peso_total': hay.sum(2), 'mejor': mejor.to(mem['V'].dtype),
                 'pico': (att.detach().amax(-1, keepdim=True) * hay).sum(2),
                 'peso_ctx': hay[:, :, self.n_tablas - self.tablas_contexto:].sum(2)}
+
+    # --- escritura en O(1) por pieza: solo los candidatos de cada tabla ------------------------------------------
+
+    def _kappas(self):
+        """(n,) tasas de Hawkes y (1,) la de la racha."""
+        return self.log_kappa.exp(), self.log_kappa_racha.exp()
+
+    def _atender_cand(self, phi_q, Qc_q, Pf_q, B_q, cand, valido):
+        """La pregunta (B, 1, .) contra sus candidatos: en cada tabla, sus `chunk` companeros de casillero mas
+        recientes (los mismos que _atender elige entre toda la memoria), que el escritor lleva en un anillo por
+        casillero. cand: phi, Kc, Pf, B, log_alfa, V, cada uno (B, T, C, .) o (B, T, C); valido (B, T, C) las ranuras
+        ocupadas. Mismas cuentas que _atender, sin recorrer la memoria: O(T C) por pieza."""
+        W = self.chunk
+        sc = torch.einsum('bqp,btkp->btk', phi_q, cand['phi']) / self.temperatura               # (B, T, C)
+        sc = sc + torch.einsum('bqp,btkp->btk', Qc_q, cand['Kc']) * self.confirmar ** -0.5
+        sc = sc + self._peso_sufijo(_largo_seguido(Pf_q.unsqueeze(2), cand['Pf']))
+        sc = sc + (cand['log_alfa'] - (self.gamma / W)[None, :, None] * (B_q.unsqueeze(-1) - cand['B']))
+        sc = sc.masked_fill(~valido, _prohibido(sc.dtype))
+        hay = valido.any(-1, keepdim=True)                                                      # (B, T, 1)
+        att = torch.softmax(sc, dim=-1) * hay
+        hay = hay.to(cand['V'].dtype)
+        out = torch.einsum('btk,btkd->btd', att, cand['V'])                                     # (B, T, d)
+        sc_max = sc.detach().amax(-1, keepdim=True)
+        mejor = torch.where(hay > 0, sc_max, torch.full_like(sc_max, _PROHIBIDO)).amax(1, keepdim=True)
+        return self._acc_cand(out, att, hay, mejor.clamp(min=_PROHIBIDO), cand['V'].dtype)
+
+    def _acc_cand(self, out, att, hay, mejor, dtype):
+        """Las salidas de _atender_cand con las formas de _atender: (B, 1, d) y (B, 1, 1)."""
+        return {'salida': out.sum(1, keepdim=True), 'peso_total': hay.sum(1, keepdim=True),
+                'mejor': mejor.to(dtype), 'pico': (att.detach().amax(-1, keepdim=True) * hay).sum(1, keepdim=True),
+                'peso_ctx': hay[:, self.n_tablas - self.tablas_contexto:].sum(1, keepdim=True)}
+
+    def _repeticion_o1(self, memoria, claves_t, B_t, log_alfa_t, beta_t, racha_previa):
+        """vistos, hawkes y racha de la pieza nueva en O(1) (memoria: _MemoriaHawkes de la capa). claves_t (B, n) en
+        la CPU; B_t, log_alfa_t, beta_t, racha_previa (B,)."""
+        kappa, kappa_r = self._kappas()
+        vistos, hawkes = memoria.paso(claves_t, B_t, log_alfa_t, kappa)                         # (B, n) cada uno
+        r = vistos[:, -1]
+        racha = r * (torch.exp(-kappa_r * beta_t.float()) * racha_previa + 1)
+        return {'vistos': vistos.unsqueeze(1), 'hawkes': hawkes.unsqueeze(1), 'racha': racha.unsqueeze(1)}
 
 # ----------------------------------------------------------------------------------------------------------------
 # El modelo de lenguaje
@@ -1532,12 +1579,156 @@ def _base(modelo):
 # Escribir
 # ----------------------------------------------------------------------------------------------------------------
 
+_ANILLO_MAX_BYTES = 2 * 1024 ** 3     # tope de los anillos de la escritura O(1) (todas las capas); si no caben, O(t)
+
+
+def _anillo_desde(ids, n, C, nc):
+    """Los C companeros de casillero mas recientes de cada casillero de cada tabla, entre las posiciones 0..n-1.
+    ids (B, L, T) casilleros. Devuelve anillo (B, T, nc, C) int32 con posiciones (-1: ranura vacia) y cuenta
+    (B, T, nc) int64: cuantas posiciones entraron en cada casillero. La posicion de lugar r dentro de su casillero
+    esta en la ranura r % C; la proxima en entrar va a la ranura cuenta % C y pisa a la mas vieja."""
+    B, L, T = ids.shape
+    dv = ids.device
+    anillo = torch.full((B, T, nc, C), -1, dtype=torch.int32, device=dv)
+    cuenta = torch.zeros(B, T, nc, dtype=torch.long, device=dv)
+    if n <= 0:
+        return anillo, cuenta
+    x = ids[:, :n].transpose(1, 2).long()                                    # (B, T, n)
+    cuenta.scatter_add_(-1, x, torch.ones_like(x))
+    orden = x.argsort(dim=-1, stable=True)                                   # por casillero; dentro, por posicion
+    xs = torch.gather(x, -1, orden)
+    i = torch.arange(n, device=dv).expand_as(xs)
+    nuevo = torch.ones_like(xs, dtype=torch.bool)
+    nuevo[..., 1:] = xs[..., 1:] != xs[..., :-1]
+    lugar = i - torch.where(nuevo, i, torch.zeros_like(i)).cummax(-1).values     # lugar dentro de su casillero
+    queda = lugar >= torch.gather(cuenta, -1, xs) - C                        # solo las C mas recientes
+    ranura = (torch.arange(B * T, device=dv).view(B, T, 1) * nc + xs) * C + lugar % C
+    anillo.view(-1)[ranura[queda]] = orden[queda].int()
+    return anillo, cuenta
+
+
+def _anillo_meter(anillo, cuenta, ids_t, t):
+    """Mete la posicion t, de casilleros ids_t (B, T), en el anillo de cada tabla."""
+    B, T = ids_t.shape
+    b = torch.arange(B, device=ids_t.device).unsqueeze(1)
+    tau = torch.arange(T, device=ids_t.device).unsqueeze(0)
+    k = ids_t.long()
+    c = cuenta[b, tau, k]                                                    # (B, T)
+    anillo[b, tau, k, c % anillo.shape[-1]] = t
+    cuenta[b, tau, k] = c + 1
+
+
+def _candidatos(cache, anillo, ids_t):
+    """Lo que hace falta de los candidatos de la pieza nueva: en cada tabla, las posiciones del anillo de su casillero.
+    Devuelve (cand, valido): cand phi, Kc, Pf, B, log_alfa, V, cada uno (B, T, C, .) o (B, T, C); valido (B, T, C)."""
+    B, T = ids_t.shape
+    dv = ids_t.device
+    pos = anillo[torch.arange(B, device=dv).unsqueeze(1), torch.arange(T, device=dv).unsqueeze(0),
+                 ids_t.long()].long()                                        # (B, T, C)
+    valido = pos >= 0
+    pos = pos.clamp(min=0)
+    b = torch.arange(B, device=dv).view(B, 1, 1)
+    return {n: cache[n][b, pos] for n in ('phi', 'Kc', 'Pf', 'B', 'log_alfa', 'V')}, valido
+
+
+class _MemoriaHawkes:
+    """La intensidad de Hawkes de una capa al escribir, en O(1) por pieza. Por cada clave (grupo de 1..n piezas de
+    cada texto del lote) guarda el reloj de su ultima aparicion, B_u, y A = lambda + alfa en ese momento. Entonces
+        lambda_n(t) = exp(-kappa_n (B_t - B_u)) A,     y despues     A <- lambda_n(t) + alfa_t,   B_u <- B_t:
+    la suma de la definicion (sum_s alfa_s exp(-kappa_n (B_t - B_s))) llevada como recurrencia, el mismo paso del
+    escaneo que usa el texto entero. Las claves se buscan en diccionarios de Python, con claves calculadas en la CPU
+    (las piezas ya estan ahi al escribir: sin esperar a la GPU); los estados quedan en el dispositivo."""
+
+    def __init__(self, B, n, dv, dtype_reloj, capacidad=1024):
+        self.n = n
+        self.mapas = [{} for _ in range(B * n)]                              # (texto, grupo) -> {clave: ranura}
+        self.Bu = torch.zeros(capacidad, dtype=dtype_reloj, device=dv)
+        self.A = torch.zeros(capacidad, dtype=torch.float32, device=dv)
+        self.usadas = 0
+
+    def _ranuras(self, k):
+        while self.usadas + k > self.Bu.shape[0]:                            # crece al doble: O(1) amortizado
+            self.Bu = torch.cat([self.Bu, torch.zeros_like(self.Bu)])
+            self.A = torch.cat([self.A, torch.zeros_like(self.A)])
+        self.usadas += k
+        return range(self.usadas - k, self.usadas)
+
+    def cargar(self, claves, hawkes, Bt, log_alfa):
+        """El estado al final de la entrada. claves (B, L, n) en la CPU; hawkes (B, L, n), Bt y log_alfa (B, L) del
+        texto entero, en el dispositivo. De cada clave cuenta su ultima aparicion: A = hawkes + alfa ahi."""
+        B, L, n = claves.shape
+        k = claves.transpose(1, 2)                                           # (B, n, L)
+        orden = k.argsort(dim=-1, stable=True)
+        ks = torch.gather(k, -1, orden)
+        ultima = torch.ones_like(ks, dtype=torch.bool)
+        ultima[..., :-1] = ks[..., 1:] != ks[..., :-1]
+        ultima &= ks == ks                                                   # las claves con NaN no cuentan
+        ranuras, bs, js, ps = [], [], [], []
+        for b in range(B):
+            for j in range(n):
+                m = ultima[b, j]
+                cl, pos = ks[b, j][m].tolist(), orden[b, j][m].tolist()
+                r = self._ranuras(len(cl))
+                self.mapas[b * n + j] = dict(zip(cl, r))
+                ranuras += list(r)
+                bs += [b] * len(cl)
+                js += [j] * len(cl)
+                ps += pos
+        if ranuras:
+            dv = self.A.device
+            r, b, j, p = (torch.tensor(v, device=dv) for v in (ranuras, bs, js, ps))
+            self.Bu[r] = Bt[b, p].to(self.Bu.dtype)
+            self.A[r] = (hawkes[b, p, j] + log_alfa[b, p].exp()).float()
+
+    def paso(self, claves_t, B_t, log_alfa_t, kappa):
+        """claves_t (B, n) en la CPU (64 bits); B_t, log_alfa_t (B,) y kappa (n,) en el dispositivo. Devuelve vistos y
+        hawkes (B, n) en el dispositivo y guarda el estado de la pieza nueva."""
+        B, n = claves_t.shape
+        valores = claves_t.tolist()
+        leer = [[-1] * n for _ in range(B)]
+        bs, js, rs = [], [], []
+        for b in range(B):
+            for j in range(n):
+                v = valores[b][j]
+                if v != v:                                                   # NaN: el grupo empieza antes del texto
+                    continue
+                mapa = self.mapas[b * n + j]
+                r = mapa.get(v)
+                if r is None:
+                    r = mapa[v] = self._ranuras(1)[0]
+                else:
+                    leer[b][j] = r
+                bs.append(b)
+                js.append(j)
+                rs.append(r)
+        dv = self.A.device
+        leer = torch.tensor(leer, device=dv)                                 # (B, n)
+        visto = leer >= 0
+        r = leer.clamp(min=0)
+        dB = (B_t.unsqueeze(1) - self.Bu[r]).float()                         # resta en el tipo del reloj
+        hawkes = torch.where(visto, torch.exp(-kappa * dB) * self.A[r], torch.zeros_like(dB))
+        if rs:
+            b, j, r = (torch.tensor(v, device=dv) for v in (bs, js, rs))
+            self.Bu[r] = B_t[b].to(self.Bu.dtype)
+            self.A[r] = hawkes[b, j] + log_alfa_t[b].float().exp()
+        return visto.float(), hawkes
+
+
 class _Escritor:
     """Escritura paso a paso: guarda lo necesario de cada capa y procesa solo la pieza nueva. La memoria se reserva
-    de antemano (capacidad) y se escribe en su lugar: cada paso no copia todo lo anterior."""
+    de antemano (capacidad) y se escribe en su lugar: cada paso no copia todo lo anterior.
 
-    def __init__(self, modelo, memoria_de_lo_ajeno=True):
-        self.m, self.ajeno = _base(modelo), memoria_de_lo_ajeno
+    o1=True (por omision, si los anillos caben en _ANILLO_MAX_BYTES): O(1) por pieza nueva, sin importar cuanto texto
+    haya. Cada tabla lleva un anillo por casillero con sus `chunk` posiciones mas recientes (las que _atender
+    elegiria entre toda la memoria; con memoria_de_lo_ajeno, solo las de la entrada), la intensidad de Hawkes se lleva
+    por clave (_MemoriaHawkes) y la racha es un numero. La memoria sigue creciendo con el texto (lo que se copia vive
+    ahi), pero cada pieza lee una cantidad fija: T x chunk candidatos por capa. o1=False: la version O(t) de antes, que
+    compara la pieza con toda la memoria (para verificar que las dos dan lo mismo).
+    Las piezas que se pasan a paso() pueden estar en la CPU (escribir() las pasa asi): las claves de Hawkes salen de
+    ahi y la GPU no tiene que esperar."""
+
+    def __init__(self, modelo, memoria_de_lo_ajeno=True, o1=None):
+        self.m, self.ajeno, self.o1 = _base(modelo), memoria_de_lo_ajeno, o1
 
     @staticmethod
     def _reservar(x, cap):
@@ -1553,17 +1744,29 @@ class _Escritor:
                 c[nombre] = self._reservar(c[nombre], cap)
         self.cap = cap
 
+    def _bytes_anillos(self, B):
+        return sum(B * c.n_tablas * 2 ** c.n_bits * (4 * c.chunk + 8) for c in self.m.largos)
+
     @torch.no_grad()
     def inicio(self, x0, capacidad=0):
         m = self.m
         B, L0 = x0.shape
+        if self.o1 is None:
+            self.o1 = self._bytes_anillos(B) <= _ANILLO_MAX_BYTES
+            if not self.o1:
+                warnings.warn(f'escritura O(t): los anillos de la escritura O(1) ocuparian '
+                              f'{self._bytes_anillos(B) / 2 ** 30:.1f} GiB (n_bits grande o lote grande)')
         self.L0, self.t, self.cap = L0, L0, max(L0 + 1, capacidad)
         E = m.emb(x0)
         sig = firmas_de_piezas(x0)
         self.sig = self._reservar(sig, self.cap)
         self.e_ult = E[:, -1:]
         h, j = E, 0
-        self.buf, self.cache, self.racha = [], [], []
+        self.buf, self.cache, self.racha, self.anillos, self.hawkes, self.c_cpu = [], [], [], [], [], []
+        if self.o1:
+            n_max = max(c.vistos for c in m.largos) if len(m.largos) else 1
+            sig_cpu = firmas_de_piezas(x0.cpu())                                     # (B, L0)
+            self.ventana = F.pad(sig_cpu, (n_max, 0), value=float('nan'))[:, -n_max:].clone()   # (B, n_max)
         for i, blq in enumerate(m.bloques):
             u = blq.ln1(h)
             self.buf.append(F.pad(u, (0, 0, blq.k - 1, 0))[:, u.shape[1]:])
@@ -1571,10 +1774,21 @@ class _Escritor:
             if i in m.pos_largo:
                 capa = m.largos[j]
                 phi, ids, V, Qc, Kc, beta, log_alfa = capa._caracteristicas(E, h)
-                self.cache.append({n: self._reservar(x, self.cap) for n, x in (
-                    ('phi', phi), ('ids', ids), ('V', V), ('Kc', Kc), ('Pf', _anteriores(sig, capa.sufijo)),
-                    ('claves', capa._claves_vistos(sig)), ('B', beta.cumsum(1)), ('log_alfa', log_alfa))})
-                self.racha.append(capa._repeticion(sig, beta, beta.cumsum(1), log_alfa)['racha'][:, -1])
+                Bt = beta.cumsum(1)
+                rep = capa._repeticion(sig, beta, Bt, log_alfa)
+                guardar = [('phi', phi), ('ids', ids), ('V', V), ('Kc', Kc), ('Pf', _anteriores(sig, capa.sufijo)),
+                           ('B', Bt), ('log_alfa', log_alfa)]
+                if not self.o1:
+                    guardar.append(('claves', capa._claves_vistos(sig)))
+                self.cache.append({n: self._reservar(x, self.cap) for n, x in guardar})
+                self.racha.append(rep['racha'][:, -1])
+                if self.o1:
+                    self.anillos.append(_anillo_desde(ids, L0 - 1 if self.ajeno else L0, capa.chunk,
+                                                      2 ** capa.n_bits))
+                    self.c_cpu.append(capa.c_vistos.cpu())
+                    mem = _MemoriaHawkes(B, capa.vistos, E.device, Bt.dtype)
+                    mem.cargar(_claves_de(sig_cpu, self.c_cpu[-1], capa.vistos), rep['hawkes'], Bt, log_alfa)
+                    self.hawkes.append(mem)
                 h = capa(E, h, x0)
                 j += 1
         return m.head(m.ln_f(h[:, -1:]))[:, -1]
@@ -1585,10 +1799,17 @@ class _Escritor:
         if self.t >= self.cap:
             self._crecer()
         t = self.t
+        dv = self.sig.device
+        pieza_cpu = pieza.view(-1).cpu() if self.o1 else None
+        pieza = pieza.view(-1).to(dv)
         e_t = m.emb(pieza.view(-1, 1))                                           # (B, 1, d)
         B = e_t.shape[0]
-        self.sig[:, t] = firmas_de_piezas(pieza.view(-1))
-        perm = (torch.arange(t, device=e_t.device) + 1 < self.L0).unsqueeze(0).expand(B, -1) if self.ajeno else None
+        self.sig[:, t] = firmas_de_piezas(pieza)
+        if self.o1:
+            self.ventana = torch.cat([self.ventana[:, 1:], firmas_de_piezas(pieza_cpu).unsqueeze(1)], 1)
+            perm = None
+        else:
+            perm = (torch.arange(t, device=dv) + 1 < self.L0).unsqueeze(0).expand(B, -1) if self.ajeno else None
         h, j = e_t, 0
         for i, blq in enumerate(m.bloques):
             ventana = torch.cat([self.buf[i], blq.ln1(h)], 1)
@@ -1604,22 +1825,68 @@ class _Escritor:
                 Qc_t, Kc_t, beta_t, log_alfa_t = capa._contexto(h)                         # (B, 1, .)
                 c['B'][:, t] = c['B'][:, t - 1] + beta_t[:, 0]                              # el reloj avanza
                 c['log_alfa'][:, t] = log_alfa_t[:, 0]
-                # firmas previas y claves de 'vistos' de la posicion t: las mismas cuentas que para el texto entero
-                reciente = self.sig[:, max(0, t + 1 - max(capa.sufijo + 1, capa.vistos)):t + 1]
-                c['Pf'][:, t] = _anteriores(reciente, capa.sufijo)[:, -1]
-                claves = capa._claves_vistos(reciente)[:, -1]                                # (B, vistos)
-                c['claves'][:, t] = claves
-                mem = {n: c[n][:, :t] for n in ('phi', 'ids', 'V', 'Kc', 'Pf', 'B', 'log_alfa')}
-                acc = capa._atender(phi_t, ids_t, Qc_t, c['Pf'][:, t:t + 1], c['B'][:, t:t + 1], mem, perm)
-                acc.update(capa._repeticion_paso(c['claves'][:, :t], claves, c['B'][:, :t], c['B'][:, t],
-                                                 c['log_alfa'][:, :t], beta_t[:, 0], self.racha[j]))
+                if self.o1:
+                    # firmas previas de la posicion t (sufijo) y, en la CPU, las claves de 'vistos'
+                    c['Pf'][:, t] = _anteriores(self.sig[:, max(0, t - capa.sufijo):t + 1], capa.sufijo)[:, -1]
+                    cand, valido = _candidatos(c, self.anillos[j][0], ids_t[:, 0])
+                    acc = capa._atender_cand(phi_t, Qc_t, c['Pf'][:, t:t + 1], c['B'][:, t:t + 1], cand, valido)
+                    claves = _claves_de(self.ventana[:, -capa.vistos:], self.c_cpu[j], capa.vistos)[:, -1]
+                    acc.update(capa._repeticion_o1(self.hawkes[j], claves, c['B'][:, t], log_alfa_t[:, 0],
+                                                   beta_t[:, 0], self.racha[j]))
+                else:
+                    # firmas previas y claves de 'vistos' de la posicion t: las mismas cuentas que para el texto entero
+                    reciente = self.sig[:, max(0, t + 1 - max(capa.sufijo + 1, capa.vistos)):t + 1]
+                    c['Pf'][:, t] = _anteriores(reciente, capa.sufijo)[:, -1]
+                    claves = capa._claves_vistos(reciente)[:, -1]                            # (B, vistos)
+                    c['claves'][:, t] = claves
+                    mem = {n: c[n][:, :t] for n in ('phi', 'ids', 'V', 'Kc', 'Pf', 'B', 'log_alfa')}
+                    acc = capa._atender(phi_t, ids_t, Qc_t, c['Pf'][:, t:t + 1], c['B'][:, t:t + 1], mem, perm)
+                    acc.update(capa._repeticion_paso(c['claves'][:, :t], claves, c['B'][:, :t], c['B'][:, t],
+                                                     c['log_alfa'][:, :t], beta_t[:, 0], self.racha[j]))
                 self.racha[j] = acc['racha'][:, 0]
                 h = capa._combinar(acc, h)
                 c['phi'][:, t], c['ids'][:, t], c['Kc'][:, t] = phi_t[:, 0], ids_t[:, 0], Kc_t[:, 0]
+                if self.o1 and not self.ajeno:
+                    _anillo_meter(*self.anillos[j], ids_t[:, 0], t)                 # t es llave desde la pieza t+1
                 j += 1
         self.e_ult = e_t
         self.t += 1
         return m.head(m.ln_f(h))[:, -1]
+
+
+class _Ngramas:
+    """De cada texto del lote: para cada grupo de n-1 piezas, las piezas que lo siguieron. Que piezas cierran un grupo
+    de n que ya salio (siguiendo el final del texto) se consulta en O(1) por pieza escrita, sin recorrer el texto; es
+    lo mismo que _continuaciones_de_cita sobre el texto entero."""
+
+    def __init__(self, textos, n):
+        self.n = n
+        self.textos = [list(t) for t in textos]
+        self.mapas = []
+        for t in self.textos:
+            mapa = {}
+            for i in range(n - 1, len(t)):
+                mapa.setdefault(tuple(t[i - n + 1:i]), set()).add(t[i])
+            self.mapas.append(mapa)
+
+    def agregar(self, piezas):
+        for t, mapa, p in zip(self.textos, self.mapas, piezas):
+            t.append(p)
+            if len(t) >= self.n:
+                mapa.setdefault(tuple(t[len(t) - self.n:-1]), set()).add(p)
+
+    def siguientes(self, V, dv):
+        """(B, V) bool: las piezas que, escritas ahora, cierran un grupo de n piezas que ya salio."""
+        filas, cols = [], []
+        for b, (t, mapa) in enumerate(zip(self.textos, self.mapas)):
+            if len(t) >= self.n:
+                s = mapa.get(tuple(t[len(t) - self.n + 1:]), ())
+                filas += [b] * len(s)
+                cols += list(s)
+        mascara = torch.zeros(len(self.textos), V, dtype=torch.bool)
+        if cols:
+            mascara[filas, cols] = True
+        return mascara.to(dv)
 
 
 def _frenos(lg, x, L0, pena_repeticion, ventana_pena, no_repetir_ngramas):
@@ -1639,6 +1906,17 @@ def _frenos(lg, x, L0, pena_repeticion, ventana_pena, no_repetir_ngramas):
             prohibidas = torch.zeros(B, lg.shape[-1], device=lg.device).scatter_add_(
                 1, grupos[..., -1], coincide.float()) > 0
             lg = lg.masked_fill(prohibidas, -float('inf'))
+    return lg
+
+
+def _frenar(lg, reciente, pena_repeticion, prohibidas):
+    """_frenos en O(1) por pieza: pena de repeticion sobre `reciente` (B, ventana) y las piezas `prohibidas` (B, V)
+    bool que cerrarian un grupo de n ya escrito (de _Ngramas sobre lo escrito), o None."""
+    if pena_repeticion != 1.0:
+        vis = torch.zeros_like(lg, dtype=torch.bool).scatter_(1, reciente, True)
+        lg = torch.where(vis, torch.where(lg > 0, lg / pena_repeticion, lg * pena_repeticion), lg)
+    if prohibidas is not None:
+        lg = lg.masked_fill(prohibidas, -float('inf'))
     return lg
 
 
@@ -1727,25 +2005,39 @@ def _escribir(modelo, inicio, n_nuevos, temperatura, top_k, semilla, memoria_de_
         raise ValueError(f"inicio: piezas fuera de [0, {V}) (minimo {int(x.min())}, maximo {int(x.max())}): "
                          "revisa que el tokenizador sea el mismo del modelo")
     lg = esc.inicio(x, capacidad=L0 + n_nuevos)
+    # todo lo que se consulta en cada paso cuesta O(1): el texto va en un bufer reservado (sin copiarlo entero en cada
+    # pieza) y los grupos de n piezas, en diccionarios que crecen con cada pieza (_Ngramas), no se recorre el texto
+    texto = x.new_empty(x.shape[0], L0 + n_nuevos)
+    texto[:, :L0] = x
+    largo = L0
+    cita_ng = _Ngramas(x.cpu().tolist(), modelo.largos[0].vistos) if conservar_cita else None
+    escritos = _Ngramas([[] for _ in range(x.shape[0])], no_repetir_ngramas) if no_repetir_ngramas else None
     pasos = []
     terminado = torch.zeros(x.shape[0], dtype=torch.bool, device=disp)
     for k in range(n_nuevos):
         lg = lg.float().clone()
         if devolver_logits:
             pasos.append(lg.cpu().clone())
-        frenado = _frenos(lg, x, L0, pena_repeticion, ventana_pena, no_repetir_ngramas)
+        frenado = _frenar(lg, texto[:, max(0, largo - ventana_pena):largo],
+                          pena_repeticion, escritos.siguientes(V, disp) if escritos else None)
         todo_prohibido = torch.isneginf(frenado).all(-1, keepdim=True)   # no_repetir_ngramas no dejo ninguna pieza
         lg = torch.where(todo_prohibido, lg, frenado)
-        cita = _continuaciones_de_cita(x, lg.shape[-1], modelo.largos[0].vistos) if conservar_cita else None
+        cita = cita_ng.siguientes(V, disp) if conservar_cita else None
         sig = _muestrear(lg, temperatura, top_k, g, top_p, cita)
         if parar_en is not None:
             sig = torch.where(terminado.unsqueeze(1), torch.full_like(sig, parar_en), sig)
             terminado = terminado | (sig[:, 0] == parar_en)
-        x = torch.cat([x, sig], dim=1)
+        texto[:, largo] = sig[:, 0]
+        largo += 1
+        sig_cpu = sig[:, 0].cpu()
+        for ng in (cita_ng, escritos):
+            if ng is not None:
+                ng.agregar(sig_cpu.tolist())
         if parar_en is not None and bool(terminado.all()):
             break
         if k < n_nuevos - 1:
-            lg = esc.paso(sig[:, 0])
+            lg = esc.paso(sig_cpu)
+    x = texto[:, :largo]
     if not devolver_logits:
         return x.cpu(), None
     return x.cpu(), (torch.stack(pasos, 1) if pasos else torch.zeros(x.shape[0], 0, modelo.config['V']))

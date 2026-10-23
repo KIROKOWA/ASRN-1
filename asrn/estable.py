@@ -356,6 +356,21 @@ class CapaASRNEstable(v89.CapaASRN):
                 'pico': (att.detach().amax(-1, keepdim=True) * hay).sum(2),
                 'peso_ctx': hay[:, :, self.n_tablas - self.tablas_contexto:].sum(2)}
 
+    def _atender_cand(self, phi_q, Qc_q, Pf_q, B_q, cand, valido):
+        """Escritura en O(1): la pregunta (B, 1, .) contra los `chunk` candidatos de cada tabla (B, T, C, .), los que
+        _atender elegiria entre toda la memoria. Mismas protecciones: resta del reloj en su tipo y mascara exacta."""
+        W = self.chunk
+        p = self.protecciones
+        sc = torch.einsum('bqp,btkp->btk', phi_q, cand['phi']) / self.temperatura               # (B, T, C)
+        sc = sc + torch.einsum('bqp,btkp->btk', Qc_q, cand['Kc']) * self.confirmar ** -0.5
+        sc = sc + self._peso_sufijo(_largo_seguido(Pf_q.unsqueeze(2), cand['Pf']))
+        dB = (B_q.unsqueeze(-1) - cand['B']).float()                                            # (B, T, C)
+        nucleo = cand['log_alfa'] - (self.gamma / W)[None, :, None] * dB
+        att, hay, sc_max = _softmax_valido(sc + nucleo, valido, p.mascara_exacta)               # (B, T, C), (B, T, 1)
+        hay = hay.to(cand['V'].dtype)
+        out = torch.einsum('btk,btkd->btd', att, cand['V'])                                     # (B, T, d)
+        return self._acc_cand(out, att, hay, sc_max.amax(1, keepdim=True).clamp(min=_PROHIBIDO), cand['V'].dtype)
+
     # --- si copiar: la puerta --------------------------------------------------------------------------------
 
     def _combinar(self, acc, h):
