@@ -7,16 +7,19 @@ del contexto actual con tablas de hash aprendidas (8 tablas, casilleros de 14 bi
 casillero más recientes por tabla) y copia lo que vino después. Un reloj de tiempo propio que depende de los datos,
 intensidades de Hawkes por grupo de piezas y una racha de repetición alimentan una puerta de copia. El trabajo por
 pieza de la atención por casilleros está acotado (a lo sumo 8 × 32 candidatos), y lo que se guarda para la vuelta
-crece lineal con el largo.
+crece lineal con el largo. Escribir paso a paso cuesta un tiempo O(1) por pieza nueva, sea cual sea el largo del
+texto; su memoria sigue creciendo con el texto.
 
 1.0.0 es el primer lanzamiento empaquetado. Convierte el código de investigación de v89 en un paquete instalable, deja
-como capa por omisión la que tiene las protecciones numéricas, trae el banco de pruebas contra Mamba-2, RWKV-7 y un
-Transformer++ junto con sus resultados, y pasa el historial de desarrollo a `history/`.
+como capa por omisión la que tiene las protecciones numéricas, hace que escribir cueste O(1) por pieza nueva, trae el
+banco de pruebas contra Mamba-2, RWKV-7 y un Transformer++ junto con sus resultados, y pasa el historial de desarrollo
+a `history/`.
 
 Cada número de estas notas sale del repositorio. Las fuentes principales son
 [`results/banco_a100/`](../results/banco_a100/RESUMEN.md) (la ejecución en la A100 del 17 de octubre de 2026, PyTorch
 2.14.1), [`results/citas_a100/`](../results/citas_a100/RESUMEN.md) y [`results/citas/`](../results/citas/RESUMEN.md)
-(el experimento de citas en la A100 y en CPU) y [`results/banco_cpu/`](../results/banco_cpu/RESUMEN.md) (los
+(el experimento de citas en la A100 y en CPU), [`results/escritura_cpu/`](../results/escritura_cpu/RESUMEN.md) (la
+escritura O(1) y la O(t) en CPU, 23 de octubre de 2026) y [`results/banco_cpu/`](../results/banco_cpu/RESUMEN.md) (los
 resultados tal cual); `history/docs/ESTABILIDAD_Y_BANCO.md` (el informe de estabilidad y del banco; sus rutas son las
 de antes de 1.0, ver [`history/README.md`](../history/README.md));
 [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) (la ejecución anterior en la
@@ -29,15 +32,27 @@ A100, PyTorch 2.11), y `history/docs/` (el whitepaper de v89 y el registro de ve
 - **Un paquete instalable.** `pip install .` da `import asrn` (versión `1.0.0`), `python -m asrn` y el comando
   `asrn-train`. Python ≥ 3.11, PyTorch ≥ 2.9, NumPy. Los alias en inglés (`asrn.ASRNLayer`, `asrn.ASRNModel`,
   `asrn.create_model`, `asrn.train`, `asrn.generate`, `asrn.load`, …) nombran los mismos objetos que la API en español.
-- **La batería completa de pruebas pasa.** Con PyTorch 2.14.1, 55 / 55 pruebas del núcleo y 18 / 18 pruebas de la capa
-  estable y de la API del paquete, tanto en CPU como en la máquina de la A100 de Colab, donde también pasan las 7 / 7
-  comprobaciones en GPU, `torch.compile` incluido. Con PyTorch 2.11.0 en CPU se saltan las dos pruebas de
-  `torch.compile` del núcleo (pasan 53) y la batería de la capa estable pasa 18 / 18 (ver
-  [Verificación](#verificación)).
+- **La batería completa de pruebas pasa.** Las baterías actuales, 57 pruebas del núcleo y 19 de la capa estable y de la
+  API del paquete (76 en total), pasan 57 / 57 y 19 / 19 en CPU con PyTorch 2.14.1 (23 de octubre de 2026). Las
+  baterías de la ejecución en la A100 del 17 de octubre (55 y 18 pruebas) pasaron 55 / 55 y 18 / 18 tanto en CPU como
+  en la máquina de la A100 de Colab, donde también pasaron las 7 / 7 comprobaciones en GPU, `torch.compile` incluido.
+  Con PyTorch 2.11.0 en CPU (baterías de ese momento) se saltaron las dos pruebas de `torch.compile` del núcleo
+  (pasaron 53) y la batería de la capa estable pasó 18 / 18. Un flujo de GitHub Actions corre las dos baterías en CPU
+  con Python 3.11 y 3.13 (ver [Verificación](#verificación)).
 - **La capa estable es la de por omisión.** `asrn.crear_modelo`, `asrn.crear_desde_config` y `asrn.cargar` devuelven
   modelos cuyas capas ASRN son `CapaASRNEstable` con el grupo A de protecciones. Tienen los mismos parámetros que la
   capa de v89 y dan los mismos números salvo el redondeo (1.3·10⁻⁷ en los logits). Los modelos guardados cargan en las
   dos capas.
+- **Escribir cuesta un tiempo O(1) por pieza nueva.** `escribir()` / `asrn.generate` ya no recorren el texto otra vez:
+  cada tabla lleva un anillo con las 32 posiciones más recientes de cada casillero (justo las llaves que la escritura
+  anterior elegía entre toda la memoria), y la intensidad de Hawkes se lleva por clave de grupo de piezas con la misma
+  recurrencia que el escaneo sobre el texto entero. La escritura O(1) da lo mismo que la escritura O(t) anterior y que
+  la ida sobre el texto entero (diferencia máxima 2.2·10⁻⁷), y `escribir()` da las mismas secuencias de piezas en 192
+  de 192 combinaciones de opciones de muestreo. En CPU ([`results/escritura_cpu/`](../results/escritura_cpu/RESUMEN.md),
+  un modelo de 700 484 parámetros) tarda 9.49–12.47 ms por pieza nueva de 512 a 131 072 piezas de contexto, con una
+  pendiente que no se distingue de cero, mientras que la escritura O(t) pasa de 15.80 a 91.67 ms (9.7 veces más lenta
+  con 131 072). La memoria por secuencia sigue creciendo con el texto, y la escritura O(1) todavía no se midió en la
+  A100 (ver [Escritura en O(1)](#escritura-en-o1)).
 - **Seis problemas numéricos de v89 corregidos, cada uno reproducido o medido antes.** La fuga causal por la máscara de
   −10⁹ (0.016 → 0 exacto en una A100). El reloj de 32 bits, que pierde precisión desde ~1 M de piezas y se detiene en
   el 16% de los pasos a 16 M. La cancelación en el puntaje (la salida se movía hasta 8.8·10⁻² con el reloj corrido 10⁹
@@ -58,8 +73,9 @@ A100, PyTorch 2.11), y `history/docs/` (el whitepaper de v89 y el registro de ve
     un bloque de Mamba-2 con 262 144 piezas). Recuperar algo exacto más allá del largo entrenado (copia con 4× en las
     2 de 3 semillas que salieron de la meseta inicial; MQAR con 2× y 4× los pares, significativo frente a Mamba-2 solo
     con 4×). La perplejidad en WikiText-103 con este presupuesto chico (no significativa frente a RWKV-7).
-  - **Dónde no:** textos cortos (un piso de ~12 ms por capa), memoria por capa, escritura (la más lenta de las cuatro),
-    aprender la copia rápido dentro del largo entrenado y la seguridad con que la aprende (2 de 3 semillas aquí).
+  - **Dónde no:** textos cortos (un piso de ~12 ms por capa), memoria por capa, escritura (la más lenta de las cuatro,
+    medida con la escritura O(t) anterior; la O(1) todavía no se midió en la A100), aprender la copia rápido dentro del
+    largo entrenado y la seguridad con que la aprende (2 de 3 semillas aquí).
 - **Velocidad casi plana con el largo, y las herramientas para escalar.** Un modelo de ~50 M de parámetros entrena a
   163–172 mil piezas/s sin compilar (−5.3%) y a 199–210 mil compilado por partes, de 1 024 a 32 768 piezas por texto,
   en una sola A100. Para pasar de 100 M de parámetros, el lanzamiento trae `examples/train_100m/`, un kit de Colab
@@ -86,18 +102,20 @@ A100, PyTorch 2.11), y `history/docs/` (el whitepaper de v89 y el registro de ve
 
 | Ruta | Contenido |
 |---|---|
-| `asrn/nucleo.py` | El núcleo: lo que antes era `asrn_v89.py`. Trae `CapaASRN` y sus kernels Triton (con el modo `ESTABLE`), `BloqueLocal`, `ModeloASRN`, `ConfigASRN` / `TALLAS` / `para_parametros`, `entrenar`, `evaluar`, `escribir`, `guardar` / `cargar`, FSDP (`repartir_fsdp`, `materializar`), `compilar_partes`, `PasoGrafado` y la línea de comandos |
+| `asrn/nucleo.py` | El núcleo: lo que antes era `asrn_v89.py`. Trae `CapaASRN` y sus kernels Triton (con el modo `ESTABLE`), `BloqueLocal`, `ModeloASRN`, `ConfigASRN` / `TALLAS` / `para_parametros`, `entrenar`, `evaluar`, `escribir` (con la escritura O(1), `_Escritor`), `guardar` / `cargar`, FSDP (`repartir_fsdp`, `materializar`), `compilar_partes`, `PasoGrafado` y la línea de comandos |
 | `asrn/estable.py` | Lo que antes era `asrn_estable.py`: `CapaASRNEstable`, `Protecciones`, `_ProyeccionIEEE`, `_TiempoRelativo`, `convertir()`, `RecorteDinamico` |
 | `asrn/__init__.py` | La API pública (capa estable por omisión), con alias en inglés de los mismos objetos (`ASRNLayer`, `ASRNCoreLayer`, `ASRNModel`, `ASRNConfig`, `LocalBlock`, `Protections`, `DynamicClip`, `create_model`, `create_from_config`, `convert`, `train`, `evaluate`, `generate`, `save`, `load`); `__version__ = '1.0.0'` |
 | `asrn/__main__.py` | `python -m asrn` y el comando `asrn-train`: la línea de comandos del núcleo con la capa estable |
 | `pyproject.toml`, `requirements.txt` | `pip install .`; Python ≥ 3.11, `torch>=2.9`, `numpy`; extra `[bench]` |
-| `tests/` | `test_nucleo.py` (55 pruebas del núcleo), `test_estable.py` (18 pruebas de la capa estable, la API del paquete y los alias en inglés), `verificar_gpu.py` (7 comprobaciones en GPU) |
-| [`benchmarks/`](../benchmarks/README.md) | El banco de pruebas: `asrn_colab.ipynb` (el único cuaderno de Colab: todas las pruebas, el banco en A100 y el experimento de citas, con PyTorch 2.14; su ejecución del 17 de octubre de 2026 produjo `results/banco_a100/` y `results/citas_a100/`), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (los rivales), `rivales_lineales.py` (reimplementaciones de respaldo), `builders/` (los programas que arman los cuadernos). También `experimento_citas.py`: el experimento de citas de largo acotado llevado a la capa estable de 1.0 (la capa completa contra `sin_hawkes_racha`, `puerta_sin_senales`, `sin_puerta` y `sin_reloj`; 3 semillas, CPU o GPU) |
-| [`results/`](../results/README.md) | `banco_a100/` (la ejecución en la A100 del 17 de octubre de 2026 con PyTorch 2.14.1: `resultados.json`, `RESUMEN.md`, gráficas), `citas_a100/` (el experimento de citas en la A100, en la misma ejecución), `banco_cpu/` (costo exacto, latencia y escritura en CPU, copia a escala chica) y `citas/` (registros y resultados por semilla de `benchmarks/experimento_citas.py` en CPU) |
+| `tests/` | `test_nucleo.py` (57 pruebas del núcleo), `test_estable.py` (19 pruebas de la capa estable, la API del paquete y los alias en inglés), `verificar_gpu.py` (7 comprobaciones en GPU) |
+| [`benchmarks/`](../benchmarks/README.md) | El banco de pruebas: `asrn_colab.ipynb` (el único cuaderno de Colab: todas las pruebas, el banco en A100 y el experimento de citas, con PyTorch 2.14; su ejecución del 17 de octubre de 2026 produjo `results/banco_a100/` y `results/citas_a100/`; su sección de escritura corre ahora la escritura O(1)), `banco_asrn.py`, `banco_gpu.py`, `banco_modelos.py`, `modelos_oficiales.py` (los rivales), `rivales_lineales.py` (reimplementaciones de respaldo), `builders/` (los programas que arman los cuadernos). También `experimento_citas.py`: el experimento de citas de largo acotado llevado a la capa estable de 1.0 (la capa completa contra `sin_hawkes_racha`, `puerta_sin_senales`, `sin_puerta` y `sin_reloj`; 3 semillas, CPU o GPU); y `medir_escritura.py`: ms por pieza nueva según el contexto, con la escritura O(1) y la O(t) |
+| [`results/`](../results/README.md) | `banco_a100/` (la ejecución en la A100 del 17 de octubre de 2026 con PyTorch 2.14.1: `resultados.json`, `RESUMEN.md`, gráficas), `citas_a100/` (el experimento de citas en la A100, en la misma ejecución), `escritura_cpu/` (la escritura O(1) y la O(t) en CPU, de `benchmarks/medir_escritura.py`), `banco_cpu/` (costo exacto, latencia en CPU, escritura con la versión O(t), copia a escala chica) y `citas/` (registros y resultados por semilla de `benchmarks/experimento_citas.py` en CPU) |
 | [`examples/train_100m/`](../examples/train_100m/README.md) | Un kit listo para correr que entrena un ASRN de 103.5 M de parámetros con FineWeb en Colab, con `import asrn`; su primera corrida está en la [hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11) |
 | [`paper/`](../paper/README.md) | Borradores del artículo en LaTeX (inglés y español); las figuras salen de `results/` con `paper/hacer_figuras.py`, y el texto del artículo se está actualizando a los resultados de 1.0 |
-| [`history/`](../history/README.md) | El historial de desarrollo del ciclo de v89 (`docs/`, `experiments/`, `probes/`, `results/`, con `results/banco_a100_pt211/`, la ejecución anterior en la A100, del 9 y el 11 de octubre de 2026 con PyTorch 2.11); no forma parte del lanzamiento (ver [Cambios incompatibles](#cambios-incompatibles-y-migración)) |
-| `docs/` | Estas notas, [`ARCHITECTURE_es.md`](ARCHITECTURE_es.md) y [`TECHNICAL_REPORT_es.md`](TECHNICAL_REPORT_es.md), cada uno con su versión en inglés (sin `_es`) |
+| [`history/`](../history/README.md) | El historial de desarrollo del ciclo de v89 (`docs/`, `experiments/`, `probes/`, `results/`, con `results/banco_a100_pt211/`, la ejecución anterior en la A100, del 9 y el 11 de octubre de 2026 con PyTorch 2.11); no forma parte del paquete, y se conserva porque los documentos lo citan como evidencia (ver [Cambios incompatibles](#cambios-incompatibles-y-migración)) |
+| [`docs/`](README.md) | Estas notas, [`ARCHITECTURE_es.md`](ARCHITECTURE_es.md) y [`TECHNICAL_REPORT_es.md`](TECHNICAL_REPORT_es.md), cada uno con su versión en inglés (sin `_es`); el diagrama de la arquitectura, [`asrn_arquitectura.svg`](asrn_arquitectura.svg) (en inglés: [`asrn_architecture.svg`](asrn_architecture.svg)), dibujado por `hacer_diagrama.py`: el modelo y el interior de una capa ASRN |
+| [`.github/`](../.github/workflows/tests.yml) | El flujo de integración continua `workflows/tests.yml` (las dos baterías de pruebas en CPU, Python 3.11 y 3.13) y las plantillas de issues |
+| [`CHANGELOG.md`](../CHANGELOG.md), [`CITATION.cff`](../CITATION.cff), [`SECURITY.md`](../SECURITY.md) | El registro de cambios (en inglés), los datos para citar y la política de seguridad (carga de archivos guardados) |
 
 [`ARCHITECTURE_es.md`](ARCHITECTURE_es.md) / [`ARCHITECTURE.md`](ARCHITECTURE.md) explican cómo funciona la capa, y
 [`TECHNICAL_REPORT_es.md`](TECHNICAL_REPORT_es.md) ([`TECHNICAL_REPORT.md`](TECHNICAL_REPORT.md) en inglés) trae el
@@ -139,6 +157,63 @@ El paquete exporta además `entrenar`, `evaluar`, `escribir`, `guardar`, `Config
 `CapaASRNEstable`, `BloqueLocal`, `ModeloASRN`, `PasoGrafado`, `inicializar`, `materializar`, `repartir_fsdp`,
 `esta_repartido`, `pesos_completos`, `compilar_partes`, `crear_optimizador`, `tasa_aprendizaje`, `leer_piezas`,
 `leer_cantidad`, `firmas_de_piezas`, `escaneo` y los módulos `nucleo` y `estable`.
+
+### Escritura en O(1)
+
+Escribir paso a paso (`_Escritor` en `asrn/nucleo.py`, que usan `escribir()` / `asrn.generate`) cuesta un tiempo O(1)
+por pieza nueva, sin importar cuánto texto haya. Antes de 1.0.0 costaba O(t) por pieza.
+- **Dónde copiar.** Cada tabla lleva, por casillero, un anillo con las C = 32 posiciones más recientes: justo las
+  llaves que el `_atender` anterior elegía entre toda la memoria. Con la memoria de lo ajeno (`memoria_de_lo_ajeno`, por
+  omisión), solo las posiciones del inicio pueden ser llaves, así que los anillos se llenan con el inicio y no cambian
+  más. La pieza nueva puntúa solo sus T × C candidatos (`_atender_cand`); la capa estable conserva la máscara exacta y
+  el reloj de 64 bits.
+- **Intensidad de Hawkes.** Se lleva por clave de grupo de piezas (`_MemoriaHawkes`): el reloj de la última aparición
+  de la clave, B_u, y A = λ + α en ese momento; luego λ_n(t) = e^{−κ_n (B_t − B_u)} · A, y después A ← λ_n(t) + α_t y
+  B_u ← B_t. Es la misma suma de la definición, llevada como la recurrencia que usa el escaneo asociativo sobre el texto
+  entero. Las claves se buscan en diccionarios de Python, calculadas en la CPU a partir de las piezas muestreadas (sin
+  esperar a la GPU); los estados quedan en el dispositivo. La racha ya era un solo número.
+- **Ayudas del muestreo.** La temperatura que conserva la cita y `no_repetir_ngramas` usan diccionarios de grupos de
+  piezas que se actualizan en cada pieza (`_Ngramas`) en vez de recorrer el texto otra vez, y el texto escrito vive en
+  un búfer reservado de antemano.
+- **Respaldo.** La escritura O(t) anterior sigue disponible como `_Escritor(modelo, o1=False)`. Se usa automáticamente
+  solo si los anillos pasaran de 2 GiB (un `n_bits` o un lote muy grandes).
+- **Memoria.** Sigue creciendo con el texto (lo que se guarda de cada posición: lo que se copia hay que guardarlo), más
+  los anillos fijos: T · 2^n_bits · C posiciones (int32) y contadores, 17 MiB por capa ASRN y por secuencia con los
+  tamaños por omisión (8 tablas, 14 bits, C = 32), unos 120 MiB por secuencia para el modelo de ~50 M del banco (7
+  capas ASRN).
+- **Comprobado en CPU (PyTorch 2.14.1).** Escritura O(1) = escritura O(t) = ida sobre el texto entero, diferencia
+  máxima 2.2·10⁻⁷: capa de v89 y estable, anillos que se desbordan, lotes de 1 a 3, inicios de 1, 2 y 40 piezas, con y
+  sin la memoria de lo ajeno (pruebas nuevas `test_escritura_o1_igual_que_o_t`, en las dos baterías, y
+  `test_anillo_y_ngramas_como_su_definicion`). `escribir()` da las mismas secuencias de piezas, y logits a menos de
+  10⁻⁴, que la implementación O(t) anterior en **192 de 192** combinaciones de opciones de muestreo (temperatura, top-k,
+  top-p, memoria de lo ajeno, temperatura que conserva la cita, pena de repetición, prohibición de n-gramas), con la
+  capa de v89 y la estable. La ida y los gradientes del modelo son iguales bit a bit a los del código de la ejecución en
+  la A100 (ver [Procedencia de los resultados](#procedencia-de-los-resultados)).
+
+**Medido en CPU** ([`results/escritura_cpu/`](../results/escritura_cpu/RESUMEN.md), con
+`benchmarks/medir_escritura.py`; 4 hilos, PyTorch 2.14.1; un modelo ASRN de 700 484 parámetros con V = 256, d = 128,
+4 bloques locales y 2 capas ASRN; lote 1, sin muestrear; mediana de 9 tandas de 32 piezas; las dos escrituras
+intercaladas en cada contexto, después de calentar las dos y de un inicio sin medir de cada largo):
+
+| Contexto (piezas) | O(1): ms por pieza | O(t): ms por pieza | O(1): inicio (s) | O(t): inicio (s) |
+|---|---|---|---|---|
+| 512 | 12.45 | 15.80 | 0.10 | 0.06 |
+| 2 048 | 12.47 | 16.73 | 0.26 | 0.20 |
+| 8 192 | 10.68 | 19.02 | 0.77 | 0.70 |
+| 32 768 | 11.26 | 37.12 | 3.60 | 2.73 |
+| 131 072 | 9.49 | 91.67 | 29.04 | 20.44 |
+
+- **Tiempo por pieza.** Contra el contexto (mínimos cuadrados, IC del 95%), la pendiente de la escritura O(1) es
+  −19.21 ns por pieza de contexto (−41.54 a 3.12), que no se distingue de cero; la de la O(t) es 583.31 ns (537.13 a
+  629.49). Con 131 072 piezas la escritura O(1) es 9.7 veces más rápida por pieza (91.67 / 9.49), y 1.27 veces con 512.
+- **Tiempo del inicio.** Lo que agrega la escritura O(1) (llenar los anillos y el estado de Hawkes) se perfiló en unos
+  0.3 s con 32 768 piezas y 1.3 s con 131 072 (anillos ~0.3 s, estado de Hawkes 0.8–1.1 s). Las diferencias de la tabla
+  son mayores porque el tiempo del inicio varía de una corrida a otra en esta máquina compartida de 4 núcleos: la misma
+  pasada del inicio tardó 14.8–23.5 s con 131 072 piezas en cuatro repeticiones.
+- **Todavía sin medir en la A100.** Las cifras de escritura en la A100 de este lanzamiento se midieron con la escritura
+  O(t) (ver [Problemas conocidos y limitaciones](#problemas-conocidos-y-limitaciones)). La sección de escritura del
+  cuaderno (`benchmarks/asrn_colab.ipynb`, sección 6) corre ahora la escritura O(1), con las piezas nuevas pasadas
+  desde la CPU como hace `escribir()`, así que la próxima ejecución en Colab la mide.
 
 ---
 
@@ -377,8 +452,8 @@ las rutas viejas, y [`history/README.md`](../history/README.md) trae la correspo
 | `experimentos/` (programas y cuadernos del banco), `experimentos/fuentes/`, `resultados/banco_a100/`, `resultados/banco_cpu/` | `benchmarks/`, `benchmarks/builders/`, `results/banco_a100/`, `results/banco_cpu/` |
 | `experimentos/experimento_cita_v87.py` | Quitado; el experimento pasó a la capa estable de 1.0 en `benchmarks/experimento_citas.py` |
 | `experimentos/sondas/`, `medir_velocidad_*` | `history/probes/`, `history/experiments/` |
-| `resultados/corrida_*`, `bloques_1`, `velocidad`, `graficas*` | `history/results/` |
-| `docs/*` (whitepaper, RENDIMIENTO, ARQUITECTURA, ESTABILIDAD_Y_BANCO) | `history/docs/` |
+| `resultados/corrida_*`, `bloques_1`, `velocidad` | `history/results/` |
+| `docs/*` (whitepaper, RENDIMIENTO, ESTABILIDAD_Y_BANCO) | `history/docs/` |
 | `archive_v89/`, `entrenar_100m/`, `articulo/` | `history/`, `examples/train_100m/`, `paper/` |
 | `ARCHITECTURE*.md`, `ASRN_Technical_Report*.md`, `RELEASE_NOTES*.md` en la raíz | `docs/ARCHITECTURE*.md`, `docs/TECHNICAL_REPORT*.md`, `docs/RELEASE_NOTES*.md` |
 
@@ -397,6 +472,9 @@ por el núcleo y cargado por el paquete, y al revés). `cargar()` sigue aceptand
 pruebas de 1.0 no cubren la carga de archivos de versiones anteriores.
 
 **Otros cambios.**
+- Escribir paso a paso usa la escritura O(1) (ver [Escritura en O(1)](#escritura-en-o1)): las mismas secuencias de
+  piezas que la escritura O(t) anterior y logits a menos de 10⁻⁴, más los anillos fijos en memoria (17 MiB por capa
+  ASRN y por secuencia con los tamaños por omisión).
 - Al escribir paso a paso, la capa estable guarda el reloj en 64 bits (8 bytes por pieza y capa en vez de 4).
 - Las opciones que se quitaron en la limpieza de octubre de 2026 del ciclo de v89 (`partir_valores`, la convolución
   por canal sin memoria, la capa densa con puerta) no están en 1.0.
@@ -407,19 +485,19 @@ pruebas de 1.0 no cubren la carga de archivos de versiones anteriores.
 
 ## Problemas conocidos y limitaciones
 
-**Escribir es O(t) por pieza, y es lo más lento de los cuatro modelos.**
-- El camino paso a paso compara la pieza nueva con *todas* las llaves anteriores (`_repeticion_paso`) y puntúa toda la
-  memoria antes de quedarse con las 32 más recientes de cada casillero (`_atender`).
-- En CPU (modelo con d = 128), escribir pasa de 3.8 a 14.6 ms por pieza cuando el contexto crece de 512 a 32 768
-  piezas.
-- En la A100 (modelo de ~50 M, lote 1) queda plano en 42.82–43.45 ms por pieza con 1 a 64 mil piezas de contexto
-  (pendiente de 3.0 ns por pieza de contexto, IC del 95% de −25 a 31 ns), probablemente por el costo de lanzar kernels
-  (no se perfiló). Es 2.9 veces el Transformer++ (14.44–15.23 ms), 1.7 veces Mamba-2 (24.47–25.28 ms) y 1.2 veces
-  RWKV-7 (34.00–39.51 ms).
-- La memoria crece con el contexto: pico de 3.82 GB con 65 536 piezas, contra 2.53 GB del Transformer++, 1.26 GB de
-  Mamba-2 y 3.69 GB de RWKV-7. Estas cifras incluyen el paso del prefijo.
-- La escritura en tiempo O(1), con anillos por casillero y tablas hash por grupo de piezas, está en la
-  [hoja de ruta](#hoja-de-ruta--trabajo-futuro-v11).
+**Escritura en la A100: la escritura O(1) todavía no se midió ahí.**
+- En la A100 (modelo de ~50 M, lote 1), escribir fue lo más lento de los cuatro modelos: plano en 42.82–43.45 ms por
+  pieza con 1 a 64 mil piezas de contexto (pendiente de 3.0 ns por pieza de contexto, IC del 95% de −25 a 31 ns), 2.9
+  veces el Transformer++ (14.44–15.23 ms), 1.7 veces Mamba-2 (24.47–25.28 ms) y 1.2 veces RWKV-7 (34.00–39.51 ms).
+  Estas cifras se midieron con la escritura O(t) anterior. El tiempo por pieza ya era plano ahí (lo más probable, por
+  el costo de lanzar kernels; no se perfiló), así que el término O(t) quedaba oculto.
+- Con la escritura O(1) el costo por pieza es constante con el contexto en CPU (ver
+  [Escritura en O(1)](#escritura-en-o1)), pero la cifra de la A100 está pendiente: no se afirma ninguna aceleración de
+  la escritura O(1) en la A100. La sección de escritura del cuaderno corre ahora la escritura O(1), así que la próxima
+  ejecución en Colab la mide.
+- La memoria por secuencia sigue creciendo con el texto, más los anillos fijos (17 MiB por capa ASRN y por secuencia
+  con los tamaños por omisión). Con la escritura O(t), el pico en la A100 con 65 536 piezas fue de 3.82 GB, contra
+  2.53 GB del Transformer++, 1.26 GB de Mamba-2 y 3.69 GB de RWKV-7. Estas cifras incluyen el paso del prefijo.
 
 **Con textos cortos manda el costo de lanzar kernels.**
 - Una capa sola tiene un piso de ~12 ms hasta 16 mil piezas.
@@ -585,7 +663,8 @@ versiones parten de ahí:
 - **Más semillas para mezclar las tablas por su normalizador logarítmico (`mezcla_lse`)**, para saber si sale antes de
   la meseta de la copia (3 de 3 semillas en el paso 400 en la ejecución anterior; aquí solo 1 de 3, desde el paso 600),
   y un kernel Triton para ella solo si es así.
-- **Escritura en tiempo O(1) por pieza**, con anillos por casillero y tablas hash por grupo de piezas.
+- **Escritura en la A100:** medir ahí la escritura O(1) y recortar los lanzamientos de kernels por pieza al escribir
+  (por ejemplo con CUDA Graphs), que son lo que domina en la GPU.
 - **La primera corrida de 100 M de parámetros** con FineWeb usando `examples/train_100m/`.
 - **Una ablación a gran escala de los mecanismos de regulación** (la puerta y sus señales, el reloj, Hawkes y la racha)
   en corpus con distractores y cambios de tema.
@@ -609,7 +688,11 @@ versiones parten de ahí:
 | La misma CPU, PyTorch 2.11.0 y 2.14.1, 12 hilos (`torch.set_num_threads(12)`), 16 de octubre de 2026 | `test_entrenar_aprende_a_copiar_y_reanuda` | Pasa en las dos. La versión anterior de la prueba (lr 3e-3) falla en 2.11 con pérdida de copia 4.199, la cifra vista en Colab |
 | La misma CPU, un hilo (`OMP_NUM_THREADS=1`), después de la reorganización de 1.0 (nombres de carpetas en inglés, sin las comparaciones con v85/v87), 16 de octubre de 2026 | `python tests/test_nucleo.py`; `python tests/test_estable.py` | PyTorch 2.14.1 (Triton 3.8, NumPy 2.5.3): pasan **55 / 55** y **18 / 18**. PyTorch 2.11.0 (Triton 3.6, NumPy 2.3.5): 53 pasan y 2 se saltan (`torch.compile`, necesita 2.14); pasan **18 / 18** |
 | Un entorno virtual nuevo (Python 3.13, PyTorch 2.14.1), 15 de octubre de 2026 | `pip install .` (sin aislamiento de compilación y sin resolver dependencias) | Instala `asrn 1.0.0` y el comando `asrn-train` |
-| CPU, PyTorch 2.14.1 | Costo exacto (FLOPs, bytes guardados), latencia, escritura, copia a escala chica; sondas del reloj, la fuga, el corrimiento y los gradientes | `results/banco_cpu/`, `history/probes/` |
+| CPU (4 núcleos, Python 3.13, PyTorch 2.14.1, Triton 3.8), 23 de octubre de 2026, con la escritura O(1) | `python tests/test_nucleo.py`; `python tests/test_estable.py` (las baterías actuales: 57 y 19 pruebas, 76 en total) | Pasan **57 / 57** y **19 / 19** |
+| La misma CPU, PyTorch 2.14.1, 23 de octubre de 2026 | Escritura O(1) contra la escritura O(t) y la ida sobre el texto entero (`test_escritura_o1_igual_que_o_t` en las dos baterías, `test_anillo_y_ngramas_como_su_definicion`): capa de v89 y estable, anillos que se desbordan, lotes de 1 a 3, inicios de 1, 2 y 40 piezas, con y sin la memoria de lo ajeno | Iguales: diferencia máxima 2.2·10⁻⁷ |
+| La misma CPU, PyTorch 2.14.1, 23 de octubre de 2026 | `escribir()` contra la implementación O(t) anterior en 192 combinaciones de opciones de muestreo (temperatura, top-k, top-p, memoria de lo ajeno, temperatura que conserva la cita, pena de repetición, prohibición de n-gramas), capa de v89 y estable | Las mismas secuencias de piezas y logits a menos de 10⁻⁴ en **192 / 192** |
+| La misma CPU (4 hilos, PyTorch 2.14.1), 23 de octubre de 2026 | `benchmarks/medir_escritura.py`: ms por pieza nueva y tiempo del inicio según el contexto (de 512 a 131 072 piezas), escritura O(1) contra O(t) | [`results/escritura_cpu/`](../results/escritura_cpu/RESUMEN.md): O(1) 9.49–12.47 ms por pieza, pendiente −19.21 ns por pieza de contexto (IC del 95% de −41.54 a 3.12); O(t) 15.80–91.67 ms, pendiente 583.31 ns (537.13 a 629.49) |
+| CPU, PyTorch 2.14.1 | Costo exacto (FLOPs, bytes guardados), latencia, escritura (con la versión O(t)), copia a escala chica; sondas del reloj, la fuga, el corrimiento y los gradientes | `results/banco_cpu/`, `history/probes/` |
 | NVIDIA A100-SXM4-80GB (Colab; PyTorch 2.14.1+cu130, CUDA 13.0, Python 3.13.15; `mamba_ssm` 2.3.2.post1, `flash-linear-attention` 0.5.2; huella del código `5164e1f32513`), ejecución del 17 de octubre de 2026 con `benchmarks/asrn_colab.ipynb` | `tests/test_nucleo.py`; `tests/test_estable.py` | Pasan **55 / 55** (5.3 min) y **18 / 18** (1.0 min), incluidas la prueba de copia con su nueva tasa de aprendizaje y las tres pruebas del paquete (la API del paquete, su línea de comandos y los alias en inglés) |
 | La misma A100, la misma ejecución | Las 7 comprobaciones de `tests/verificar_gpu.py` | Pasan **7 / 7**, `torch.compile` incluido (logits a 4.8·10⁻⁴, gradientes a 1.2·10⁻⁷): entrenamiento en bf16 de un modelo de 30 M (pérdida 9.806 → 0.203, 46 435 piezas/s); checkpoint por niveles 2 009 / 1 708 / 1 099 MB; FSDP con NCCL en un proceso igual que sin repartir (diferencia 0); GPU = CPU (diferencia máxima 6.1·10⁻⁷, gradiente 4.5·10⁻⁷ relativa); causalidad (1.8·10⁻⁷); escritura paso a paso = texto entero en 80 pasos (2.3·10⁻⁷) |
 | La misma A100, la misma ejecución | Estabilidad en la GPU, capa sola, modelo de ~50 M (sin compilar y compilado), escritura, copia, MQAR, WikiText-103, ablación; experimento de citas | [`results/banco_a100/`](../results/banco_a100/RESUMEN.md), [`results/citas_a100/`](../results/citas_a100/RESUMEN.md) |
@@ -621,4 +704,17 @@ versiones parten de ahí:
 Las pruebas corren desde el repositorio completo: importan `asrn` desde la raíz, y la batería del núcleo usa además
 `benchmarks/rivales_lineales.py`. Para reproducir el banco de la A100, corre `benchmarks/asrn_colab.ipynb` en Colab
 (PyTorch 2.14; también corre todas las pruebas y el experimento de citas). Guarda en Drive y retoma donde quedó. Sus
-secciones tardaron 284 minutos en total en la ejecución del 17 de octubre.
+secciones tardaron 284 minutos en total en la ejecución del 17 de octubre. Un flujo de GitHub Actions
+([`.github/workflows/tests.yml`](../.github/workflows/tests.yml)) corre las dos baterías en CPU con Python 3.11 y 3.13;
+sin Triton, ahí se saltan las pruebas de kernel contra PyTorch. Entornos probados: Python 3.13 con PyTorch 2.11.0 y
+2.14.1 (CPU, A100); integración continua con Python 3.11 y 3.13 (CPU).
+
+### Procedencia de los resultados
+
+`results/banco_a100/` y `results/citas_a100/` salen del código con huella `5164e1f32513`: los primeros 12 dígitos
+hexadecimales del sha256 de `asrn/*.py`, los `*.py` de la raíz y `benchmarks/*.py`, ordenados por nombre y
+concatenados (el cuaderno la muestra). El código de 1.0.0 difiere de ese código solo en la escritura O(1)
+(`asrn/nucleo.py`, `asrn/estable.py`), en que la medición de escritura pasa las piezas nuevas desde la CPU
+(`benchmarks/banco_gpu.py`), en docstrings y en el nuevo `benchmarks/medir_escritura.py`. La ida y los gradientes del
+modelo son iguales bit a bit (comprobado), así que cada cifra de la A100 salvo el tiempo de escritura vale sin cambios
+para 1.0.0.

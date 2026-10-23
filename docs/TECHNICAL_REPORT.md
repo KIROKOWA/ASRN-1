@@ -13,11 +13,13 @@ Code: the `asrn` package in this repository [Calvario, 2026] (Apache License 2.0
 >
 > - **[CPU]**: a 4-core CPU without GPU, PyTorch 2.14.1. Exact operation and memory counts, latency, and small-scale
 >   quality. Triton kernels run in the Triton interpreter there, which checks arithmetic, not speed
->   (`results/banco_cpu/`).
+>   (`results/banco_cpu/`; the timing of the two generation writers is in `results/escritura_cpu/`).
 > - **[A100-Oct17]**: the single execution of `benchmarks/asrn_colab.ipynb` on 17 October 2026 on one NVIDIA
 >   A100-SXM4-80GB in Google Colab (PyTorch 2.14.1, CUDA 13.0, Python 3.13.15, code fingerprint `5164e1f32513`). Every
 >   section, including RWKV-7, comes from it: `results/banco_a100/` for the benchmark and `results/citas_a100/` for the
 >   bounded-quotation experiment. Two rows of the training table are compiled; every other measurement is uncompiled.
+>   That code computes the same forward pass and gradients as release 1.0.0, bit for bit; only its generation writer
+>   was the earlier $O(t)$ one (Section 6.6 and *Reproducibility*).
 > - **[A100-Oct9]** and **[A100-Oct11]**: the two executions of the previous A100 run (notebook `banco_a100.ipynb`,
 >   PyTorch 2.11.0, nothing compiled; `history/results/banco_a100_pt211/`), cited only as a replication. The Oct 11
 >   execution (code fingerprint `176cfe250773`) added RWKV-7 and repeated the stability probes with TF32 disabled; the
@@ -48,21 +50,24 @@ and both highly variable across runs) and reaches WikiText-103 perplexity 67.9 (
 development run (run 5) with another protocol and a reimplemented RWKV-7 found RWKV-7 best, 47.87 vs 57.02; Mamba-2
 74.3, but ahead of ASRN when both use a learning rate of 10⁻³, one seed). The models are far from convergence, the
 corpus rewards copying, and ASRN has exact token matching built in, a bias aligned with copy and MQAR. ASRN is slower on
-short inputs, uses about twice attention's memory and generates slowest (43 ms/token). The design separates two
-responsibilities: bucketed sparse attention decides *where* to copy, and the gate, the proper-time clock and the
-Hawkes/streak signals regulate *whether* to copy and *when to stop*. On copy and MQAR, where every evaluated position
-requires copying, the retrieval core is sufficient on its own and the regulation mechanisms are non-intrusive: with them
-ASRN reaches 99.99% / 99.98% at 4× in the seeds that learned copy and 99.75% on MQAR, removing them one at a time leaves
-the accuracy of the runs that learned within seed variation (lowest learned copy run at 4×: 99.89% among the base and
-the regulation variants; the base itself stayed on the initial copy plateau with one seed, as did the variants without
-the gate and without the clock, so one failed seed cannot be attributed to a removed mechanism; MQAR means 99.29–99.95%
-with 4× the pairs, against 99.75% for the base), and removing the ASRN layer drops both tasks to chance. The active role
-of the gate and of the Hawkes and streak signals is validated in a controlled synthetic bounded-quotation experiment
-with the 1.0 layer (3 seeds, on CPU and replicated on the A100): without explicit supervision the gate learns to brake
-state aliasing, and the longest repetition streak in free generation stays at 10 tokens, as in the real text, against
-21–27 (CPU) and 19–39 (A100) without those signals, without the gate's signals or without a gate; the proper-time clock
-has no measurable effect in that task, which has no topic shifts. Their large-scale ablation on natural corpora is
-planned for v1.1.
+short inputs, uses about twice attention's memory and generated slowest on the A100 (43 ms/token, measured with the
+earlier O(t) writer and most likely launch-bound). Release 1.0.0 generates in O(1) time per new token (a ring of recent
+positions per bucket, a Hawkes state per n-gram): with a ~0.7M-parameter model on CPU, 9.49–12.47 ms per token from 512
+to 131,072 tokens of context, 9.7× faster than the O(t) writer at 131,072; it has not yet been measured on the A100. The
+design separates two responsibilities: bucketed sparse attention decides *where* to copy, and the gate, the proper-time
+clock and the Hawkes/streak signals regulate *whether* to copy and *when to stop*. On copy and MQAR, where every
+evaluated position requires copying, the retrieval core is sufficient on its own and the regulation mechanisms are
+non-intrusive: with them ASRN reaches 99.99% / 99.98% at 4× in the seeds that learned copy and 99.75% on MQAR, removing
+them one at a time leaves the accuracy of the runs that learned within seed variation (lowest learned copy run at 4×:
+99.89% among the base and the regulation variants; the base itself stayed on the initial copy plateau with one seed, as
+did the variants without the gate and without the clock, so one failed seed cannot be attributed to a removed mechanism;
+MQAR means 99.29–99.95% with 4× the pairs, against 99.75% for the base), and removing the ASRN layer drops both tasks to
+chance. The active role of the gate and of the Hawkes and streak signals is validated in a controlled synthetic
+bounded-quotation experiment with the 1.0 layer (3 seeds, on CPU and replicated on the A100): without explicit
+supervision the gate learns to brake state aliasing, and the longest repetition streak in free generation stays at 10
+tokens, as in the real text, against 21–27 (CPU) and 19–39 (A100) without those signals, without the gate's signals or
+without a gate; the proper-time clock has no measurable effect in that task, which has no topic shifts. Their
+large-scale ablation on natural corpora is planned for v1.1.
 
 ## 1. Introduction
 
@@ -123,6 +128,10 @@ This report documents release 1.0 of ASRN: the v89 core (`asrn/nucleo.py`) plus 
    where the gate learns without explicit supervision to brake state aliasing in free generation; the clock has no
    measurable effect in that task. The roadmap of release 1.1 (Section 10) names the experiment that extends each result
    to larger scale.
+5. **Constant-time generation** (Sections 2.11 and 6.6). Writing step by step costs $O(1)$ time per new token: a ring
+   of the $C$ most recent positions per bucket and a Hawkes state per $n$-gram key replace the pass over the whole
+   memory. It gives the same outputs as the earlier $O(t)$ writer (maximum difference $2.2\cdot10^{-7}$), and on CPU its
+   time per token does not grow from 512 to 131,072 tokens of context; its A100 measurement is pending.
 
 To our knowledge, the combination of one learned proper-time clock shared by a sparse exact-retrieval layer and by an
 $n$-gram Hawkes intensity, read by a copy gate through a learned non-monotone response to the repetition streak, has not
@@ -191,6 +200,13 @@ and copied values depend only on the embeddings**; the state enters through the 
 gate; the token ids enter through the exact-match features (suffix, seen flags, Hawkes, streak).
 
 ### 2.2 The layer at a glance
+
+![ASRN model and the inside of an ASRN layer: where to copy, proper-time clock, whether to copy](asrn_architecture.svg)
+
+*Overview of the model (left: local blocks with an ASRN layer after every second one) and of one ASRN layer (right:
+where to copy, the proper-time clock, whether to copy; training cost, $O(1)$ writing and the numerical protections).
+Source: `docs/asrn_architecture.svg`, drawn by `docs/hacer_diagrama.py` (Spanish version: `docs/asrn_arquitectura.svg`).
+Figure 1 below details the data flow inside the layer.*
 
 ```mermaid
 flowchart LR
@@ -362,17 +378,51 @@ recording the step as a CUDA Graph earlier reduced one layer at 1,024 tokens fro
 
 ### 2.11 Generation path
 
-`escribir()` processes a prompt once and then one token at a time. Each ASRN layer caches, per position, $\varphi$,
-bucket ids, values, $K_c$, the four previous token ids, the $n$-gram keys, the clock $B$ and $\log\alpha$; the streak is
-one scalar per layer, and each local block keeps its last $k-1$ normalized inputs. A new token is scored against the
-**whole** cached memory and then restricted, per table, to the $C$ most recent valid bucket mates (the same set the
-parallel path sees when prompt-only copy memory is off); its Hawkes intensities compare its keys with all previous keys. Generation is therefore $O(t)$ per
-token. Two defaults shape generation: *prompt-only copy memory* (`memoria_de_lo_ajeno=True`: candidates are restricted to
+`escribir()` (`asrn.generate`) processes a prompt once and then one token at a time, and in release 1.0.0 each new
+token costs **$O(1)$ time**, however much text there is (`_Escritor` in `asrn/nucleo.py`). Each ASRN layer caches, per
+position, $\varphi$, bucket ids, values, $K_c$, the four previous token ids, the clock $B$ and $\log\alpha$, in buffers
+reserved in advance; each local block keeps its last $k-1$ normalized inputs. Three structures make the step
+independent of $t$:
+
+- **Where to copy: a ring per bucket.** Each table keeps, for each of its $2^b$ buckets, a ring with the $C=32$ most
+  recent positions in that bucket — exactly the keys the earlier writer chose by scoring the whole memory. The new token
+  reads the ring of its bucket in each table and scores only those $T\times C$ candidates (`_atender_cand`; the stable
+  layer keeps the exact mask and the 64-bit clock). With prompt-only copy memory (the default) only prompt positions
+  can be keys, so the rings are filled from the prompt and never change; without it, each new position enters its
+  rings.
+- **Whether to copy: a Hawkes state per $n$-gram key** (`_MemoriaHawkes`). For each key it keeps the clock of its last
+  occurrence, $B_u$, and $A=\lambda_n+\alpha$ at that moment; then $\lambda_n(t)=e^{-\kappa_n(B_t-B_u)}A$, and
+  afterwards $A\leftarrow\lambda_n(t)+\alpha_t$ and $B_u\leftarrow B_t$. This is the sum of Section 4.5 carried as the
+  recurrence that the whole-text associative scan uses. Keys are looked up in Python dictionaries, computed on the CPU
+  from the sampled tokens (no wait for the GPU); the states stay on the device. The streak was already one number per
+  layer.
+- **Sampling helpers.** The quotation-preserving temperature (Section 4.7) and `no_repetir_ngramas` read $n$-gram
+  dictionaries updated with each token (`_Ngramas`) instead of rescanning the text, and the generated text lives in a
+  preallocated buffer.
+
+Memory still grows with the text (each position's cached features: what is copied must be stored), plus the fixed
+rings: $T\cdot2^{b}\cdot C$ positions (int32) and their counters, 17 MiB per ASRN layer per sequence at the default
+sizes ($T=8$, $b=14$, $C=32$), about 120 MiB per sequence for the ~50M benchmark model (7 ASRN layers). The earlier
+$O(t)$ writer scores the new token against the **whole** cached memory, restricts it per table to the $C$ most recent
+valid bucket mates and compares its $n$-gram keys with all previous keys; it stays available as
+`_Escritor(modelo, o1=False)` and is used automatically only if the rings would exceed 2 GiB (very large `n_bits` or
+batch).
+
+**Equivalence** [CPU]. The $O(1)$ writer gives the same logits as the $O(t)$ writer, with and without prompt-only copy
+memory, and both match the whole-text forward pass when prompt-only copy memory is off: maximum difference
+$2.2\cdot10^{-7}$ (v89 and stable layer, rings that overflow, batches of 1–3, prompts of 1, 2 and 40 tokens;
+`test_escritura_o1_igual_que_o_t` in both suites, and `test_anillo_y_ngramas_como_su_definicion` for the rings and the
+$n$-gram dictionaries). `escribir()` gives the same token sequences, and logits within $10^{-4}$, as the previous $O(t)$
+implementation in 192 of 192 combinations of sampling options (temperature, top-$k$, top-$p$, prompt-only copy memory,
+quotation-preserving temperature, repetition penalty, no-repeat $n$-grams), with the v89 and the stable layer.
+
+Two defaults shape generation: *prompt-only copy memory* (`memoria_de_lo_ajeno=True`: candidates are restricted to
 positions whose continuation lies inside the prompt, so the model cannot get trapped copying its own output), and a
 *quotation-preserving temperature* (Section 4.7). With prompt-only copy memory disabled
-(`memoria_de_lo_ajeno=False`), step-by-step generation matches full-sequence processing (on the A100, TF32 off, a small
-test model: 100% of 80 steps equal, maximum difference $2.3\cdot10^{-7}$ [A100-Oct17, GPU check 7]). With the default,
-the candidate set is deliberately smaller than the parallel path's.
+(`memoria_de_lo_ajeno=False`), step-by-step generation matches full-sequence processing, also on the GPU (on the A100,
+with the $O(t)$ writer of that run, TF32 off, a small test model: 100% of 80 steps equal, maximum difference
+$2.3\cdot10^{-7}$ [A100-Oct17, GPU check 7]). With the default, the candidate set is deliberately smaller than the
+parallel path's.
 
 ## 3. The system clock
 
@@ -710,8 +760,10 @@ independent of $N$ except for the sort. With a comparison sort the total time wo
 counted FLOPs per token are flat (Section 6.2), but `FlopCounterMode` does not count the sort, whose cost shows up only in
 timings: the model's training throughput on the A100 is nearly flat (−5.3% from 1k to 32k tokens, Section 6.5), while
 the CPU latency grows slightly faster than linearly (exponent 1.14–1.22), attributed to sorting and cache effects. Saved
-memory for the backward pass is $O(N)$. The comparison below is per sequence-mixing layer, without the dense layer that
-accompanies it ($N_s$: Mamba-2 state size, 64 on CPU and 128 on the A100; $D_h$: RWKV-7 head width, 64):
+memory for the backward pass is $O(N)$. In generation (Section 2.11) the time per new token is $O(1)$ in the context:
+the token scores $T\cdot C$ candidates read from the rings and updates one Hawkes state per $n$-gram order; memory is
+$O(t)$ for the cache plus the fixed rings. The comparison below is per sequence-mixing layer, without the dense layer
+that accompanies it ($N_s$: Mamba-2 state size, 64 on CPU and 128 on the A100; $D_h$: RWKV-7 head width, 64):
 
 | | Transformer (FlashAttention) | Mamba-2 (SSD) | RWKV-7 | ASRN |
 |---|---|---|---|---|
@@ -719,8 +771,8 @@ accompanies it ($N_s$: Mamba-2 state size, 64 on CPU and 128 on the A100; $D_h$:
 | Grows with $N$ | **yes (linearly)** | no | no | no (radix sort: fixed passes) |
 | Limit on GPU | arithmetic (tensor cores) | arithmetic and memory | arithmetic and memory | **memory** (~10 FLOP/byte, estimated) |
 | Activation memory | $O(Nd)$ | $O(Nd)$ + per-chunk states | $O(Nd)$ + per-chunk states | $O(N(d+P+T))$ |
-| Generation time per token | $O(Nd)$ | $O(dN_s)$, constant | $O(dD_h)$, constant | $O(N(P+T))$ in 1.0; $O(TC(P+d))$ with the ring-buffer design (Section 10) |
-| Generation memory | cache $2Nd$ | fixed $2dN_s$ | fixed $dD_h$ | $O(N(d+P))$, boundable to $T\cdot2^{b}\cdot C$ positions |
+| Generation time per token | $O(Nd)$ | $O(dN_s)$, constant | $O(dD_h)$, constant | $O(TC(P+d))$, constant |
+| Generation memory | cache $2Nd$ | fixed $2dN_s$ | fixed $dD_h$ | $O(N(d+P))$ + rings, $T\cdot2^{b}\cdot C$ positions |
 | Exact recall from far back | yes, if positions generalize | limited by the state | limited by the state | yes, if the match is among the $C$ most recent in its bucket |
 
 ## 5. Numerical stability and protections
@@ -926,9 +978,14 @@ meaningful comparisons (RWKV-7 runs step by step in Python; the chunked SSD back
 
 ### 6.6 Generation
 
+**On the A100, with the $O(t)$ writer.** The run of 17 October measured the code of that time, whose writer was $O(t)$
+per token (Section 2.11). **The $O(1)$ writer of release 1.0.0 has not been measured on the A100 yet.** The notebook's
+generation section (`benchmarks/asrn_colab.ipynb`, section 6) now runs the $O(1)$ writer, with the new tokens passed
+from the CPU as `escribir()` does, so the next Colab run measures it.
+
 | ms per new token [A100-Oct17] | context 1,024 | 4,096 | 16,384 | 65,536 | prefix 65,536 (s) | memory at 65,536 (GB) |
 |---|---|---|---|---|---|---|
-| ASRN | 42.8 | 42.8 | 43.4 | 43.1 | 0.140 | 3.82 |
+| ASRN ($O(t)$ writer) | 42.8 | 42.8 | 43.4 | 43.1 | 0.140 | 3.82 |
 | Transformer++ | 14.6 | 14.4 | 14.7 | 15.2 | 0.387 | 2.53 |
 | Mamba-2 | 25.3 | 24.9 | 24.7 | 24.5 | 0.139 | 1.26 |
 | RWKV-7 | 34.3 | 38.2 | 34.0 | 39.5 | (130.9)\* | 3.69 |
@@ -938,20 +995,43 @@ logits of the last position only, as for the other models (in the previous run i
 prefix positions, 4.3 GB, so its prefix time and memory were not comparable). \* 110.9–130.9 s at every prefix length:
 mostly compilation or autotuning of fla kernels for each new shape.
 
-- **ASRN generates slowest**: 2.9× the Transformer++, 1.7× Mamba-2 and 1.2× RWKV-7 (means over the four contexts:
-  43.05, 14.75, 24.84 and 36.51 ms), consistent with the number of small operations per token (8 tables, 4 Hawkes
-  orders, streak, gate).
+- **ASRN generated slowest** with the $O(t)$ writer: 2.9× the Transformer++, 1.7× Mamba-2 and 1.2× RWKV-7 (means over
+  the four contexts: 43.05, 14.75, 24.84 and 36.51 ms), consistent with the number of small operations per token (8
+  tables, 4 Hawkes orders, streak, gate).
 - With the corrected wrapper, the Transformer++ prefix pass at 65,536 tokens takes 0.387 s and 2.53 GB, against 0.140 s
   and 3.82 GB for ASRN and 0.139 s and 1.26 GB for Mamba-2.
 - The curves are nearly flat with batch 1, including the Transformer++, which reads its whole cache (14.4–15.2 ms;
   fitted slope 11 ns per context token, 95% CI 3–19 ns); RWKV-7 fluctuates between 34.0 and 39.5 ms without a trend.
-  What is measured is most likely kernel launches, not context (not profiled). ASRN's $O(t)$ term is hidden underneath:
-  the fitted slope is indistinguishable from zero (3.0 ns per context token; 95% CI −25 to 31 ns). **On CPU it is
-  visible**: 3.83, 5.09, 8.93 and 14.55 ms per token with 512, 2,048, 8,192 and 32,768 tokens of context ($d=128$)
-  [CPU]; the marginal cost per context token falls from 0.81 to 0.63 to 0.23 µs between consecutive points, so the curve
-  is not yet linear in this range. That the algorithm is $O(t)$ follows from the code, not from this fit.
+  What is measured is most likely kernel launches, not context (not profiled). The $O(t)$ term of that writer is hidden
+  underneath: the fitted slope is indistinguishable from zero (3.0 ns per context token; 95% CI −25 to 31 ns). The
+  $O(1)$ writer removes that term but not the launches, so no A100 speed-up is claimed for it until it is measured.
 - ASRN's peak memory at 64k tokens of context is 3× Mamba-2's, but it includes the prefix pass (Mamba-2's also grows,
-  from 0.11 to 1.26 GB, although its state is fixed); the persistent cache was not measured separately.
+  from 0.11 to 1.26 GB, although its state is fixed); the persistent cache was not measured separately. The $O(1)$
+  writer adds its fixed rings, about 120 MiB per sequence for this model (Section 2.11).
+
+**On CPU, both writers** [CPU] (`benchmarks/medir_escritura.py`, `results/escritura_cpu/`). ASRN model of 700,484
+parameters ($V=256$, $d=128$, 4 local blocks, 2 ASRN layers), batch 1, no sampling; median of 9 batches of 32 tokens;
+the two writers interleaved at each context, after warming up both and after one unmeasured prompt of each length.
+
+| Context | $O(1)$ writer, ms/token | $O(t)$ writer, ms/token | $O(1)$ prompt pass (s) | $O(t)$ prompt pass (s) |
+|---|---|---|---|---|
+| 512 | 12.45 | 15.80 | 0.10 | 0.06 |
+| 2,048 | 12.47 | 16.73 | 0.26 | 0.20 |
+| 8,192 | 10.68 | 19.02 | 0.77 | 0.70 |
+| 32,768 | 11.26 | 37.12 | 3.60 | 2.73 |
+| 131,072 | 9.49 | 91.67 | 29.04 | 20.44 |
+
+- **The $O(1)$ writer's time per token does not grow with the context.** Least-squares slope of ms per token against
+  the context, with 95% CI: −19.21 ns per context token (−41.54 to 3.12), indistinguishable from zero, against
+  583.31 ns (537.13 to 629.49) for the $O(t)$ writer. At 131,072 tokens the $O(1)$ writer is 9.7× faster per token
+  (91.67 / 9.49 ms); at 512, 1.27×.
+- **Prompt pass.** The $O(1)$ writer also fills the rings and the Hawkes state while reading the prompt; profiled, that
+  bookkeeping took about 0.3 s at 32,768 tokens and 1.3 s at 131,072 (rings ~0.3 s, Hawkes state 0.8–1.1 s). The
+  differences in the table are larger because the prompt time varies from run to run on this shared 4-core machine:
+  the same prompt pass took 14.8–23.5 s at 131,072 tokens in four repetitions.
+- The CPU generation figures of `results/banco_cpu/` (3.83 → 14.55 ms per token from 512 to 32,768 tokens of context)
+  were measured with the $O(t)$ writer in an earlier session, by `benchmarks/banco_asrn.py` (one pass per context, not
+  interleaved); they are not comparable with the measurement above.
 
 ### 6.7 Quality
 
@@ -1063,18 +1143,24 @@ non-parametric test can go below two-sided $p=0.10$ (the t-tests above assume no
 
 ### 6.8 Tests
 
-`tests/test_nucleo.py` holds 55 tests of the core, `tests/test_estable.py` 18 tests of the stable layer and the package
-API (15 at the time of the stability review, plus the package API, command-line and English-alias tests), and
-`tests/verificar_gpu.py` 7 GPU checks. For release 1.0.0 both suites pass in full on CPU with PyTorch 2.14.1: 55 / 55
-and 18 / 18. With PyTorch 2.11.0 the core suite gives 53 passed and 2 skipped (the `torch.compile` tests, which need
-2.14) and the stable suite 18 / 18.
+In release 1.0.0, `tests/test_nucleo.py` holds 57 tests of the core and `tests/test_estable.py` 19 tests of the stable
+layer and the package API (15 at the time of the stability review, plus the package API, command-line and
+English-alias tests and the writer test), 76 in total, and `tests/verificar_gpu.py` 7 GPU checks. The tests added with
+the $O(1)$ writer are `test_escritura_o1_igual_que_o_t` (in both suites: $O(1)$ writer = $O(t)$ writer = whole-text
+forward, Section 2.11) and `test_anillo_y_ngramas_como_su_definicion` (core). The GitHub Actions workflow
+(`.github/workflows/tests.yml`) runs both suites on CPU with Python 3.11 and 3.13; without Triton the kernel-vs-PyTorch
+tests are skipped. Tested environments: Python 3.13 with PyTorch 2.11.0 and 2.14.1 (CPU, A100). Before the $O(1)$
+writer, the suites (55 and 18 tests, as in the A100 run) passed in full on CPU with PyTorch 2.14.1 (55 / 55 and
+18 / 18); with PyTorch 2.11.0 the core suite gave 53 passed and 2 skipped (the `torch.compile` tests, which need 2.14)
+and the stable suite 18 / 18.
 
-On the A100 [A100-Oct17] everything passes: the core suite 55 / 55 (5.3 min), the stable suite 18 / 18 (1.0 min) and
-all 7 GPU checks, **including `torch.compile`** (compiled vs eager: logits within $4.8\cdot10^{-4}$, gradients within
-$1.2\cdot10^{-7}$). The other six: bf16 training of a 30M model (loss 9.806 → 0.203 at 46,435 tokens/s), tiered
-checkpointing (2,009 / 1,708 / 1,099 MB without, with ASRN-only and with full checkpointing), FSDP with NCCL in one
-process (difference 0), GPU = CPU to $6.1\cdot10^{-7}$ (gradient relative difference $4.5\cdot10^{-7}$), causality
-($1.8\cdot10^{-7}$) and generation = full sequence ($2.3\cdot10^{-7}$ over 80 steps).
+On the A100 [A100-Oct17] the suites of that time passed in full: the core suite 55 / 55 (5.3 min), the stable suite
+18 / 18 (1.0 min) and all 7 GPU checks, **including `torch.compile`** (compiled vs eager: logits within
+$4.8\cdot10^{-4}$, gradients within $1.2\cdot10^{-7}$). The other six: bf16 training of a 30M model (loss 9.806 → 0.203
+at 46,435 tokens/s), tiered checkpointing (2,009 / 1,708 / 1,099 MB without, with ASRN-only and with full
+checkpointing), FSDP with NCCL in one process (difference 0), GPU = CPU to $6.1\cdot10^{-7}$ (gradient relative
+difference $4.5\cdot10^{-7}$), causality ($1.8\cdot10^{-7}$) and generation = full sequence ($2.3\cdot10^{-7}$ over 80
+steps, with the $O(t)$ writer of that code).
 
 In the previous run [A100-Oct9] the core suite of that time (62 tests, which also compared v89 with v85 and v87; those
 comparisons are no longer part of the suite) gave 59 passed, 2 skipped and 1 failed:
@@ -1103,7 +1189,7 @@ on speed, memory, WikiText-103 and ASRN's MQAR recall are the same; the main dif
 |---|---|---|
 | One stable layer / attention at 262,144 tokens (ms) | 66.2 / 1,488.9 | 68.7 / 1,486.0 |
 | ~50M ASRN training, uncompiled, 1k–32k (tokens/s); ASRN / Transformer++ at 32k | 170–173k; 2.17 | 163–172k; 2.08 |
-| ASRN generation, mean over the four contexts (ms/token) | 40.66 | 43.05 |
+| ASRN generation ($O(t)$ writer), mean over the four contexts (ms/token) | 40.66 | 43.05 |
 | ASRN copy: seeds that left the plateau (4× of the learned seeds) | 3 of 3 (99.67–99.99%) | 2 of 3 (99.98–99.99%) |
 | ASRN MQAR at 2,048 (256 pairs) | 98.51 ± 1.78 ($10^{-3}$) | 99.75 ± 0.43 ($3\cdot10^{-3}$) |
 | Mamba-2 MQAR at 2,048 / RWKV-7 MQAR at 512 | 54.39 ± 5.89 / 99.90 ± 0.17 | 26.09 ± 25.55 / 65.43 ± 31.76 |
@@ -1378,8 +1464,9 @@ Only decisions backed by a measurement are listed; each was made against a measu
   step failed in that run and was not measured). With both models compiled the Transformer++ is still 1.25× faster at
   1,024 tokens [A100-Oct17] (1.27× in a development measurement [A100-dev]). The development analysis attributed the
   remaining short-input gap to work per token, not to scheduling.
-- **Generation.** Slowest of the four models on the A100 and $O(t)$ per token in release 1.0. The $O(1)$-time design
-  with per-bucket ring buffers and $n$-gram hash maps is described in Section 10.
+- **Generation.** Slowest of the four models on the A100 (43 ms/token, measured with the $O(t)$ writer; most likely
+  launch-bound, not profiled). Release 1.0.0 writes in $O(1)$ time per token (Section 2.11), and on CPU its time per
+  token is constant in the context (Section 6.6); its A100 figure is pending, and the per-token kernel launches remain.
 - **Memory.** About 2× attention per layer.
 
 The kernel proposals that address these limits, estimated from the code, are collected in Section 10.
@@ -1408,9 +1495,11 @@ The kernel proposals that address these limits, estimated from the code, are col
   generalization of the learned light-variant runs ranges from 39.5% to 97.4% (4.9% for one `sin_sufijo` run); and at a
   learning rate of 3e-3 the core copy test left the plateau or not depending on the order of floating-point sums, which
   made it fail on the Colab machine (now trained at 6e-3; Section 6.8).
-- **Speed.** Slower than attention and Mamba-2 for single layers below ~18–20k tokens; generation is the slowest
-  measured (43 ms/token, most likely launch-bound; not profiled) and $O(t)$ per token (the $O(1)$ design is in Section
-  10); memory per layer is about twice attention's.
+- **Speed.** Slower than attention and Mamba-2 for single layers below ~18–20k tokens; memory per layer is about twice
+  attention's. On the A100, generation was the slowest of the four models (43 ms/token, measured with the $O(t)$
+  writer; most likely launch-bound, not profiled). With the $O(1)$ writer of release 1.0.0 the per-token cost is
+  constant in the context on CPU (Section 6.6), but the A100 figure is pending; memory per sequence still grows with the
+  text, plus the fixed rings (Section 2.11).
 - **Regulation mechanisms.** On copy and MQAR, where every evaluated position requires copying, the gate, its signals,
   the clock and the Hawkes/streak signals are non-intrusive but have no occasion to act. The active role of the gate and
   of the Hawkes and streak signals is validated in one controlled synthetic experiment (three seeds, $d=64$, on CPU and
@@ -1446,8 +1535,10 @@ state aliasing: the longest written repetition streak stays at 10 tokens, as in 
 them (19–39 in the A100 replication); removing only the Hawkes and streak signals leaves the validation loss practically
 unchanged, so the brake shows in what the model writes, not in the loss. With release 1.0, a ~50M-parameter model trains
 at 163–172k tokens/s uncompiled and 199–210k compiled by parts on a single A100; the release includes a ready-to-run kit
-to scale beyond 100M parameters (`examples/train_100m/`) and supports FSDP2 sharding. The large-scale ablation of the
-regulation mechanisms and the other next steps are listed in Section 10.
+to scale beyond 100M parameters (`examples/train_100m/`) and supports FSDP2 sharding. It generates in $O(1)$ time per
+new token: with a ~0.7M-parameter model on CPU, 9.49–12.47 ms per token from 512 to 131,072 tokens of context, 9.7×
+faster than the earlier $O(t)$ writer at 131,072; on the A100 the $O(1)$ writer has not been measured yet. The large-scale ablation of the regulation
+mechanisms and the other next steps are listed in Section 10.
 
 The expected results below are **predictions**, each with the experiment that would confirm or refute it.
 
@@ -1462,7 +1553,7 @@ The expected results below are **predictions**, each with the experiment that wo
 | 7 | The clock matters when the text changes topic | A task with topic shifts where stale matches must be forgotten; `sin_reloj` vs base | `sin_reloj` measurably worse | No difference |
 | 8 | The 64-bit clock is needed for contexts of millions of tokens | Evaluate trained models with $\gamma\neq0$ at 1M–16M tokens, v89 vs stable layer | v89 output degrades with length; stable does not | No measurable degradation |
 | 9 | Log-normalizer table mixing speeds up leaving the copy plateau (seen in one A100 run, not in the other) | ≥ 10 seeds on copy, then a fused Triton kernel; copy, MQAR and WikiText | Earlier plateau exit in most seeds, at < 10% extra time with the kernel, no quality loss | No consistent gain, or MQAR still not learned |
-| 10 | Ring-buffer generation makes per-token time independent of context | Implement the design of Section 10; measure ms/token from 1k to 1M on CPU and GPU | Flat CPU curve; GPU gain after launch reduction | Cost still grows with context |
+| 10 | With the $O(1)$ writer, per-token generation time is flat on the GPU too (on CPU it is, Section 6.6), and fewer kernel launches lower it | Run the notebook's generation section on the A100, then with CUDA graphs | Flat A100 curve; fewer ms/token after launch reduction | Cost grows with context on the GPU, or no gain from fewer launches |
 | 11 | The copy-plateau failure rate is a budget effect | Ablation with $3\cdot10^{-3}$, more steps and more seeds | Failure rate falls (with 0 failures in $n$ seeds the bound is ~$3/n$) | Failures persist |
 
 ## 10. Roadmap / Future work (v1.1+)
@@ -1472,19 +1563,16 @@ sequence on a single A100 (−5.3%; 199–210k compiled by parts), while our Tra
 tokens/s (ASRN 2.08× faster at 32k; 2.20× with both compiled). To scale beyond 100M parameters, the release includes
 `examples/train_100m/`, a ready-to-run kit (script and Colab notebook) for a 103.5M-parameter model on FineWeb, and
 FSDP2 sharding (`repartir_fsdp`), covered by a two-process FSDP test on CPU in `tests/test_nucleo.py` and a one-process
-NCCL check on the A100. The items below extend release 1.0; the predictions of Section 9 state what each one is expected
-to show.
+NCCL check on the A100. Generation costs $O(1)$ time per new token (Section 2.11). The items below extend release 1.0;
+the predictions of Section 9 state what each one is expected to show.
 
 - **Log-normalizer table mixing (`mezcla_lse`).** Its faster copy learning in the previous run did not replicate (1 of
   3 seeds learned copy in this run), it does not learn MQAR with the corrected implementation, and it costs +62% per run
   in PyTorch (Section 7.1). A fused Triton kernel is worth writing only if more seeds show a consistent gain
   (prediction 9).
-- **$O(1)$-time generation.** Per table, a ring buffer per bucket with its last $C$ positions
-  ($T\times2^{14}\times C$ int32 = 16 MB per layer), and per $n$-gram a hash map key → ($\lambda$, $B$, $\alpha$ of the
-  last occurrence), updated as
-  $\lambda_{\mathrm{new}}=e^{-\kappa(B_t-B_{\mathrm{last}})}(\lambda_{\mathrm{last}}+\alpha_{\mathrm{last}})$. Memory would
-  remain $O(t)$, boundable to $T\cdot2^{14}\cdot C\approx4.2$M positions. On the GPU, launch overhead must be reduced
-  first (prediction 10).
+- **Generation on the GPU.** Measure the $O(1)$ writer on the A100 (the notebook's generation section already runs
+  it) and cut the per-token kernel launches of generation (e.g. CUDA graphs), which most likely dominate on the GPU
+  (prediction 10).
 - **First 100M-parameter run on FineWeb** with `examples/train_100m/` (103.5M parameters, ~2B tokens [Penedo et al.,
   2024]), including the length sweep of prediction 3.
 - **Large-scale ablation of the regulation mechanisms** (gate and its signals, clock, Hawkes and streak) on corpora with
@@ -1507,17 +1595,26 @@ to show.
 `torch.compile` of this model requires PyTorch ≥ 2.14. Benchmarks against the original rivals use the extra `[bench]`
 (`flash-linear-attention`, `datasets`, `tiktoken`, `einops`, `matplotlib`) and `mamba_ssm`, installed separately. Measured
 environments: CPU with 4 threads and PyTorch 2.14.1; A100-SXM4-80GB with PyTorch 2.14.1+cu130, CUDA 13.0, Python
-3.13.15, `mamba_ssm` 2.3.2.post1 (PyTorch's conv1d, no `causal-conv1d`), fla 0.5.2, code fingerprint sha256
-`5164e1f32513` (the repository's code as of commit f88d2e2). The previous A100 run (PyTorch 2.11.0+cu130; the Oct 11
-execution with fingerprint `176cfe250773`, the Oct 9 execution from a ZIP without fingerprint) is kept in
-`history/results/banco_a100_pt211/`.
+3.13.15, `mamba_ssm` 2.3.2.post1 (PyTorch's conv1d, no `causal-conv1d`), fla 0.5.2, code fingerprint `5164e1f32513`.
+Continuous integration (`.github/workflows/tests.yml`) runs both test suites on CPU with Python 3.11 and 3.13. The
+previous A100 run (PyTorch 2.11.0+cu130; the Oct 11 execution with fingerprint `176cfe250773`, the Oct 9 execution from
+a ZIP without fingerprint) is kept in `history/results/banco_a100_pt211/`.
+
+**Provenance of the A100 results.** `results/banco_a100/` and `results/citas_a100/` come from code fingerprint
+`5164e1f32513`: the first 12 hex digits of the sha256 of `asrn/*.py`, the root `*.py` and `benchmarks/*.py`
+concatenated in sorted order (the notebook prints it). The 1.0.0 code differs from that code only in the $O(1)$ writer
+(`asrn/nucleo.py`, `asrn/estable.py`), the generation benchmark passing the new tokens from the CPU
+(`benchmarks/banco_gpu.py`), docstrings, and the new `benchmarks/medir_escritura.py`. The forward pass and the
+gradients are bit-identical (verified), so every A100 number except the generation timing, which measured the earlier
+$O(t)$ writer (Section 6.6), applies unchanged to 1.0.0.
 
 ```bash
 pip install .
-python tests/test_nucleo.py                  # 55 tests of the core (CPU; kernels in the Triton interpreter)
-python tests/test_estable.py                 # 18 tests of the stable layer and the package API
+python tests/test_nucleo.py                  # 57 tests of the core (CPU; kernels in the Triton interpreter)
+python tests/test_estable.py                 # 19 tests of the stable layer and the package API
 python tests/verificar_gpu.py                # 7 GPU checks (on a GPU)
-python benchmarks/banco_asrn.py costo latencia escritura          # exact cost, CPU latency, CPU generation
+python benchmarks/banco_asrn.py costo latencia escritura          # exact cost, CPU latency, CPU generation (O(1))
+python benchmarks/medir_escritura.py         # O(1) vs O(t) writer, ms per token vs context: results/escritura_cpu/
 TRITON_INTERPRET=1 python benchmarks/banco_asrn.py costo_kernel   # saved bytes with the Triton kernel
 python benchmarks/banco_asrn.py calidad ablacion --tareas copia,mqar
 python benchmarks/banco_asrn.py resumir      # tables in results/banco_cpu/RESUMEN.md
@@ -1528,15 +1625,19 @@ python benchmarks/experimento_citas.py --resumir                  # results/cita
 
 The A100 benchmark is `benchmarks/asrn_colab.ipynb` (Colab, PyTorch 2.14; it also runs every test and the bounded-quotation
 experiment, saves each section to Drive and resumes after a disconnection). The run of 17 October 2026 (started 02:12
-UTC) produced `results/banco_a100/` and `results/citas_a100/` in one execution, with 284 minutes of sections. The
-previous run came from the notebook of that time, `banco_a100.ipynb`, with PyTorch 2.11.
+UTC) produced `results/banco_a100/` and `results/citas_a100/` in one execution, with 284 minutes of sections. Its
+generation section (section 6) now runs the $O(1)$ writer. The previous run came from the notebook of that time,
+`banco_a100.ipynb`, with PyTorch 2.11.
 
 | Source | Content |
 |---|---|
 | `asrn/nucleo.py`, `asrn/estable.py`, `asrn/__init__.py` | Core layer, kernels, model, training, generation; stable layer and protections; public API |
 | `results/banco_a100/resultados.json`, `RESUMEN.md`, `*.png` | All A100 numbers of the Oct 17 run, per run and per seed, with its environment |
 | `results/citas/`, `results/citas_a100/` | Bounded-quotation experiment on CPU and on the A100 (per seed and summary) |
-| `results/banco_cpu/resultados.json`, `RESUMEN.md` | Exact cost, CPU latency, CPU generation, CPU copy |
+| `results/banco_cpu/` | Exact cost, CPU latency, CPU generation ($O(t)$ writer, earlier session), CPU copy |
+| `results/escritura_cpu/` | CPU ms per new token and prompt pass, $O(1)$ vs $O(t)$ writer, 512–131,072 tokens |
+| `benchmarks/medir_escritura.py` | The writer measurement (both writers interleaved at each context; slope, 95% CI) |
+| `docs/asrn_architecture.svg` | Architecture diagram of Section 2.2 (drawn by `docs/hacer_diagrama.py`) |
 | `history/docs/ESTABILIDAD_Y_BANCO.md` | Stability review and benchmark analysis (Spanish; paths refer to the pre-1.0 layout) |
 | `history/docs/ASRN_v89_Whitepaper.md`, `RENDIMIENTO.md` | v86–v89 history, synthetic quotation experiment, speed engineering |
 | `history/results/` | Development runs 1–5, local-block variants, compiled speed; the previous A100 run (`banco_a100_pt211/`) |

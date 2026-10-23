@@ -12,13 +12,23 @@ cited below as “report §n”),
 [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md) (the A100 run of 17 October 2026, PyTorch 2.14.1),
 [`results/citas/RESUMEN.md`](../results/citas/RESUMEN.md),
 [`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
-[`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md), the previous A100 run in
+[`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md),
+[`results/escritura_cpu/RESUMEN.md`](../results/escritura_cpu/RESUMEN.md) (time per generated token on CPU, O(1) and
+O(t) writers), the previous A100 run in
 [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) (cited only as a replication) or
 the development reports in [`history/docs/`](../history/docs/), and is cited where it appears.
 
 > Code identifiers are in Spanish (the author's language). Each one is glossed the first time it appears:
 > *pieza* = token, *casillero* = bucket, *reloj* = clock, *racha* = repetition streak, *vistos* = seen flags,
 > *puerta* = gate, *escribir* = generate.
+
+<p align="center"><img src="asrn_architecture.svg" width="100%"
+alt="ASRN 1.0 architecture. Left: the language model, causal local blocks with an ASRN layer after every second
+block, a final LayerNorm and a tied output head. Right: inside an ASRN layer. Where to copy: learned sign hashes put
+each position in a bucket of each of 8 tables, and each token scores its 32 most recent bucket mates and copies the
+token that followed each match. A learned proper-time clock sets the time decay. Whether to copy: seen flags of 1- to
+4-token n-grams, Hawkes intensities and a repetition streak feed a gate. Below: training cost, O(1) writing per new
+token and the numerical protections of the stable layer."></p>
 
 ---
 
@@ -38,6 +48,9 @@ copy the token that came next**, without comparing every token with every earlie
     intensity and a repetition streak, computed with a Triton **associative scan**) feeds a **gate** that scales the
     copied vector.
 - **The layer computes** $h'_t = h_t + g_t\cdot W_o\,c_t$, where $c_t$ is the copied vector and $g_t\in(0,1)$ the gate.
+- **Writing** (generating step by step, `escribir()`) costs **O(1) per new token** in 1.0, whatever the length of the
+  text: each table keeps, per bucket, a ring with its C = 32 most recent positions, the Hawkes intensity is carried per
+  n-gram key and the streak is one number (§3.4). Its memory still grows with the text.
 - **What 1.0 changes.** `import asrn` builds models whose ASRN layers are `CapaASRNEstable` (the *stable* layer) with
   protection group A switched on: exact causal mask, 64-bit clock, and bounds on β, log α and the gate's `mejor`
   signal. It
@@ -78,19 +91,29 @@ asrn/                         the production package (pip install .)
 └── nucleo.py                 the core (formerly asrn_v89.py): CapaASRN and its Triton kernels (incl. ESTABLE mode),
                               escaneo, BloqueLocal, ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir,
                               guardar/cargar, FSDP, compilar_partes, PasoGrafado, CLI (_principal)
-tests/                        test_nucleo.py (55 tests of the core), test_estable.py (18 tests of the stable layer and
+tests/                        test_nucleo.py (57 tests of the core), test_estable.py (19 tests of the stable layer and
                               the package API), verificar_gpu.py (7 GPU checks)
 benchmarks/                   the 1.0 benchmark: asrn_colab.ipynb (the Colab notebook: tests, A100 benchmark and
                               quotation experiment, PyTorch 2.14), banco_asrn.py, banco_gpu.py, banco_modelos.py,
                               modelos_oficiales.py (rivals), rivales_lineales.py, builders/ (generate the notebooks);
-                              experimento_citas.py (bounded-quotation experiment with the stable layer, CPU or GPU)
+                              experimento_citas.py (bounded-quotation experiment with the stable layer, CPU or GPU);
+                              medir_escritura.py (time per new token against the context, O(1) and O(t) writers)
 results/                      banco_a100/ (A100 run of 17 Oct 2026, PyTorch 2.14.1), banco_cpu/ (exact cost, CPU),
-                              citas/ (bounded-quotation experiment, CPU), citas_a100/ (the same on the A100)
+                              citas/ (bounded-quotation experiment, CPU), citas_a100/ (the same on the A100),
+                              escritura_cpu/ (O(1) against O(t) writing, CPU)
 examples/train_100m/          ready-to-run Colab kit to train a 103.5 M-parameter model on FineWeb (uses import asrn)
-docs/                         this document, TECHNICAL_REPORT.md, RELEASE_NOTES.md (each also in Spanish, *_es.md)
+docs/                         this document, TECHNICAL_REPORT.md, RELEASE_NOTES.md (each also in Spanish, *_es.md);
+                              asrn_architecture.svg and asrn_arquitectura.svg (the diagram above, in English and
+                              Spanish), drawn by hacer_diagrama.py
 paper/                        LaTeX paper drafts (en, es), figures, bibliography, Zenodo metadata
-history/                      development history of v85-v89 and the previous A100 run (results/banco_a100_pt211/),
-                              reference only, not part of the release (see history/README.md)
+history/                      development history of v85-v89 and the previous A100 run (results/banco_a100_pt211/):
+                              not part of the package; kept because the documents cite it as evidence
+                              (see history/README.md)
+.github/                      CI workflow (workflows/tests.yml: both test suites on CPU, Python 3.11 and 3.13) and
+                              issue templates
+CHANGELOG.md                  the changes of each version
+CITATION.cff                  how to cite ASRN (citation metadata)
+SECURITY.md                   how to report a security problem; safe loading of checkpoints
 ```
 
 **Layering.** `asrn/__init__.py` → `asrn/estable.py` → `asrn/nucleo.py`. The core never imports the stable module;
@@ -109,8 +132,9 @@ rows of the ~50 M training table (ASRN with `compilar_partes`, Transformer++ wit
 
 ## 3. Diagrams
 
-All diagrams are Mermaid and render on GitHub. Shapes use B = batch (not to be confused with the clock B_t), L =
-sequence length, d = width, V = vocabulary, T = 8 tables.
+The diagrams in this section are Mermaid and render on GitHub (the overview at the top is an SVG drawn by
+[`hacer_diagrama.py`](hacer_diagrama.py)). Shapes use B = batch (not to be confused with the clock B_t), L = sequence
+length, d = width, V = vocabulary, T = 8 tables.
 
 ### 3.1 Model-level data flow
 
@@ -242,14 +266,14 @@ Where things sit:
 - **The clock** is computed once per layer from the normalized state and is read in three places: the time term of
   every score (inside the kernel), the Hawkes decay, and the streak decay (through β). Each ASRN layer has its own
   clock parameters (`w_reloj`, `b_reloj`, `gamma`, `log_kappa`, `log_kappa_racha`).
-- **The bucket-attention kernel** (`_casilleros_ida` forward, `_casilleros_vuelta` backward, both in
-  `asrn/nucleo.py`) runs one program per (table row, block of C queries). It loads φ, Qc/Kc, the previous signatures,
-  the clock (hi and lo), log α and the values straight from text order through the sort permutation, builds the C × 2C scores in
-  SRAM, and writes each query's output to its text position; the outputs of the 8 tables are then summed. The backward
-  recomputes the scores (no score tensor is stored) and writes every key gradient into its own slot (each key appears
-  in two windows), summed afterwards: no atomics. The `ESTABLE` constexpr switches on the hi/lo time term and the exact
-  mask; without it the compiled kernel is the v89 one. On CPU, or without Triton, `CapaASRNEstable._acumular` (batched
-  matmuls over the same windows) computes the same thing.
+- **The bucket-attention kernel** (`_casilleros_ida` forward, `_casilleros_vuelta` backward, both in `asrn/nucleo.py`)
+  runs one program per (table row, block of C queries). It loads φ, Qc/Kc, the previous signatures, the clock (hi and
+  lo), log α and the values straight from text order through the sort permutation, builds the C × 2C scores in SRAM, and
+  writes each query's output to its text position; the outputs of the 8 tables are then summed. The backward recomputes
+  the scores (no score tensor is stored) and writes every key gradient into its own slot (each key appears in two
+  windows), summed afterwards: no atomics. The `ESTABLE` constexpr switches on the hi/lo time term and the exact mask;
+  without it the compiled kernel is the v89 one. On CPU, or without Triton, `CapaASRNEstable._acumular` (batched matmuls
+  over the same windows) computes the same thing.
 - **The scan kernel** (`_escaneo_kernel`) runs one row per program in blocks of up to 1,024 elements with
   `tl.associative_scan` and a carry between blocks; its backward is the same scan right to left. The PyTorch fallback
   (`_escaneo_ida`) is an even–odd tree: O(N) work, O(log N) depth.
@@ -279,7 +303,7 @@ flowchart TD
     LALFA --> TREL
     CUM --> HWK["Hawkes: ΔB between consecutive occurrences<br/>in fp64, clamped at 0, then fp32<br/>a = v · exp(−κ_n ΔB), in [0, 1]"]
     BETA --> RCH["streak decay exp(−κ_r β_t)"]
-    CUM --> WRT["writing: B_t = B_t−1 + β_t in an fp64 cache<br/>query minus memory taken in fp64, then fp32"]
+    CUM --> WRT["writing: B_t = B_t−1 + β_t in an fp64 cache<br/>query minus candidate, and minus the last occurrence of each n-gram key,<br/>taken in fp64, then fp32"]
 ```
 
 For contrast, the core layer (`Protecciones.ninguna()`) computes u inside the shared 16-bit matmul under autocast
@@ -333,27 +357,78 @@ flowchart TD
 ```
 
 **Writing** (`escribir()` and `_Escritor` in `asrn/nucleo.py`; the stable layer supplies its own `_contexto`,
-`_atender`, `_repeticion_paso` and `_combinar`, so the protections also hold when writing):
+`_atender_cand`, `_atender`, `_repeticion_paso` and `_combinar`, so the protections also hold when writing):
 
 ```mermaid
 flowchart TD
-    P["prompt ids, (B, L0)"] --> INI["_Escritor.inicio: one full forward over the prompt<br/>per ASRN layer, a cache with capacity L0 + n_new, doubled if exceeded:<br/>φ, bucket ids, V, Kc, previous signatures, n-gram keys, B in fp64, log α<br/>plus the streak state, and per local block its last k − 1 normalized states"]
+    P["prompt ids, (B, L0)"] --> INI["_Escritor.inicio: one full forward over the prompt<br/>per ASRN layer, a cache with capacity L0 + n_new, doubled if exceeded:<br/>φ, bucket ids, V, Kc, previous signatures, B in fp64, log α<br/>rings: per table and bucket, its C = 32 most recent positions (_anillo_desde)<br/>Hawkes state per n-gram key (_MemoriaHawkes) and the streak state<br/>per local block, its last k − 1 normalized states"]
     INI --> LG["logits of the last position"]
-    LG --> SMP["sampling: optional repetition penalty and no-repeat n-grams,<br/>temperature, top-k, top-p<br/>conservar_cita keeps the probability of continuing a quotation at its T = 1 value"]
-    SMP --> TOK["new token appended<br/>optional stop token parar_en"]
+    LG --> SMP["sampling: optional repetition penalty and no-repeat n-grams,<br/>temperature, top-k, top-p<br/>conservar_cita keeps the probability of continuing a quotation at its T = 1 value<br/>n-gram dictionaries updated per token (_Ngramas), text in a preallocated buffer"]
+    SMP --> TOK["new token appended, passed from the CPU<br/>optional stop token parar_en"]
     TOK --> STEP["_Escritor.paso: the new position through every block<br/>local block: causal conv over the cached window"]
-    STEP --> ASTEP["ASRN layer, for the new token:<br/>B_t = B_t−1 + β_t, then _atender scores the query against the whole cache,<br/>keeping the C most recent bucket mates per table<br/>_repeticion_paso compares the new n-gram key with all previous keys<br/>streak updated as a one-number state, then the same gate as in training"]
+    STEP --> ASTEP["ASRN layer, for the new token:<br/>B_t = B_t−1 + β_t, then _atender_cand scores the query against<br/>the T × C candidates in the rings of its buckets<br/>_MemoriaHawkes: λ_n(t) = exp(−κ_n (B_t − B_u)) · A, then A ← λ_n(t) + α_t and B_u ← B_t<br/>with the n-gram keys computed on the CPU from the sampled tokens<br/>streak updated as a one-number state, then the same gate as in training"]
     ASTEP --> LG
-    MEM["memoria de lo ajeno, on by default:<br/>a candidate s is allowed only if s + 1 is inside the prompt,<br/>so the model copies from its input, not from its own output"] -.-> ASTEP
-    COST["cost today: O(t) time per token and an O(t) cache<br/>A100, ~50 M model, batch 1: 42.8–43.4 ms per token for 1k–64k context, flat<br/>the slowest of the four models measured"] -.-> ASTEP
+    MEM["memoria de lo ajeno, on by default:<br/>a candidate s is allowed only if s + 1 is inside the prompt,<br/>so the model copies from its input, not from its own output<br/>the rings hold prompt positions only and never change<br/>(when off, _anillo_meter adds each new position)"] -.-> ASTEP
+    COST["cost in 1.0: O(1) time per new token, T × C candidates per ASRN layer<br/>memory grows with the text, plus fixed rings: 17 MiB per ASRN layer and sequence<br/>CPU: 9.49 to 12.47 ms per token from 512 to 131,072 tokens of context<br/>A100: not yet measured with the O(1) writer"] -.-> ASTEP
 ```
 
 Writing step by step gives the same result as processing the whole text (`test_escribir_paso_a_paso_igual_que_entero`,
-`test_escritura_paso_a_paso_igual_que_entero`, GPU check 7). The flat 42.8–43.4 ms per token on the A100 (slope 3.0 ns
-per context token, 95% CI −25 to 31 ns: indistinguishable from zero) is most probably kernel-launch overhead (not
-profiled), which hides the O(t) term; on CPU (d = 128) the cost grows from 3.8 to 14.6 ms per token between 512 and
-32,768 tokens of context (report §2.4, §5.5). O(1)-time generation (a ring of the last C positions per bucket and a
-hash map per n-gram, designed in report §2.4) is on the [release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11).
+`test_escritura_paso_a_paso_igual_que_entero`, GPU check 7). The O(1) writer, the previous O(t) writer and the
+whole-text forward agree to a maximum difference of 2.2·10⁻⁷ (CPU; v89 and stable layer, rings that overflow, batches
+of 1–3, prompts of 1, 2 and 40 tokens, with and without prompt-only copy memory: `test_escritura_o1_igual_que_o_t` in
+both suites, and `test_anillo_y_ngramas_como_su_definicion`). `escribir()` gives the same token sequences, and logits
+within 10⁻⁴, as the previous O(t) implementation in 192 of 192 combinations of sampling options (temperature, top-k,
+top-p, prompt-only copy memory, quotation-preserving temperature, repetition penalty, no-repeat n-grams), v89 and
+stable layer.
+
+**Why each new token costs O(1).**
+
+- *Where to copy:* each table keeps, per bucket, a ring with the C = 32 most recent positions — exactly the keys the
+  previous `_atender` chose among the whole memory. With prompt-only copy memory (the default) only prompt positions
+  can be keys, so the rings are filled from the prompt and never change. The new token scores only its T × C
+  candidates (`_atender_cand`; the stable layer keeps the exact mask and the 64-bit clock).
+- *Hawkes intensity:* carried per n-gram key (`_MemoriaHawkes`): the clock of the key's last occurrence $B_u$ and
+  $A=\lambda+\alpha$ at that moment; then $\lambda_n(t)=e^{-\kappa_n(B_t-B_u)}\,A$ and afterwards
+  $A\leftarrow\lambda_n(t)+\alpha_t$, $B_u\leftarrow B_t$. This is the same sum as the definition, carried as the
+  recurrence the whole-text associative scan uses. Keys are looked up in Python dictionaries with keys computed on the
+  CPU from the sampled tokens (no GPU wait); the states stay on the device. The streak was already one number.
+- *Sampling helpers:* the quotation-preserving temperature and `no_repetir_ngramas` use n-gram dictionaries updated per
+  token (`_Ngramas`) instead of rescanning the text; the generated text lives in a preallocated buffer.
+- The previous O(t) writer (`_atender` and `_repeticion_paso` against the whole cache) stays available as
+  `_Escritor(modelo, o1=False)` and is used automatically only if the rings would exceed 2 GiB (very large `n_bits` or
+  batch).
+
+**Memory.** It still grows with the text (each position's cached features: what is copied must be stored), plus the
+fixed rings: T · 2^n_bits · C positions (int32) and their counters, 17 MiB per ASRN layer per sequence at the default
+sizes (8 tables, 14 bits, C = 32); about 120 MiB per sequence for the ~50 M benchmark model (7 ASRN layers).
+
+**Measured time.** On CPU ([`results/escritura_cpu/`](../results/escritura_cpu/RESUMEN.md), written by
+[`benchmarks/medir_escritura.py`](../benchmarks/medir_escritura.py): a 700,484-parameter model with d = 128 and 2 ASRN
+layers, 4 threads, batch 1, no sampling, median of 9 batches of 32 tokens, the two writers interleaved at each context):
+
+| Context | O(1) ms/token | O(t) ms/token | O(1) prompt (s) | O(t) prompt (s) |
+|---|---|---|---|---|
+| 512 | 12.45 | 15.80 | 0.10 | 0.06 |
+| 2,048 | 12.47 | 16.73 | 0.26 | 0.20 |
+| 8,192 | 10.68 | 19.02 | 0.77 | 0.70 |
+| 32,768 | 11.26 | 37.12 | 3.60 | 2.73 |
+| 131,072 | 9.49 | 91.67 | 29.04 | 20.44 |
+
+The slope of ms per token against the context (least squares, 95% CI) is −19.21 ns per context token (−41.54 to 3.12)
+for the O(1) writer, indistinguishable from zero, and 583.31 ns (537.13 to 629.49) for the O(t) writer: at 131,072
+tokens the O(1) writer is 9.7× faster per token, and 1.27× at 512. Reading the prompt costs the O(1) writer its
+bookkeeping (filling the rings and the Hawkes state), profiled at about 0.3 s at 32,768 tokens and 1.3 s at 131,072
+(rings ~0.3 s, Hawkes state 0.8–1.1 s). The prompt differences in the table are larger because the prompt time varies
+run to run on this shared 4-core machine: the same prompt pass took 14.8–23.5 s at 131,072 tokens in four repetitions.
+
+On the A100 ([`results/banco_a100/`](../results/banco_a100/RESUMEN.md), ~50 M model, batch 1), the 42.8–43.4 ms per
+token for 1k–64k context (slope 3.0 ns per context token, 95% CI −25 to 31 ns: indistinguishable from zero) were
+measured **with the O(t) writer**. The time per token was already flat there, most probably kernel-launch overhead (not
+profiled), which hid the O(t) term. **The O(1) writer has not been measured on the A100 yet**: the notebook's generation
+section (section 6 of [`benchmarks/asrn_colab.ipynb`](../benchmarks/asrn_colab.ipynb)) now runs it, with the new tokens
+passed from the CPU as `escribir()` does, so the next Colab run measures it. Measuring it and cutting the per-token
+kernel launches of generation (e.g. CUDA graphs), which dominate on the GPU, are on the
+[release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11).
 
 ### 3.5 How the modules interact at run time
 
@@ -450,13 +525,13 @@ d = 512 is used where a size is quoted. "Report" = [`ESTABILIDAD_Y_BANCO.md`](..
 | Repetition memory | `asrn/estable.py`, keys in `asrn/nucleo.py` | `_repeticion`, `_claves_vistos`, `_ordenar_claves` | sig (B, L) → seen, Hawkes (B, L, 4), streak (B, L) | fp64 keys, collision ~10⁻¹⁶ per pair; the key sort depends only on tokens but is repeated in every layer |
 | Associative scan | `asrn/nucleo.py` | `escaneo`, `_Escaneo`, `_escaneo_kernel`, `_escaneo_ida` | a, b (…, N) → S (…, N) | S_i = a_i S_{i−1} + b_i with a ∈ [0, 1]: products shrink, stable in fp32 and bf16 |
 | Gate | `asrn/estable.py`, `asrn/nucleo.py` | `_combinar`, `_respuesta_racha` | h, signals → g (B, L, 1) → h' | logit in fp32; streak response on 16 nodes up to 256, constant past the last node |
-| Writing | `asrn/nucleo.py` | `escribir`, `_Escritor` (+ the layer's `_atender`, `_repeticion_paso`) | prompt (B, L0) → ids (B, L0 + n) | O(t) per token; `memoria_de_lo_ajeno` and `conservar_cita` on by default |
+| Writing | `asrn/nucleo.py` | `escribir`, `_Escritor`, `_anillo_desde` / `_anillo_meter` (rings), `_MemoriaHawkes`, `_Ngramas` (+ the layer's `_atender_cand`, `_repeticion_o1`) | prompt (B, L0) → ids (B, L0 + n) | O(1) per new token: T × C candidates per ASRN layer; memory grows with the text, plus 17 MiB of rings per ASRN layer and sequence; `_Escritor(modelo, o1=False)` is the previous O(t) writer (the layer's `_atender`, `_repeticion_paso`), used automatically only if the rings would exceed 2 GiB; `memoria_de_lo_ajeno` and `conservar_cita` on by default |
 | Training | `asrn/nucleo.py` | `entrenar`, `evaluar`, `crear_optimizador`, `tasa_aprendizaje` | — | NaN/inf steps skipped; Ctrl+C saves; exact resume, also between 1 GPU and FSDP |
 | Dynamic clipping | `asrn/estable.py` | `RecorteDinamico` | — | per group: threshold min(cap, μ + zσ) after 50 warm-up steps; tested in one process only, not with FSDP |
 | Scale-out | `asrn/nucleo.py` | `repartir_fsdp`, `materializar`, `inicializar`, `pesos_completos` | — | FSDP2 checked with 2 CPU processes (gloo) and NCCL on 1 GPU; several real GPUs not yet tested |
 | Speed options | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compile needs PyTorch ≥ 2.14 (compiled by parts, the ~50 M model trained 1.21–1.23× faster on the A100); a CUDA Graph took one layer at 1,024 tokens from 11.4 to 1.6 ms in development ([RENDIMIENTO.md](../history/docs/RENDIMIENTO.md) §5d) |
 | Save and load | `asrn/nucleo.py` | `guardar`, `cargar`, `_cargar_pesos`, `_migrar_racha` | — | atomic write; safe load (`weights_only`); v83–v89 files load with the same numbers |
-| Tests | `tests/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 55 + 18 tests and 7 GPU checks |
+| Tests | `tests/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 57 + 19 tests and 7 GPU checks |
 
 **What the ablation shows, component by component.** The two branches of diagram 3.2 are two design
 responsibilities. The *where to copy* branch (learned hash tables, candidate windows, and scores with the exact suffix,
@@ -487,18 +562,19 @@ copy and MQAR) reads accordingly:
   streak (`sin_hawkes_racha`).
 - **Regulation, validated in controlled open-ended generation.** In the controlled synthetic bounded-quotation
   experiment ([`benchmarks/experimento_citas.py`](../benchmarks/experimento_citas.py); d = 64, 2 local blocks and 1 ASRN
-  layer, 6,000 steps, 3 seeds; [results](../results/citas/RESUMEN.md)), the full 1.0 layer was compared with the same layer without the Hawkes
-  and streak signals, with a gate that sees only the hidden state, with no gate, and without the clock. The full layer's
-  gate learned from the language-modelling loss alone, without explicit supervision, to push copying when a quotation
-  starts (+0.6 to +0.8 at a streak of one token) and to close hard past the data's quotation lengths (the streak
-  response f(ℓ) forms a "cliff": −7.7 to −9.2 from ℓ ≈ 12 on). This brakes state aliasing: with default sampling, the
-  longest written repetition streak is 10 tokens with the full layer (real text: 10), against 21 without the Hawkes and
-  streak signals, 27 with a signal-blind gate and 23 with no gate, while removing only the Hawkes and streak signals
-  leaves the validation loss practically unchanged (3.703–3.706 against 3.707–3.708). Without the clock the layer writes
-  like the full one (longest streak 10, same loss): the task has no topic shifts, so the clock's own role is still to be
-  tested. The A100 replication ([results](../results/citas_a100/RESUMEN.md), same variants and seeds) agrees: gate
-  +0.6 to +0.7 at a streak of one token and −7.6 to −8.4 from ℓ ≈ 12 on; longest streak 10 with the full layer and
-  without the clock, against 19, 39 and 21; validation loss 3.703–3.705 against 3.706–3.709 without Hawkes and streak.
+  layer, 6,000 steps, 3 seeds; [results](../results/citas/RESUMEN.md)), the full 1.0 layer was compared with the same
+  layer without the Hawkes and streak signals, with a gate that sees only the hidden state, with no gate, and without
+  the clock. The full layer's gate learned from the language-modelling loss alone, without explicit supervision, to push
+  copying when a quotation starts (+0.6 to +0.8 at a streak of one token) and to close hard past the data's quotation
+  lengths (the streak response f(ℓ) forms a "cliff": −7.7 to −9.2 from ℓ ≈ 12 on). This brakes state aliasing: with
+  default sampling, the longest written repetition streak is 10 tokens with the full layer (real text: 10), against 21
+  without the Hawkes and streak signals, 27 with a signal-blind gate and 23 with no gate, while removing only the Hawkes
+  and streak signals leaves the validation loss practically unchanged (3.703–3.706 against 3.707–3.708). Without the
+  clock the layer writes like the full one (longest streak 10, same loss): the task has no topic shifts, so the clock's
+  own role is still to be tested. The A100 replication ([results](../results/citas_a100/RESUMEN.md), same variants and
+  seeds) agrees: gate +0.6 to +0.7 at a streak of one token and −7.6 to −8.4 from ℓ ≈ 12 on; longest streak 10 with the
+  full layer and without the clock, against 19, 39 and 21; validation loss 3.703–3.705 against 3.706–3.709 without
+  Hawkes and streak.
 - **Protection group B** is off by default and showed no cost or effect beyond seed variation (copy learned in 2 of 3
   seeds, as in the base; MQAR 99.29% with 4× the pairs; run time −3% on copy and +5% on MQAR).
 
@@ -513,15 +589,16 @@ other next steps, are listed in the [release roadmap](RELEASE_NOTES.md#roadmap--
 1. **Causality.** A query only reads keys that come strictly before it in its bucket's stably sorted order (so s < t),
    and copies E_{s+1} with s + 1 ≤ t. The local convolution is left-padded by k − 1, the context hash reads E_{t−1},
    n-gram keys read x_{t−3..t}, and every scan runs left to right. With `mascara_exacta`, invalid keys weigh exactly 0
-   in PyTorch, in the kernel and when writing; the core layer's finite −10⁹ mask leaked when all valid scores fell
-   below it (0.016 with γ = 10⁹ on the A100; 0 with the exact mask). Checked by `test_causal_el_futuro_no_cambia_el_pasado`,
+   in PyTorch, in the kernel and when writing; the core layer's finite −10⁹ mask leaked when all valid scores fell below
+   it (0.016 with γ = 10⁹ on the A100; 0 with the exact mask). Checked by `test_causal_el_futuro_no_cambia_el_pasado`,
    `test_mascara_exacta_cierra_la_fuga_causal`, `test_mascara_exacta_en_la_escritura` and GPU check 6.
-2. **Bounded work per token in training.** Each token scores at most T·C = 256 candidates per layer, whatever L is:
+2. **Bounded work per token.** In training, each token scores at most T·C = 256 candidates per layer, whatever L is:
    5.19, 5.14 and 5.13 MFLOP per token at L = 1,024, 4,096 and 16,384 for one layer with d = 512, and constant bytes
-   saved for backward (report §5.2). What is not constant per token: the sorts (8 bucket sorts and the n-gram key sort
-   per layer — O(N log N) for a comparison sort, a fixed number of passes for the radix sort used on GPUs), a ~12 ms
-   floor per layer up to 16k tokens on the A100 (probably launch overhead, not profiled), and **writing, which is O(t)
-   per token**.
+   saved for backward (report §5.2). Writing scores the same T·C candidates per layer and carries one Hawkes state per
+   n-gram key: **O(1) per new token** (§3.4). What is not constant per token: the sorts in training (8 bucket sorts and
+   the n-gram key sort per layer — O(N log N) for a comparison sort, a fixed number of passes for the radix sort used on
+   GPUs), a ~12 ms floor per layer up to 16k tokens on the A100 (probably launch overhead, not profiled), and the memory
+   of writing, which grows with the text.
 3. **Neutral initialization.** The parameters added after v85 (`w_reloj`, `b_reloj`, `gamma`, `log_kappa`,
    `log_kappa_racha`, `u_hawkes`, `d_racha`) start where they have no effect and draw nothing from the random
    generator: `w_reloj = 0` with `b_reloj = (log(e − 1), 0)` gives β = 1 (the clock counts tokens) and α = 1, and
@@ -553,16 +630,19 @@ other next steps, are listed in the [release roadmap](RELEASE_NOTES.md#roadmap--
   was measured without `torch.compile` or CUDA Graphs; compiled by parts, the ~50 M model trains 1.21–1.23× faster.
 - **Memory per layer:** ~40 KiB per token at peak on the A100 (bf16, 262,144 tokens), 2.0× the attention layer's
   20 KiB and 1.3× the Mamba-2 block's 31 KiB.
-- **Writing:** O(t) per token and the slowest of the four models measured with batch 1 (~43 ms per token: 2.9× the
-  Transformer++, 1.7× Mamba-2, 1.2× RWKV-7).
+- **Writing:** on the A100 it was the slowest of the four models measured with batch 1 (~43 ms per token: 2.9× the
+  Transformer++, 1.7× Mamba-2, 1.2× RWKV-7), measured with the O(t) writer and most likely launch-bound. With the O(1)
+  writer the cost per token is constant in the context (CPU measurement, §3.4), but the A100 figure is pending. Memory
+  per sequence still grows with the text, plus the fixed rings (17 MiB per ASRN layer).
 - **Redundant work:** the n-gram key sort depends only on the tokens but is recomputed in every ASRN layer; sharing it
   and a persistent sliding-window kernel are proposed in report §2.2.
 - **Table mixing:** tables are averaged uniformly; the logsumexp alternative was measured (see §4) and not adopted.
-- **Scale:** the largest models trained for quality in the 1.0 benchmark have ~45 M parameters (WikiText-103, ~0.44 training
-  positions per parameter, far from convergence); configurations from `1b` up have never been trained.
+- **Scale:** the largest models trained for quality in the 1.0 benchmark have ~45 M parameters (WikiText-103, ~0.44
+  training positions per parameter, far from convergence); configurations from `1b` up have never been trained.
 
-O(1)-time generation, the kernel proposals, more seeds for logsumexp table mixing (and a Triton kernel for it only if
-it helps) and the first 100 M-parameter run with `examples/train_100m/` are on the
+Measuring the O(1) writer on the A100 and cutting the per-token kernel launches of generation (e.g. CUDA graphs),
+which dominate on the GPU, the kernel proposals, more seeds for logsumexp table mixing (and a Triton kernel for it only
+if it helps) and the first 100 M-parameter run with `examples/train_100m/` are on the
 [release roadmap](RELEASE_NOTES.md#roadmap--future-work-v11).
 
 ---
@@ -574,8 +654,9 @@ it helps) and the first 100 M-parameter run with `examples/train_100m/` are on t
   see [`history/README.md`](../history/README.md)).
 - [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
   [`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
-  [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) and their `resultados.json`; the previous A100 run
-  (PyTorch 2.11.0) is in [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md).
+  [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md),
+  [`results/escritura_cpu/RESUMEN.md`](../results/escritura_cpu/RESUMEN.md) and their `resultados.json`; the previous
+  A100 run (PyTorch 2.11.0) is in [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md).
 - [`history/docs/ASRN_v89_Whitepaper.md`](../history/docs/ASRN_v89_Whitepaper.md) — v86–v89 history, quotation
   experiment, configuration and FSDP.
 - [`history/docs/RENDIMIENTO.md`](../history/docs/RENDIMIENTO.md) — kernel and speed history.

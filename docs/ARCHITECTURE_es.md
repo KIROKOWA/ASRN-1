@@ -12,13 +12,24 @@ estabilidad y banco de pruebas, que abajo se cita como «informe §n»),
 [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md) (la corrida en A100 del 17 de octubre de 2026,
 PyTorch 2.14.1), [`results/citas/RESUMEN.md`](../results/citas/RESUMEN.md),
 [`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
-[`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md), la corrida anterior en A100 de
+[`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md),
+[`results/escritura_cpu/RESUMEN.md`](../results/escritura_cpu/RESUMEN.md) (tiempo por pieza escrita en CPU, escritura
+O(1) y O(t)), la corrida anterior en A100 de
 [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) (citada solo como réplica) o de
 los informes de desarrollo de [`history/docs/`](../history/docs/), y se cita donde aparece.
 
 > Los nombres del código están en español. Glosario para quien lea también la versión en inglés: *pieza* = token,
 > *casillero* = bucket, *reloj* = clock, *racha* = repetition streak, *vistos* = seen flags, *puerta* = gate,
 > *escribir* = generar.
+
+<p align="center"><img src="asrn_arquitectura.svg" width="100%"
+alt="Arquitectura de ASRN 1.0. Izquierda: el modelo de lenguaje, bloques locales causales con una capa ASRN cada dos
+bloques, una LayerNorm final y una salida atada. Derecha: dentro de una capa ASRN. Dónde copiar: hashes de signo
+aprendidos ponen cada posición en un casillero de cada una de 8 tablas, y cada pieza puntúa a sus 32 compañeros de
+casillero más recientes y copia la pieza que siguió a cada coincidencia. Un reloj de tiempo propio aprendido fija el
+decaimiento en el tiempo. Si copiar: los vistos de grupos de 1 a 4 piezas, intensidades de Hawkes y una racha de
+repetición alimentan una puerta. Abajo: el costo de entrenar, la escritura en O(1) por pieza nueva y las protecciones
+numéricas de la capa estable."></p>
 
 ---
 
@@ -38,6 +49,9 @@ contexto actual y copiar la pieza que vino después**, sin comparar cada pieza c
     Hawkes y una racha de repetición, calculadas con un **escaneo asociativo** en Triton) alimenta una **puerta** que
     escala el vector copiado.
 - **La capa calcula** $h'_t = h_t + g_t\cdot W_o\,c_t$, donde $c_t$ es lo copiado y $g_t\in(0,1)$ la puerta.
+- **Escribir** (generar paso a paso, `escribir()`) cuesta **O(1) por pieza nueva** en 1.0, sea cual sea el largo del
+  texto: cada tabla lleva, por casillero, un anillo con sus C = 32 posiciones más recientes, la intensidad de Hawkes se
+  lleva por clave de grupo y la racha es un número (sección 3.4). Su memoria sigue creciendo con el texto.
 - **Qué cambia en 1.0.** `import asrn` arma modelos cuyas capas ASRN son `CapaASRNEstable` (la capa *estable*) con el
   grupo A de protecciones encendido: máscara causal exacta, reloj de 64 bits y topes para β, log α y la señal `mejor`
   de la puerta. Tiene los mismos parámetros y calcula la misma función que la capa del núcleo de v89 salvo el redondeo
@@ -77,23 +91,30 @@ asrn/                         el paquete de producción (pip install .)
 └── nucleo.py                 el núcleo (antes asrn_v89.py): CapaASRN y sus kernels Triton (con el modo ESTABLE),
                               escaneo, BloqueLocal, ModeloASRN, ConfigASRN/TALLAS, entrenar, evaluar, escribir,
                               guardar/cargar, FSDP, compilar_partes, PasoGrafado, línea de comandos (_principal)
-tests/                        test_nucleo.py (55 pruebas del núcleo), test_estable.py (18 pruebas de la capa estable
+tests/                        test_nucleo.py (57 pruebas del núcleo), test_estable.py (19 pruebas de la capa estable
                               y de la API del paquete), verificar_gpu.py (7 comprobaciones en GPU)
 benchmarks/                   el banco de 1.0: asrn_colab.ipynb (el cuaderno de Colab: pruebas, banco en A100 y
                               experimento de citas, PyTorch 2.14), banco_asrn.py, banco_gpu.py, banco_modelos.py,
                               modelos_oficiales.py (rivales), rivales_lineales.py, builders/ (arman los cuadernos);
-                              experimento_citas.py (experimento de citas acotadas con la capa estable, en CPU o GPU)
+                              experimento_citas.py (experimento de citas acotadas con la capa estable, en CPU o GPU);
+                              medir_escritura.py (tiempo por pieza nueva según el contexto, escritura O(1) y O(t))
 results/                      banco_a100/ (corrida en A100 del 17 de octubre de 2026, PyTorch 2.14.1), banco_cpu/
                               (costo exacto, CPU), citas/ (experimento de citas acotadas, CPU), citas_a100/ (lo mismo
-                              en la A100)
+                              en la A100), escritura_cpu/ (escritura O(1) contra O(t), CPU)
 examples/train_100m/          kit de Colab listo para correr que entrena un modelo de 103.5 M de parámetros con
                               FineWeb (usa import asrn)
 docs/                         este documento, TECHNICAL_REPORT.md, RELEASE_NOTES.md (cada uno también en español,
-                              *_es.md)
+                              *_es.md); asrn_arquitectura.svg y asrn_architecture.svg (el diagrama de arriba, en
+                              español y en inglés), dibujados por hacer_diagrama.py
 paper/                        borradores del artículo en LaTeX (en, es), figuras, bibliografía, metadatos de Zenodo
 history/                      historial de desarrollo de v85-v89 y la corrida anterior en A100
-                              (results/banco_a100_pt211/), solo de referencia, fuera del lanzamiento
-                              (ver history/README.md)
+                              (results/banco_a100_pt211/): no es parte del paquete; se conserva porque los documentos
+                              lo citan como evidencia (ver history/README.md)
+.github/                      flujo de integración continua (workflows/tests.yml: las dos baterías de pruebas en CPU,
+                              Python 3.11 y 3.13) y plantillas de issues
+CHANGELOG.md                  los cambios de cada versión
+CITATION.cff                  cómo citar ASRN (metadatos de cita)
+SECURITY.md                   cómo avisar de un problema de seguridad; carga segura de archivos guardados
 ```
 
 **Capas del código.** `asrn/__init__.py` → `asrn/estable.py` → `asrn/nucleo.py`. El núcleo nunca importa el módulo
@@ -113,8 +134,9 @@ filas de la tabla de entrenamiento del modelo de ~50 M (ASRN con `compilar_parte
 
 ## 3. Diagramas
 
-Todos los diagramas son Mermaid y GitHub los dibuja. Las formas usan B = lote (no confundir con el reloj B_t), L =
-largo, d = ancho, V = vocabulario, T = 8 tablas.
+Los diagramas de esta sección son Mermaid y GitHub los dibuja (el de arriba es un SVG que dibuja
+[`hacer_diagrama.py`](hacer_diagrama.py)). Las formas usan B = lote (no confundir con el reloj B_t), L = largo,
+d = ancho, V = vocabulario, T = 8 tablas.
 
 ### 3.1 Flujo de datos del modelo
 
@@ -286,7 +308,7 @@ flowchart TD
     LALFA --> TREL
     CUM --> HWK["Hawkes: ΔB entre apariciones seguidas<br/>en fp64, recortado en 0, después fp32<br/>a = v · exp(−κ_n ΔB), en [0, 1]"]
     BETA --> RCH["decaimiento de la racha exp(−κ_r β_t)"]
-    CUM --> WRT["escritura: B_t = B_t−1 + β_t en una memoria fp64<br/>pregunta menos memoria en fp64, después fp32"]
+    CUM --> WRT["escritura: B_t = B_t−1 + β_t en una memoria fp64<br/>pregunta menos candidato, y menos la última aparición de cada clave de grupo,<br/>en fp64, después fp32"]
 ```
 
 En contraste, la capa del núcleo (`Protecciones.ninguna()`) calcula u dentro de la multiplicación compartida, en 16
@@ -341,27 +363,82 @@ flowchart TD
 ```
 
 **Escritura** (`escribir()` y `_Escritor` en `asrn/nucleo.py`; la capa estable pone sus propios `_contexto`,
-`_atender`, `_repeticion_paso` y `_combinar`, así que las protecciones valen también al escribir):
+`_atender_cand`, `_atender`, `_repeticion_paso` y `_combinar`, así que las protecciones valen también al escribir):
 
 ```mermaid
 flowchart TD
-    P["piezas de inicio, (B, L0)"] --> INI["_Escritor.inicio: una ida completa sobre el inicio<br/>por capa ASRN, una memoria con capacidad L0 + n_nuevos, que se duplica si hace falta:<br/>φ, casilleros, V, Kc, firmas anteriores, claves de grupos, B en fp64, log α<br/>más el estado de la racha y, por bloque local, sus últimos k − 1 estados normalizados"]
+    P["piezas de inicio, (B, L0)"] --> INI["_Escritor.inicio: una ida completa sobre el inicio<br/>por capa ASRN, una memoria con capacidad L0 + n_nuevos, que se duplica si hace falta:<br/>φ, casilleros, V, Kc, firmas anteriores, B en fp64, log α<br/>anillos: por tabla y casillero, sus C = 32 posiciones más recientes (_anillo_desde)<br/>el estado de Hawkes por clave de grupo (_MemoriaHawkes) y el de la racha<br/>por bloque local, sus últimos k − 1 estados normalizados"]
     INI --> LG["logits de la última posición"]
-    LG --> SMP["muestreo: pena de repetición y prohibición de n-gramas opcionales,<br/>temperatura, top-k, top-p<br/>conservar_cita deja la probabilidad de seguir una cita como a T = 1"]
-    SMP --> TOK["pieza nueva agregada<br/>pieza de parada opcional parar_en"]
+    LG --> SMP["muestreo: pena de repetición y prohibición de n-gramas opcionales,<br/>temperatura, top-k, top-p<br/>conservar_cita deja la probabilidad de seguir una cita como a T = 1<br/>diccionarios de grupos que se actualizan con cada pieza (_Ngramas), el texto en un búfer reservado de antemano"]
+    SMP --> TOK["pieza nueva agregada, pasada desde la CPU<br/>pieza de parada opcional parar_en"]
     TOK --> STEP["_Escritor.paso: la posición nueva por cada bloque<br/>bloque local: convolución causal sobre la ventana guardada"]
-    STEP --> ASTEP["capa ASRN, para la pieza nueva:<br/>B_t = B_t−1 + β_t; después _atender puntúa la pregunta contra toda la memoria,<br/>quedándose con los C compañeros de casillero más recientes por tabla<br/>_repeticion_paso compara la clave nueva con todas las anteriores<br/>la racha es un estado de un número; después, la misma puerta que al entrenar"]
+    STEP --> ASTEP["capa ASRN, para la pieza nueva:<br/>B_t = B_t−1 + β_t, después _atender_cand puntúa la pregunta contra<br/>los T × C candidatos de los anillos de sus casilleros<br/>_MemoriaHawkes: λ_n(t) = exp(−κ_n (B_t − B_u)) · A, después A ← λ_n(t) + α_t y B_u ← B_t<br/>con las claves de los grupos calculadas en la CPU desde las piezas muestreadas<br/>la racha es un estado de un número, después la misma puerta que al entrenar"]
     ASTEP --> LG
-    MEM["memoria de lo ajeno, encendida por omisión:<br/>un candidato s vale solo si s + 1 está dentro del inicio,<br/>así el modelo copia de su entrada, no de lo que él mismo escribió"] -.-> ASTEP
-    COST["costo hoy: O(t) de tiempo por pieza y una memoria O(t)<br/>A100, modelo de ~50 M, lote 1: 42.8–43.4 ms por pieza con 1–64 mil de contexto, plano<br/>la más lenta de los cuatro modelos medidos"] -.-> ASTEP
+    MEM["memoria de lo ajeno, encendida por omisión:<br/>un candidato s vale solo si s + 1 está dentro del inicio,<br/>así el modelo copia de su entrada, no de lo que él mismo escribió<br/>los anillos guardan solo posiciones del inicio y no cambian<br/>(apagada, _anillo_meter agrega cada posición nueva)"] -.-> ASTEP
+    COST["costo en 1.0: tiempo O(1) por pieza nueva, T × C candidatos por capa ASRN<br/>la memoria crece con el texto, más anillos fijos: 17 MiB por capa ASRN y por texto<br/>CPU: 9.49 a 12.47 ms por pieza con 512 a 131 072 piezas de contexto<br/>A100: la escritura O(1) todavía no se midió"] -.-> ASTEP
 ```
 
 Escribir paso a paso da lo mismo que procesar el texto entero (`test_escribir_paso_a_paso_igual_que_entero`,
-`test_escritura_paso_a_paso_igual_que_entero` y la comprobación 7 en GPU). Los 42.8–43.4 ms planos por pieza en la A100
-(pendiente de 3.0 ns por pieza de contexto, IC 95% de −25 a 31 ns: no se distingue de cero) son, muy probablemente, el
-costo de lanzar kernels (no se perfiló), que esconde el término O(t); en CPU (d = 128) el costo crece de 3.8 a 14.6 ms
-por pieza entre 512 y 32 768 piezas de contexto (informe §2.4, §5.5). La escritura en tiempo O(1) (un anillo con las
-últimas C posiciones de cada casillero y una tabla hash por grupo, diseñada en el informe §2.4) está en la
+`test_escritura_paso_a_paso_igual_que_entero` y la comprobación 7 en GPU). La escritura O(1), la escritura O(t) de
+antes y la ida sobre el texto entero coinciden con una diferencia máxima de 2.2·10⁻⁷ (CPU; capa de v89 y capa estable,
+anillos que se desbordan, lotes de 1 a 3, inicios de 1, 2 y 40 piezas, con y sin memoria de lo ajeno:
+`test_escritura_o1_igual_que_o_t` en las dos baterías, y `test_anillo_y_ngramas_como_su_definicion`). `escribir()` da
+las mismas secuencias de piezas, y logits a menos de 10⁻⁴, que la implementación O(t) anterior en 192 de 192
+combinaciones de opciones de muestreo (temperatura, top-k, top-p, memoria de lo ajeno, temperatura que conserva las
+citas, pena de repetición, prohibición de n-gramas repetidos), con la capa de v89 y con la estable.
+
+**Por qué cada pieza nueva cuesta O(1).**
+
+- *Dónde copiar:* cada tabla lleva, por casillero, un anillo con las C = 32 posiciones más recientes: justo las llaves
+  que el `_atender` anterior elegía entre toda la memoria. Con la memoria de lo ajeno (por omisión) solo las posiciones
+  del inicio pueden ser llaves, así que los anillos se llenan desde el inicio y no cambian. La pieza nueva puntúa solo
+  a sus T × C candidatos (`_atender_cand`; la capa estable conserva la máscara exacta y el reloj de 64 bits).
+- *Intensidad de Hawkes:* se lleva por clave de grupo (`_MemoriaHawkes`): el reloj de la última aparición de la clave,
+  $B_u$, y $A=\lambda+\alpha$ en ese momento; entonces $\lambda_n(t)=e^{-\kappa_n(B_t-B_u)}\,A$ y después
+  $A\leftarrow\lambda_n(t)+\alpha_t$, $B_u\leftarrow B_t$. Es la misma suma de la definición, llevada como la
+  recurrencia que usa el escaneo asociativo sobre el texto entero. Las claves se buscan en diccionarios de Python, con
+  claves calculadas en la CPU desde las piezas muestreadas (sin esperar a la GPU); los estados quedan en el
+  dispositivo. La racha ya era un número.
+- *Ayudas del muestreo:* la temperatura que conserva las citas y `no_repetir_ngramas` usan diccionarios de grupos que se
+  actualizan con cada pieza (`_Ngramas`) en vez de recorrer el texto otra vez; el texto escrito vive en un búfer
+  reservado de antemano.
+- La escritura O(t) anterior (`_atender` y `_repeticion_paso` contra toda la memoria) sigue disponible como
+  `_Escritor(modelo, o1=False)` y se usa automáticamente solo si los anillos pasaran de 2 GiB (`n_bits` o lote muy
+  grandes).
+
+**Memoria.** Sigue creciendo con el texto (lo guardado de cada posición: lo que se copia hay que guardarlo), más los
+anillos fijos: T · 2^n_bits · C posiciones (int32) y sus contadores, 17 MiB por capa ASRN y por texto con los tamaños
+por omisión (8 tablas, 14 bits, C = 32); unos 120 MiB por texto para el modelo de ~50 M del banco (7 capas ASRN).
+
+**Tiempo medido.** En CPU ([`results/escritura_cpu/`](../results/escritura_cpu/RESUMEN.md), escrito por
+[`benchmarks/medir_escritura.py`](../benchmarks/medir_escritura.py): un modelo de 700 484 parámetros con d = 128 y 2
+capas ASRN, 4 hilos, lote 1, sin muestrear, mediana de 9 tandas de 32 piezas, las dos escrituras alternadas en cada
+contexto):
+
+| Contexto | O(1) ms/pieza | O(t) ms/pieza | O(1) inicio (s) | O(t) inicio (s) |
+|---|---|---|---|---|
+| 512 | 12.45 | 15.80 | 0.10 | 0.06 |
+| 2 048 | 12.47 | 16.73 | 0.26 | 0.20 |
+| 8 192 | 10.68 | 19.02 | 0.77 | 0.70 |
+| 32 768 | 11.26 | 37.12 | 3.60 | 2.73 |
+| 131 072 | 9.49 | 91.67 | 29.04 | 20.44 |
+
+La pendiente de los ms por pieza según el contexto (mínimos cuadrados, IC 95%) es de −19.21 ns por pieza de contexto
+(−41.54 a 3.12) con la escritura O(1), que no se distingue de cero, y de 583.31 ns (537.13 a 629.49) con la O(t): con
+131 072 piezas la escritura O(1) es 9.7 veces más rápida por pieza, y 1.27 veces con 512. Leer el inicio le cuesta a la
+escritura O(1) sus cuentas propias (llenar los anillos y el estado de Hawkes), que perfiladas dan unos 0.3 s con
+32 768 piezas y 1.3 s con 131 072 (anillos ~0.3 s, estado de Hawkes 0.8–1.1 s). Las diferencias de la tabla en el
+inicio son mayores porque el tiempo de leer el inicio varía de una corrida a otra en esta máquina compartida de 4
+núcleos: la misma lectura del inicio tardó 14.8–23.5 s con 131 072 piezas en cuatro repeticiones.
+
+En la A100 ([`results/banco_a100/`](../results/banco_a100/RESUMEN.md), modelo de ~50 M, lote 1), los 42.8–43.4 ms por
+pieza con 1–64 mil de contexto (pendiente de 3.0 ns por pieza de contexto, IC 95% de −25 a 31 ns: no se distingue de
+cero) se midieron **con la escritura O(t)**. Ahí el tiempo por pieza ya era plano, muy probablemente por el costo de
+lanzar kernels (no se perfiló), que escondía el término O(t). **La escritura O(1) todavía no se midió en la A100**: la
+sección de escritura del cuaderno (la sección 6 de [`benchmarks/asrn_colab.ipynb`](../benchmarks/asrn_colab.ipynb))
+ahora la corre, con las piezas nuevas pasadas desde la CPU como hace `escribir()`, así que la próxima corrida en Colab
+la mide. Medirla y recortar los lanzamientos de kernels por pieza al escribir (por ejemplo, con CUDA Graphs), que son
+lo que domina en la GPU, están en la
 [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11).
 
 ### 3.5 Cómo interactúan los módulos al correr
@@ -459,13 +536,13 @@ Donde se da un tamaño, es con d = 512. "Informe" = [`ESTABILIDAD_Y_BANCO.md`](.
 | Memoria de lo repetido | `asrn/estable.py`, claves en `asrn/nucleo.py` | `_repeticion`, `_claves_vistos`, `_ordenar_claves` | firmas (B, L) → vistos, Hawkes (B, L, 4), racha (B, L) | claves en fp64, colisión ~10⁻¹⁶ por par; el orden de las claves depende solo de las piezas pero se repite en cada capa |
 | Escaneo asociativo | `asrn/nucleo.py` | `escaneo`, `_Escaneo`, `_escaneo_kernel`, `_escaneo_ida` | a, b (…, N) → S (…, N) | S_i = a_i S_{i−1} + b_i con a ∈ [0, 1]: los productos se achican, estable en fp32 y bf16 |
 | Puerta | `asrn/estable.py`, `asrn/nucleo.py` | `_combinar`, `_respuesta_racha` | h, señales → g (B, L, 1) → h' | logit en fp32; respuesta a la racha sobre 16 nodos hasta 256, constante pasado el último |
-| Escritura | `asrn/nucleo.py` | `escribir`, `_Escritor` (+ `_atender`, `_repeticion_paso` de la capa) | inicio (B, L0) → piezas (B, L0 + n) | O(t) por pieza; `memoria_de_lo_ajeno` y `conservar_cita` encendidas por omisión |
+| Escritura | `asrn/nucleo.py` | `escribir`, `_Escritor`, `_anillo_desde` / `_anillo_meter` (anillos), `_MemoriaHawkes`, `_Ngramas` (+ `_atender_cand`, `_repeticion_o1` de la capa) | inicio (B, L0) → piezas (B, L0 + n) | O(1) por pieza nueva: T × C candidatos por capa ASRN; la memoria crece con el texto, más 17 MiB de anillos por capa ASRN y por texto; `_Escritor(modelo, o1=False)` es la escritura O(t) anterior (`_atender`, `_repeticion_paso` de la capa), que se usa automáticamente solo si los anillos pasaran de 2 GiB; `memoria_de_lo_ajeno` y `conservar_cita` encendidas por omisión |
 | Entrenamiento | `asrn/nucleo.py` | `entrenar`, `evaluar`, `crear_optimizador`, `tasa_aprendizaje` | — | se saltan los pasos con NaN/inf; Ctrl+C guarda; reanudar exacto, también entre 1 GPU y FSDP |
 | Recorte dinámico | `asrn/estable.py` | `RecorteDinamico` | — | por grupo: umbral min(tope, μ + zσ) después de 50 pasos de calentamiento; probado en un solo proceso, todavía no con FSDP |
 | Escalar | `asrn/nucleo.py` | `repartir_fsdp`, `materializar`, `inicializar`, `pesos_completos` | — | FSDP2 comprobado con 2 procesos en CPU (gloo) y NCCL con 1 GPU; varias GPU de verdad, sin probar |
 | Velocidad | `asrn/nucleo.py` | `compilar_partes`, `PasoGrafado` | — | compilar necesita PyTorch ≥ 2.14 (compilado por partes, el modelo de ~50 M entrenó 1.21–1.23 veces más rápido en la A100); un CUDA Graph bajó una capa con 1 024 piezas de 11.4 a 1.6 ms en el desarrollo ([RENDIMIENTO.md](../history/docs/RENDIMIENTO.md) §5d) |
 | Guardar y cargar | `asrn/nucleo.py` | `guardar`, `cargar`, `_cargar_pesos`, `_migrar_racha` | — | escritura atómica; carga segura (`weights_only`); los archivos de v83 a v89 cargan con los mismos números |
-| Pruebas | `tests/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 55 + 18 pruebas y 7 comprobaciones en GPU |
+| Pruebas | `tests/` | `test_nucleo.py`, `test_estable.py`, `verificar_gpu.py` | — | 57 + 19 pruebas y 7 comprobaciones en GPU |
 
 **Lo que muestra la ablación, componente por componente.** Las dos ramas del diagrama 3.2 son dos responsabilidades
 de diseño. La rama *dónde copiar* (tablas de hash aprendidas, ventanas de candidatos y puntajes con el sufijo exacto, la
@@ -515,8 +592,9 @@ cuándo parar. La ablación en la A100 ([reporte técnico](TECHNICAL_REPORT_es.m
   copia y +5% en MQAR).
 
 La ablación a gran escala de los mecanismos de regulación en corpus naturales con distractores y cambios de tema, y los
-demás pasos siguientes, están en la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11);
-el [reporte técnico](TECHNICAL_REPORT_es.md) revisa cada componente.
+demás pasos siguientes, están en la
+[hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11); el
+[reporte técnico](TECHNICAL_REPORT_es.md) revisa cada componente.
 
 ---
 
@@ -530,12 +608,14 @@ el [reporte técnico](TECHNICAL_REPORT_es.md) revisa cada componente.
    debajo (0.016 con γ = 10⁹ en la A100; 0 con la máscara exacta). Lo comprueban
    `test_causal_el_futuro_no_cambia_el_pasado`, `test_mascara_exacta_cierra_la_fuga_causal`,
    `test_mascara_exacta_en_la_escritura` y la comprobación 6 en GPU.
-2. **Trabajo acotado por pieza al entrenar.** Cada pieza puntúa como mucho T·C = 256 candidatos por capa, sea cual sea
-   L: 5.19, 5.14 y 5.13 MFLOP por pieza con L = 1 024, 4 096 y 16 384 para una capa con d = 512, y bytes guardados para
-   la vuelta constantes (informe §5.2). Lo que no es constante por pieza: los ordenamientos (8 por casillero y el de las
-   claves de los grupos, por capa: O(N log N) con un ordenamiento por comparación, un número fijo de pasadas con el
-   radix que se usa en GPU), un piso de ~12 ms por capa hasta 16 mil piezas en la A100 (probablemente el costo
-   de lanzar kernels, no se perfiló) y **la escritura, que es O(t) por pieza**.
+2. **Trabajo acotado por pieza.** Al entrenar, cada pieza puntúa como mucho T·C = 256 candidatos por capa, sea cual
+   sea L: 5.19, 5.14 y 5.13 MFLOP por pieza con L = 1 024, 4 096 y 16 384 para una capa con d = 512, y bytes guardados
+   para la vuelta constantes (informe §5.2). Al escribir, puntúa los mismos T·C candidatos por capa y lleva un estado de
+   Hawkes por clave de grupo: **O(1) por pieza nueva** (sección 3.4). Lo que no es constante por pieza: los
+   ordenamientos al entrenar (8 por casillero y el de las claves de los grupos, por capa: O(N log N) con un ordenamiento
+   por comparación, un número fijo de pasadas con el radix que se usa en GPU), un piso de ~12 ms por capa hasta 16 mil
+   piezas en la A100 (probablemente el costo de lanzar kernels, no se perfiló) y la memoria de la escritura, que crece
+   con el texto.
 3. **Arranque neutro.** Los parámetros agregados después de v85 (`w_reloj`, `b_reloj`, `gamma`, `log_kappa`,
    `log_kappa_racha`, `u_hawkes`, `d_racha`) arrancan donde no tienen efecto y no consumen el generador de azar:
    `w_reloj = 0` con `b_reloj = (log(e − 1), 0)` da β = 1 (el reloj cuenta piezas) y α = 1, y `gamma`, `u_hawkes` y
@@ -553,8 +633,8 @@ el [reporte técnico](TECHNICAL_REPORT_es.md) revisa cada componente.
    de entrenamiento traen además el estado de AdamW (por nombre de parámetro cuando está repartido), que se convierte en
    los dos sentidos: un entrenamiento puede seguir de una GPU a FSDP y al revés.
 5. **Contrato de precisión.** Los pesos quedan en fp32 (un modelo en 16 bits se rechaza explicando qué hacer); bf16 y
-   fp16 se usan solo con autocast. Las firmas, las claves de los grupos y el reloj son exactos o van en fp64; LayerNorm y
-   el logit de la puerta van en fp32, y las cuentas del softmax en el kernel, también en fp32.
+   fp16 se usan solo con autocast. Las firmas, las claves de los grupos y el reloj son exactos o van en fp64; LayerNorm
+   y el logit de la puerta van en fp32, y las cuentas del softmax en el kernel, también en fp32.
 6. **Determinismo de las vueltas propias.** El kernel de casilleros, `_DesordenarSumar` y `_Tomar` no usan sumas
    atómicas: cada contribución tiene su propio lugar y se suma en un orden fijo, así que las mismas entradas dan los
    mismos gradientes.
@@ -569,8 +649,11 @@ el [reporte técnico](TECHNICAL_REPORT_es.md) revisa cada componente.
   compilado por partes, el modelo de ~50 M entrena 1.21–1.23 veces más rápido.
 - **Memoria por capa:** ~40 KiB por pieza de pico en la A100 (bf16, 262 144 piezas), 2.0 veces los 20 KiB de la capa
   de atención y 1.3 veces los 31 KiB del bloque de Mamba-2.
-- **Escritura:** O(t) por pieza y la más lenta de los cuatro modelos medidos con lote 1 (~43 ms por pieza: 2.9 veces
-  el Transformer++, 1.7 veces Mamba-2 y 1.2 veces RWKV-7).
+- **Escritura:** en la A100 fue la más lenta de los cuatro modelos medidos con lote 1 (~43 ms por pieza: 2.9 veces el
+  Transformer++, 1.7 veces Mamba-2 y 1.2 veces RWKV-7), medida con la escritura O(t) y muy probablemente limitada por
+  el lanzamiento de kernels. Con la escritura O(1) el costo por pieza es constante según el contexto (medido en CPU,
+  sección 3.4), pero la cifra de la A100 está pendiente. La memoria por texto sigue creciendo con el texto, más los
+  anillos fijos (17 MiB por capa ASRN).
 - **Trabajo repetido:** el orden de las claves de los grupos depende solo de las piezas pero se recalcula en cada capa
   ASRN; compartirlo y un kernel de ventana deslizante persistente están propuestos en el informe §2.2.
 - **Mezcla de tablas:** las tablas se promedian de forma uniforme; la alternativa por logsumexp se midió (sección 4) y
@@ -579,9 +662,10 @@ el [reporte técnico](TECHNICAL_REPORT_es.md) revisa cada componente.
   (WikiText-103, ~0.44 posiciones de entrenamiento por parámetro, lejos de converger); las configuraciones desde `1b`
   nunca se entrenaron.
 
-La escritura en tiempo O(1), las propuestas de kernel, más semillas para la mezcla de tablas por logsumexp (y un
-kernel Triton para ella solo si ayuda) y la primera corrida de 100 M de parámetros con `examples/train_100m/` están en
-la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11).
+Medir la escritura O(1) en la A100 y recortar los lanzamientos de kernels por pieza al escribir (por ejemplo, con CUDA
+Graphs), que son lo que domina en la GPU, las propuestas de kernel, más semillas para la mezcla de tablas por logsumexp
+(y un kernel Triton para ella solo si ayuda) y la primera corrida de 100 M de parámetros con `examples/train_100m/`
+están en la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futuro-v11).
 
 ---
 
@@ -592,8 +676,10 @@ la [hoja de ruta del lanzamiento](RELEASE_NOTES_es.md#hoja-de-ruta--trabajo-futu
   de 1.0; ver [`history/README.md`](../history/README.md)).
 - [`results/banco_a100/RESUMEN.md`](../results/banco_a100/RESUMEN.md),
   [`results/citas_a100/RESUMEN.md`](../results/citas_a100/RESUMEN.md),
-  [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md) y sus `resultados.json`; la corrida anterior en
-  A100 (PyTorch 2.11.0) está en [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md).
+  [`results/banco_cpu/RESUMEN.md`](../results/banco_cpu/RESUMEN.md),
+  [`results/escritura_cpu/RESUMEN.md`](../results/escritura_cpu/RESUMEN.md) y sus `resultados.json`; la corrida
+  anterior en A100 (PyTorch 2.11.0) está en
+  [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md).
 - [`history/docs/ASRN_v89_Whitepaper.md`](../history/docs/ASRN_v89_Whitepaper.md): historia de v86 a v89,
   experimento de citas, configuración y FSDP.
 - [`history/docs/RENDIMIENTO.md`](../history/docs/RENDIMIENTO.md): historia del kernel y de la velocidad.

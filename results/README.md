@@ -10,6 +10,7 @@ caveats of each figure, is in the [technical report](../docs/TECHNICAL_REPORT.md
 | [`banco_cpu/`](banco_cpu/RESUMEN.md) | `python benchmarks/banco_asrn.py ...` | The CPU benchmark: exact cost, latency, generation, small-scale copy |
 | [`citas/`](citas/RESUMEN.md) | `python benchmarks/experimento_citas.py` | The bounded-quotation experiment of ASRN 1.0 (CPU) |
 | [`citas_a100/`](citas_a100/RESUMEN.md) | the quotation section of `asrn_colab.ipynb` (`experimento_citas.py` on the GPU), in the same run as `banco_a100/` | The same experiment on the A100: a GPU replication of `citas/` |
+| [`escritura_cpu/`](escritura_cpu/RESUMEN.md) | `python benchmarks/medir_escritura.py` | Time per new token when writing, against the context, for the O(1) writer of 1.0 and the previous O(t) one (CPU) |
 
 ## `banco_a100/`
 
@@ -26,14 +27,23 @@ generation, copy, MQAR, WikiText-103 and the ablation. The ~50 M training table 
 | `*.png` | The charts: `capa_tiempo`, `capa_memoria` (one layer), `modelo_velocidad` (~50 M model), `escritura` (generation), `calidad_copia`, `calidad_mqar`, `calidad_wikitext`, `ablacion_copia`, `ablacion_mqar` |
 
 **One execution.** Every row, RWKV-7 included, comes from a single execution started on **17 October 2026** at
-02:12 UTC from a ZIP of the repository (code fingerprint sha256 `5164e1f32513`, the code of commit `f88d2e2`). In the
-JSON, `entorno` is that environment (with the versions of the rivals and `compila`), `estado` gives each section's
-status and minutes (284 in total), `pruebas` the results of `tests/test_nucleo.py` (55 of 55 passed),
-`tests/test_estable.py` (18 of 18) and `tests/verificar_gpu.py` (7 of 7, `torch.compile` included),
+02:12 UTC from a ZIP of the repository (code fingerprint `5164e1f32513`, see *Provenance* below). In the JSON,
+`entorno` is that environment (with the versions of the rivals and `compila`), `estado` gives each section's status
+and minutes (284 in total), `pruebas` the results of the suites of that time: `tests/test_nucleo.py` (55 of 55
+passed), `tests/test_estable.py` (18 of 18) and `tests/verificar_gpu.py` (7 of 7, `torch.compile` included),
 `prueba_originales` the check that each original rival trains and generates, and each row's `implementacion` says which
 implementation of the model was used. The quotation section of the same run is in `citas_a100/`. The previous A100
 runs, formerly in this folder, are in
 [`history/results/banco_a100_pt211/`](../history/results/banco_a100_pt211/RESUMEN.md) (see *Earlier results*).
+
+**Provenance.** `banco_a100/` and `citas_a100/` come from code fingerprint `5164e1f32513`: the first 12 hex digits of
+the sha256 of `asrn/*.py`, the root `*.py` and `benchmarks/*.py` concatenated in sorted order (the notebook prints it,
+and `entorno.codigo` records it). The 1.0.0 code differs from that code only in the O(1) writer (`asrn/nucleo.py`,
+`asrn/estable.py`), the generation benchmark passing new tokens from the CPU (`benchmarks/banco_gpu.py`), docstrings,
+and the new `benchmarks/medir_escritura.py`; the forward pass and gradients are bit-identical (verified). Every A100
+number except the generation timing therefore applies unchanged to 1.0.0; the generation timing (`escritura_gpu`) was
+measured with the previous O(t) writer, and the O(1) writer has not been measured on the A100 yet. The published
+repository does not contain the development commits, so the code is identified by this fingerprint, not by a commit.
 
 ## `banco_cpu/`
 
@@ -62,7 +72,9 @@ replication is in `citas_a100/`.
 | `resultados.json` | `experimento_citas.py --resumir` | The seeds joined: validation loss and gate response per seed, and per sampling mode the quoted percentage, number, mean and maximum of streaks, maximum per seed, and the share of streaks longer than 9 |
 | `RESUMEN.md` | `experimento_citas.py --resumir` | The same as tables |
 
-`resultados.json` and `RESUMEN.md` appear only once the three seeds have finished and `--resumir` has been run.
+`resultados.json` and `RESUMEN.md` appear only once the three seeds have finished and `--resumir` has been run. The
+`commit` field in `entorno` is kept as recorded: it names a development commit, which the published repository does not
+contain.
 
 ## `citas_a100/`
 
@@ -70,6 +82,28 @@ The same experiment (same 5 variants, 3 seeds, 6,000 steps) on the A100, run by 
 17 October 2026 (36.9 min), in the same Colab run as `banco_a100/`. The files are those of `citas/` without the logs:
 `semilla_<s>.json`, `resultados.json` and `RESUMEN.md`. In `entorno`, `dispositivo` is `cuda` and `gpu` names the A100;
 `commit` is empty because the notebook ran from a ZIP (the code fingerprint is in `banco_a100/resultados.json`).
+
+## `escritura_cpu/`
+
+Time per new token when writing, against how much text there already is, for the O(1) writer of ASRN 1.0 and the
+previous O(t) one (`_Escritor(modelo, o1=False)`), which give the same outputs (`test_escritura_o1_igual_que_o_t`).
+Produced by `python benchmarks/medir_escritura.py` on 23 October 2026: CPU, 4 threads, PyTorch 2.14.1; an ASRN model
+of 700,484 parameters (V = 256, d = 128, 4 local blocks, 2 ASRN layers); batch 1, no sampling; at each context the
+median of 9 batches of 32 new tokens, the two writers interleaved, after warming up both and after one unmeasured
+prompt of each length.
+
+| File | Contents |
+|---|---|
+| `resultados.json` | `entorno`, `modelo` (the sizes above), `nuevos` (tokens per batch), `repeticiones` (batches), `filas` (per writer and context: `prefijo_s`, seconds to read the prompt; `ms_por_pieza`, the median ms per new token; `tandas_ms`, each batch) and `pendiente_ns_por_pieza_de_contexto` (least-squares slope of ms per token against the context, with its 95% interval `ic95`) |
+| `RESUMEN.md` | The same as a table, written by the script |
+
+The O(1) writer takes 12.45 ms per token at 512 tokens of context and 9.49 at 131,072, with a slope of −19.21 ns per
+context token (95% CI −41.54 to 3.12): indistinguishable from zero. The O(t) writer grows from 15.80 to 91.67 ms, a
+slope of 583.31 ns (537.13 to 629.49). In the prompt column the O(1) writer is slower (29.04 against 20.44 s at
+131,072 tokens) by more than its bookkeeping (filling the rings and the Hawkes state, profiled at about 0.3 s at 32,768
+tokens and 1.3 s at 131,072), because the prompt time varies run to run on this shared 4-core machine: the same prompt
+pass took 14.8–23.5 s at 131,072 tokens in four repetitions. With `--dispositivo cuda` the script writes the same
+measurement for a GPU to `escritura_gpu/`, which does not exist yet.
 
 ## Earlier results
 
@@ -80,9 +114,9 @@ The 11 October execution (fingerprint `176cfe250773`) added RWKV-7 and repeated 
 disabled; every other row comes from 9 October. Its `entornos_anteriores` lists the earlier sessions, and `pruebas` uses
 the test names of the time (`pruebas/test_asrn_v89.py`, `pruebas/test_asrn_estable.py`).
 
-The five v89 development runs on the GPU (against reimplementations of Mamba-2 and RWKV-7), the local-block variants,
-the compiled speed and their interactive charts are in [`history/results/`](../history/results/README.md). They used an
-earlier protocol and are kept as development history.
+The five v89 development runs on the GPU (against reimplementations of Mamba-2 and RWKV-7), the local-block variants
+and the compiled speed are in [`history/results/`](../history/results/README.md) as JSON files. They used an earlier
+protocol and are kept as development history, because the documents cite them as evidence.
 
 ## Español
 
