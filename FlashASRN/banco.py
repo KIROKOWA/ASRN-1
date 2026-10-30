@@ -4,7 +4,7 @@ y con la version de PyTorch, para largos N de 1 024 a 262 144. Solo GPU. Correr 
     python banco.py [--d 256] [--lote 1] [--largos 1024,4096,...] [--json banco.json]
 
 Mide con eventos de CUDA (mediana de varias repeticiones despues de calentar) y la memoria pico de cada modo. En una
-T4 (sm_75) usa fp16; en sm_80 o mas, bf16. Un modo que se queda sin memoria se anota como OOM."""
+T4 (sm_75) usa fp16; en sm_80 o mas (A100, L4), bf16. Un modo que se queda sin memoria se anota como OOM."""
 import argparse
 import json
 import os
@@ -19,7 +19,8 @@ a = argparse.ArgumentParser()
 a.add_argument('--d', type=int, default=256)
 a.add_argument('--lote', type=int, default=1)
 a.add_argument('--largos', default='1024,2048,4096,8192,16384,32768,65536,131072,262144')
-a.add_argument('--pytorch_hasta', type=int, default=8192, help='la version de PyTorch solo hasta este largo')
+a.add_argument('--pytorch_hasta', type=int, default=10 ** 9, help='la version de PyTorch solo hasta este largo')
+a.add_argument('--modos', default='flash,v89,pytorch', help='cuales medir, separados por comas')
 a.add_argument('--repeticiones', type=int, default=10)
 a.add_argument('--json', default=None)
 args = a.parse_args()
@@ -28,6 +29,7 @@ assert torch.cuda.is_available(), 'banco.py necesita una GPU'
 torch.backends.cuda.matmul.allow_tf32 = False
 MEDIO = torch.bfloat16 if torch.cuda.get_device_capability() >= (8, 0) else torch.float16
 MODOS = {'flash': ('1', '1'), 'v89': ('1', '0'), 'pytorch': ('0', '0')}     # (ASRN_TRITON_CASILLEROS, ASRN_FLASH)
+MODOS = {m: MODOS[m] for m in args.modos.split(',')}
 
 
 def medir(capa, modo, N):
@@ -64,12 +66,17 @@ def medir(capa, modo, N):
 
 torch.manual_seed(0)
 capa = est.CapaASRNEstable(args.d).cuda()
-print(f'{torch.cuda.get_device_name()}  {MEDIO}  d={args.d}  lote={args.lote}  (ida + vuelta de una capa, mediana)')
+import asrn_flash.nucleo as _n                                                  # noqa: E402
+print(f'{torch.cuda.get_device_name()}  {MEDIO}  d={args.d}  lote={args.lote}  (ida + vuelta de una capa, mediana)'
+      f"  Flash BK={_n._flash_ajuste('BK')} BD={_n._flash_ajuste('BD')} warps={_n._flash_ajuste('WARPS')}")
 print(f"{'N':>8} | {'flash ms':>9} {'MiB':>7} | {'v89 ms':>9} {'MiB':>7} | {'pytorch ms':>10} {'MiB':>7} | flash/v89")
 filas = []
 for N in [int(n) for n in args.largos.split(',')]:
     fila = {'N': N}
-    for modo in MODOS:
+    for modo in ('flash', 'v89', 'pytorch'):
+        if modo not in MODOS:
+            fila[modo] = None
+            continue
         if modo == 'pytorch' and N > args.pytorch_hasta:
             fila[modo] = None
             continue

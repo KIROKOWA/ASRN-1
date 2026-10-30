@@ -559,6 +559,17 @@ def _sufijo_empacable(sig, K):
         return bool(((sig >= 0) & (sig < SUFIJO_NULO) & (sig == sig.floor())).all())
 
 
+# Tiles de los kernels Flash: BK columnas de X/Y por rebanada del producto, BD columnas de V por vuelta y warps por
+# programa. Los de omision no hacen spills de registros ni en sm_75 (T4) ni en sm_89 (L4) (medido con ptxas de
+# Triton 3.9: con X/Y enteras en registros, 4 warps y BD = 64 eran 5-7 KB de pila por hilo en la T4). Se pueden
+# cambiar con ASRN_FLASH_BK, ASRN_FLASH_BD y ASRN_FLASH_WARPS para barrerlos en cada GPU.
+_FLASH_AJUSTES = {'BK': 16, 'BD': 32, 'WARPS': 8}
+
+
+def _flash_ajuste(nombre):
+    return int(os.environ.get('ASRN_FLASH_' + nombre, _FLASH_AJUSTES[nombre]))
+
+
 def _usar_flash(V):
     """Flash-ASRN en lugar de _CasillerosTriton. ASRN_FLASH=0 lo apaga (para comparar con el kernel de v89). En GPU
     sin bf16 en los Tensor Cores (T4, sm_75) y entradas en bf16, se queda el kernel de siempre: usar fp16."""
@@ -572,7 +583,7 @@ def _usar_flash(V):
 if triton is not None:
     @triton.jit
     def _fl_puntajes(XQ, YK, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, r, s, t, L, T, DA, C,
-                     NQ: tl.constexpr, NK: tl.constexpr, DAP: tl.constexpr, K: tl.constexpr,
+                     NQ: tl.constexpr, NK: tl.constexpr, DAP: tl.constexpr, BK: tl.constexpr, K: tl.constexpr,
                      EMPACADO: tl.constexpr, IEEE: tl.constexpr, A32: tl.constexpr, ESTABLE: tl.constexpr):
         """Puntajes de NQ preguntas (posiciones ordenadas s) contra NK llaves (posiciones ordenadas t) de la fila
         r = b*T + tabla: lo mismo que _cas_puntajes, con un solo producto y el sufijo empacado. valido: mismo
@@ -588,11 +599,15 @@ if triton is not None:
         kid = tl.load(IDS + fila_r + t, mask=km, other=-2)
         filq = b.to(tl.int64) * L + qpos                     # fila de cada una en (B*L, ...)
         filk = b.to(tl.int64) * L + kpos
-        ca = tl.arange(0, DAP)
-        am = ca < DA
-        x = tl.load(XQ + filq[:, None] * DA + ca[None, :], mask=qm[:, None] & am[None, :], other=0.0)
-        y = tl.load(YK + filk[:, None] * DA + ca[None, :], mask=km[:, None] & am[None, :], other=0.0)
-        sc = _punto(x, tl.trans(y), IEEE, A32)              # (NQ, NK) hash + confirmacion en un producto
+        # (NQ, NK) hash + confirmacion en un producto, en rebanadas de BK columnas: nunca estan vivas las filas
+        # enteras de X e Y (con DAP = 128 y C = 32 eran 12 K numeros de 16 bits en registros: spills)
+        ca = tl.arange(0, BK)
+        sc = tl.zeros([NQ, NK], tl.float32)
+        for a0 in tl.static_range(0, DAP, BK):
+            am = a0 + ca < DA
+            x = tl.load(XQ + filq[:, None] * DA + a0 + ca[None, :], mask=qm[:, None] & am[None, :], other=0.0)
+            y = tl.load(YK + filk[:, None] * DA + a0 + ca[None, :], mask=km[:, None] & am[None, :], other=0.0)
+            sc += _punto(x, tl.trans(y), IEEE, A32)
         sigue = qm[:, None] & km[None, :]
         largo = tl.zeros([NQ, NK], tl.int32)
         if EMPACADO:
@@ -626,11 +641,12 @@ if triton is not None:
         valido = ((t[None, :] >= s[:, None] - C) & (t[None, :] < s[:, None]) & (qid[:, None] == kid[None, :])
                   & km[None, :] & qm[:, None])
         sc = tl.where(valido, sc, -1e9)
-        return sc, valido, largo, qm, km, qpos, kpos, filq, filk, x, y, tasa, dt
+        return sc, valido, largo, qm, km, qpos, kpos, filq, filk, tasa, dt
 
     @triton.jit
     def _flash_ida(XQ, YK, V, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, OUT, SEN, LSE, L, T, DA, D,
-                   C: tl.constexpr, DAP: tl.constexpr, BD: tl.constexpr, K: tl.constexpr, EMPACADO: tl.constexpr,
+                   C: tl.constexpr, DAP: tl.constexpr, BK: tl.constexpr, BD: tl.constexpr, K: tl.constexpr,
+                   EMPACADO: tl.constexpr,
                    IEEE: tl.constexpr, A32: tl.constexpr, ESTABLE: tl.constexpr):
         """Un programa por (fila r, bloque j): C preguntas contra sus 2C llaves (bloque anterior + actual). Escribe
         la salida de cada pregunta en OUT (B*T, L, D), las senales (hay, maximo, pico) en SEN (B*T, L, 3) y el
@@ -639,9 +655,9 @@ if triton is not None:
         j = tl.program_id(1)
         s = j * C + tl.arange(0, C)
         t = j * C - C + tl.arange(0, 2 * C)
-        (sc, valido, largo, qm, km, qpos, kpos, filq, filk, x, y, tasa,
+        (sc, valido, largo, qm, km, qpos, kpos, filq, filk, tasa,
          dt) = _fl_puntajes(XQ, YK, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, r, s, t, L, T, DA, C,
-                            C, 2 * C, DAP, K, EMPACADO, IEEE, A32, ESTABLE)
+                            C, 2 * C, DAP, BK, K, EMPACADO, IEEE, A32, ESTABLE)
         att, hay, m = _cas_softmax(sc, valido, ESTABLE)
         if ESTABLE:
             suma = tl.sum(tl.where(valido, tl.exp(sc - m[:, None]), 0.0), 1)
@@ -663,7 +679,8 @@ if triton is not None:
 
     @triton.jit
     def _flash_vuelta_q(XQ, YK, V, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, DO, GX, GB_Q, DELTA, PARTES,
-                        L, T, DA, D, NB, C: tl.constexpr, DAP: tl.constexpr, BD: tl.constexpr, K: tl.constexpr,
+                        L, T, DA, D, NB, C: tl.constexpr, DAP: tl.constexpr, BK: tl.constexpr, BD: tl.constexpr,
+                        K: tl.constexpr,
                         EMPACADO: tl.constexpr, IEEE: tl.constexpr, A32: tl.constexpr, ESTABLE: tl.constexpr):
         """Vuelta, lado de las preguntas: un programa por (fila r, bloque j), las mismas C x 2C de la ida. Escribe
         dX = dS . Y (B*T, L, DA), d reloj de la pregunta, delta = sum_k P dP (para el kernel de llaves) y su renglon de
@@ -672,9 +689,9 @@ if triton is not None:
         j = tl.program_id(1)
         s = j * C + tl.arange(0, C)
         t = j * C - C + tl.arange(0, 2 * C)
-        (sc, valido, largo, qm, km, qpos, kpos, filq, filk, x, y, tasa,
+        (sc, valido, largo, qm, km, qpos, kpos, filq, filk, tasa,
          dt) = _fl_puntajes(XQ, YK, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, r, s, t, L, T, DA, C,
-                            C, 2 * C, DAP, K, EMPACADO, IEEE, A32, ESTABLE)
+                            C, 2 * C, DAP, BK, K, EMPACADO, IEEE, A32, ESTABLE)
         att, hay, m = _cas_softmax(sc, valido, ESTABLE)
         dc = tl.arange(0, BD)
         dp = tl.zeros([C, 2 * C], tl.float32)
@@ -686,9 +703,13 @@ if triton is not None:
         delta = tl.sum(att * dp, 1)
         ds = att * (dp - delta[:, None])
         lugar_q = r.to(tl.int64) * L + qpos
-        ca = tl.arange(0, DAP)
-        tl.store(GX + lugar_q[:, None] * DA + ca[None, :], _punto(ds.to(y.dtype), y, IEEE, A32).to(GX.dtype.element_ty),
-                 mask=qm[:, None] & (ca < DA)[None, :])
+        ca = tl.arange(0, BK)
+        dsx = ds.to(YK.dtype.element_ty)
+        for a0 in tl.static_range(0, DAP, BK):                  # dX = dS . Y, en rebanadas como la ida
+            am = a0 + ca < DA
+            y = tl.load(YK + filk[:, None] * DA + a0 + ca[None, :], mask=km[:, None] & am[None, :], other=0.0)
+            tl.store(GX + lugar_q[:, None] * DA + a0 + ca[None, :], _punto(dsx, y, IEEE, A32).to(GX.dtype.element_ty),
+                     mask=qm[:, None] & am[None, :])
         tl.store(GB_Q + lugar_q, -tasa * tl.sum(ds, 1), mask=qm)
         tl.store(DELTA + lugar_q, delta, mask=qm)
         renglon = PARTES + (r.to(tl.int64) * NB + j) * (K + 2)
@@ -698,7 +719,8 @@ if triton is not None:
 
     @triton.jit
     def _flash_vuelta_k(XQ, YK, V, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, DO, SEN, LSE, DELTA,
-                        GY, GV, GLA, GB_K, L, T, DA, D, C: tl.constexpr, DAP: tl.constexpr, BD: tl.constexpr,
+                        GY, GV, GLA, GB_K, L, T, DA, D, C: tl.constexpr, DAP: tl.constexpr, BK: tl.constexpr,
+                        BD: tl.constexpr,
                         K: tl.constexpr, EMPACADO: tl.constexpr, IEEE: tl.constexpr, A32: tl.constexpr,
                         ESTABLE: tl.constexpr):
         """Vuelta, lado de las llaves (simetria de banda): un programa por (fila r, bloque j) de C llaves. Las
@@ -709,9 +731,9 @@ if triton is not None:
         j = tl.program_id(1)
         s = j * C + tl.arange(0, 2 * C)
         t = j * C + tl.arange(0, C)
-        (sc, valido, largo, qm, km, qpos, kpos, filq, filk, x, y, tasa,
+        (sc, valido, largo, qm, km, qpos, kpos, filq, filk, tasa,
          dt) = _fl_puntajes(XQ, YK, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, r, s, t, L, T, DA, C,
-                            2 * C, C, DAP, K, EMPACADO, IEEE, A32, ESTABLE)
+                            2 * C, C, DAP, BK, K, EMPACADO, IEEE, A32, ESTABLE)
         lugar_q = r.to(tl.int64) * L + qpos
         lse = tl.load(LSE + lugar_q, mask=qm, other=0.0)
         delta = tl.load(DELTA + lugar_q, mask=qm, other=0.0)
@@ -735,10 +757,13 @@ if triton is not None:
             tl.store(GV + lugar_k[:, None] * D + d0 + dc[None, :], dv.to(GV.dtype.element_ty),
                      mask=km[:, None] & dm[None, :])
         ds = p * (dp - delta[:, None])
-        ca = tl.arange(0, DAP)
-        tl.store(GY + lugar_k[:, None] * DA + ca[None, :],
-                 _punto(tl.trans(ds.to(x.dtype)), x, IEEE, A32).to(GY.dtype.element_ty),
-                 mask=km[:, None] & (ca < DA)[None, :])
+        ca = tl.arange(0, BK)
+        dst = tl.trans(ds.to(XQ.dtype.element_ty))
+        for a0 in tl.static_range(0, DAP, BK):                  # dY = dS^T . X
+            am = a0 + ca < DA
+            x = tl.load(XQ + filq[:, None] * DA + a0 + ca[None, :], mask=qm[:, None] & am[None, :], other=0.0)
+            tl.store(GY + lugar_k[:, None] * DA + a0 + ca[None, :], _punto(dst, x, IEEE, A32).to(GY.dtype.element_ty),
+                     mask=km[:, None] & am[None, :])
         col = tl.sum(ds, 0)
         tl.store(GLA + lugar_k, col, mask=km)
         tl.store(GB_K + lugar_k, tasa * col, mask=km)
@@ -762,9 +787,10 @@ class _FlashTriton(torch.autograd.Function):
         SEN = torch.empty((B * T, L, 3), dtype=torch.float32, device=V.device)
         LSE = torch.empty((B * T, L), dtype=torch.float32, device=V.device)
         NB = triton.cdiv(L, C)
-        cfg = dict(C=C, DAP=max(16, triton.next_power_of_2(DA)), BD=64, K=K, EMPACADO=empacado,
+        DAP = max(16, triton.next_power_of_2(DA))
+        cfg = dict(C=C, DAP=DAP, BK=min(_flash_ajuste('BK'), DAP), BD=_flash_ajuste('BD'), K=K, EMPACADO=empacado,
                    IEEE=V.dtype == torch.float32, A32=os.environ.get('TRITON_INTERPRET') == '1',
-                   ESTABLE=Bt_bajo is not None)
+                   ESTABLE=Bt_bajo is not None, num_warps=_flash_ajuste('WARPS'))
         _flash_ida[(B * T, NB)](ent[0], ent[1], ent[2], ent[3], ent[4], bajo, ent[5], orden, ids_o, w, gamma,
                                 OUT, SEN, LSE, L, T, DA, D, **cfg)
         ctx.save_for_backward(*ent, bajo, orden, ids_o, w, gamma, SEN, LSE)

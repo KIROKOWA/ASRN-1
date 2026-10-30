@@ -192,7 +192,9 @@ Todo vive en esta carpeta; `asrn/` (ASRN 1.0 estable) no se toca.
 | `asrn_flash/` | Copia del paquete `asrn` (`__init__.py`, `nucleo.py`, `estable.py`) con Flash-ASRN. Se importa como `asrn_flash`. |
 | `paridad.py` | Paridad numérica (ida, vuelta y todos los gradientes) contra PyTorch y contra el kernel de v89. |
 | `banco.py` | Tiempos y memoria pico de ida + vuelta, de N = 1 024 a 262 144 (solo GPU). |
-| `flash_asrn_t4.ipynb` | Cuaderno de Colab (T4) con todo lo anterior adentro (`%%writefile`). |
+| `diagnostico.py` | Qué genera el compilador por kernel: `mma.sync` (Tensor Cores) o FMA, registros y spills. |
+| `flash_asrn_colab.ipynb` | Cuaderno de Colab (L4 o T4) con todo lo anterior adentro (`%%writefile`). |
+| `resultados/` | Mediciones en GPU. |
 | `construir_cuaderno.py` | Regenera el cuaderno desde los archivos de la carpeta. |
 
 En `asrn_flash/nucleo.py`: `_fl_puntajes`, `_flash_ida`, `_flash_vuelta_q`, `_flash_vuelta_k`, `_FlashTriton` y
@@ -222,13 +224,33 @@ En `asrn_flash/nucleo.py`: `_fl_puntajes`, `_flash_ida`, `_flash_vuelta_q`, `_fl
    `P = exp(S − LSE)`, `dV = Pᵀ dO` y `dY = dSᵀ X`. No usa atómicas.
 7. **T4.** sm_75 no tiene bf16 en los Tensor Cores: allí se usa fp16. Con bf16 en una GPU anterior a sm_80,
    `_usar_flash()` devuelve `False`.
+8. **Tiles.** El producto `X·Yᵀ` se hace en rebanadas de `BK` columnas, y `V` en bloques de `BD`. Por omisión:
+   `BK=16`, `BD=32` y 8 warps, la configuración sin spills de registros en sm_75 y sm_89. Se cambian con
+   `ASRN_FLASH_BK`, `ASRN_FLASH_BD` y `ASRN_FLASH_WARPS`.
 
 ### Lo que está comprobado y lo que no
 
-- **Comprobado en CPU con el intérprete de Triton** (`TRITON_INTERPRET=1 python paridad.py`): `CapaASRN` y
+- **Paridad, en CPU con el intérprete de Triton** (`TRITON_INTERPRET=1 python paridad.py`): `CapaASRN` y
   `CapaASRNEstable` dan lo mismo que PyTorch. En fp32 la diferencia es ≤ 1e-7 en la salida y ≤ 7e-5 relativo en
   los gradientes. En bf16 queda dentro del criterio de `tests/test_nucleo.py`. Pasa con sufijo empacado y sin
   empacar, y con largos de 5, 70, 90 y 100.
-- **Sin comprobar todavía:** la GPU real (compilación para sm_75, fp16 en Tensor Cores) y los tiempos. Eso lo da el
-  cuaderno. La cifra de la spec (12.1 ms → 3.5 ms con 1 k piezas) no está medida. La ganancia esperable es menor:
-  el kernel de v89 ya usaba `tl.dot` en ventanas de 2C llaves.
+- **T4, primera versión** (`resultados/banco_t4_v1.json`, fp16, d = 256, una capa, ida + vuelta). Tiles
+  completas, 4 warps y `BD = 64`.
+
+  | N | Flash | v89 | PyTorch |
+  |---:|---:|---:|---:|
+  | 1 024 | 15.3 ms | 16.0 ms | 14.7 ms |
+  | 8 192 | 44.9 ms | 82.2 ms | 22.1 ms |
+  | 65 536 | 343 ms | 643 ms | — |
+  | 262 144 | 1 383 ms | 2 568 ms | — |
+
+  Flash es 1.86× más rápido que v89 y usa 20% menos memoria. Pero PyTorch le gana 2× en N = 8 192.
+- **Por qué** (`diagnostico.py`, compilando con el ptxas de Triton 3.9):
+  - En sm_75, Triton no emite `mma.sync` ni para un `tl.dot` de 64×64 en fp16: todo va por FMA en los CUDA cores.
+    En sm_80 y sm_89 sí.
+  - Con las tiles completas, los kernels de v89 y la primera versión de Flash hacían spills de 4 a 7 KB de pila
+    por hilo.
+  - Con las tiles actuales, en sm_89 Flash usa Tensor Cores y no tiene spills: pila de 0 B en los tres kernels,
+    frente a 3.6 KB en la vuelta de v89. En sm_75 la pila queda entre 0 y 128 B, pero sigue sin Tensor Cores.
+- **Falta medir:** las tiles nuevas en la T4, y todo en una L4 (sm_89), que es la GPU donde Triton usa Tensor
+  Cores.
