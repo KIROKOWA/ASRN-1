@@ -524,10 +524,11 @@ class _CasillerosTriton(torch.autograd.Function):
 #     eran dos productos, uno de 112 rellenado a 128 y otro de 16)
 #   - sufijo exacto empacado: las K <= 4 piezas anteriores, 16 bits cada una, en un int64; el largo comun sale de un
 #     XOR por par (pregunta, llave) en vez de K lecturas por lado
-#   - vuelta partida en dos kernels sin atomicas (simetria de banda): el de preguntas (un bloque de C preguntas
-#     contra sus 2C llaves) y el de llaves (un bloque de C llaves contra las 2C preguntas que lo ven: su bloque y el
-#     siguiente). Cada llave se escribe UNA vez por tabla (antes dos lugares, (2, B*T, L, .), mas ceros de relleno).
-#     El de llaves usa el logsumexp de la ida (LSE, guardado) y delta_i = sum_k P_ik dP_ik del de preguntas
+#   - vuelta sin atomicas, de dos formas (ASRN_FLASH_VUELTA): 'unica' (por omision; un kernel, como v89, dos lugares
+#     por llave) o 'banda' (simetria de banda: el kernel de preguntas, un bloque de C preguntas contra sus 2C
+#     llaves, y el de llaves, un bloque de C llaves contra las 2C preguntas que lo ven; cada llave se escribe UNA vez
+#     por tabla, con el logsumexp de la ida y delta_i = sum_k P_ik dP_ik; menos memoria, un recalculo mas). En una
+#     L4 la de un kernel fue ~15% mas rapida en la primera medicion (resultados/banco_l4_v1.json)
 # Cada fila de X, Y y V es contigua en la memoria (P + cf numeros seguidos): las lecturas por ORDEN son filas
 # enteras, sin copias permutadas por tabla (T veces la memoria de X, Y y V).
 # ----------------------------------------------------------------------------------------------------------------
@@ -768,6 +769,68 @@ if triton is not None:
         tl.store(GLA + lugar_k, col, mask=km)
         tl.store(GB_K + lugar_k, tasa * col, mask=km)
 
+    @triton.jit
+    def _flash_vuelta_unica(XQ, YK, V, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, DO, GX, GB_Q, PARTES,
+                            GY, GV, GLA, GB_K, L, T, BT, DA, D, NB, C: tl.constexpr, DAP: tl.constexpr,
+                            BK: tl.constexpr, BD: tl.constexpr, K: tl.constexpr, EMPACADO: tl.constexpr,
+                            IEEE: tl.constexpr, A32: tl.constexpr, ESTABLE: tl.constexpr):
+        """Vuelta en UN kernel (como _casilleros_vuelta de v89, con el producto fusionado y el sufijo empacado): un
+        programa por (fila r, bloque j) recalcula sus C x 2C puntajes una sola vez y escribe todo. Cada llave aparece
+        en dos ventanas: como bloque actual (lugar 1) y como bloque anterior (lugar 0, la escribe el bloque
+        siguiente; las del ultimo bloque no tienen siguiente y aqui se escriben ceros). G*_K: (2, B*T, L, .).
+        Recalcula los puntajes una vez menos que la vuelta en banda (_flash_vuelta_q + _flash_vuelta_k), a cambio
+        de dos lugares por llave."""
+        r = tl.program_id(0)
+        j = tl.program_id(1)
+        s = j * C + tl.arange(0, C)
+        t = j * C - C + tl.arange(0, 2 * C)
+        (sc, valido, largo, qm, km, qpos, kpos, filq, filk, tasa,
+         dt) = _fl_puntajes(XQ, YK, PF, BT_, BLO, LA, ORDEN, IDS, W, GAMMA, r, s, t, L, T, DA, C,
+                            C, 2 * C, DAP, BK, K, EMPACADO, IEEE, A32, ESTABLE)
+        att, hay, m = _cas_softmax(sc, valido, ESTABLE)
+        lugar_q = r.to(tl.int64) * L + qpos
+        lugar_k = ((t >= j * C).to(tl.int64) * BT + r) * L + kpos      # lugar 1 (bloque actual) o 0 (anterior)
+        cero_k = r.to(tl.int64) * L + kpos                                # lugar 0 de las llaves del ultimo bloque
+        ultimo = km & (t >= (NB - 1) * C)
+        dc = tl.arange(0, BD)
+        dp = tl.zeros([C, 2 * C], tl.float32)
+        attv = att.to(V.dtype.element_ty)
+        for d0 in range(0, D, BD):
+            dm = d0 + dc < D
+            v = tl.load(V + filk[:, None] * D + d0 + dc[None, :], mask=km[:, None] & dm[None, :], other=0.0)
+            do = tl.load(DO + filq[:, None] * D + d0 + dc[None, :], mask=qm[:, None] & dm[None, :], other=0.0)
+            do = do.to(v.dtype)
+            dp += _punto(do, tl.trans(v), IEEE, A32)
+            dv = _punto(tl.trans(attv), do, IEEE, A32)
+            tl.store(GV + lugar_k[:, None] * D + d0 + dc[None, :], dv.to(GV.dtype.element_ty),
+                     mask=km[:, None] & dm[None, :])
+            tl.store(GV + cero_k[:, None] * D + d0 + dc[None, :], tl.zeros([2 * C, BD], GV.dtype.element_ty),
+                     mask=ultimo[:, None] & dm[None, :])
+        ds = att * (dp - tl.sum(att * dp, 1)[:, None])
+        ca = tl.arange(0, BK)
+        dsx = ds.to(YK.dtype.element_ty)
+        dst = tl.trans(ds.to(XQ.dtype.element_ty))
+        for a0 in tl.static_range(0, DAP, BK):
+            am = a0 + ca < DA
+            y = tl.load(YK + filk[:, None] * DA + a0 + ca[None, :], mask=km[:, None] & am[None, :], other=0.0)
+            tl.store(GX + lugar_q[:, None] * DA + a0 + ca[None, :], _punto(dsx, y, IEEE, A32).to(GX.dtype.element_ty),
+                     mask=qm[:, None] & am[None, :])
+            x = tl.load(XQ + filq[:, None] * DA + a0 + ca[None, :], mask=qm[:, None] & am[None, :], other=0.0)
+            tl.store(GY + lugar_k[:, None] * DA + a0 + ca[None, :], _punto(dst, x, IEEE, A32).to(GY.dtype.element_ty),
+                     mask=km[:, None] & am[None, :])
+            tl.store(GY + cero_k[:, None] * DA + a0 + ca[None, :], tl.zeros([2 * C, BK], GY.dtype.element_ty),
+                     mask=ultimo[:, None] & am[None, :])
+        col = tl.sum(ds, 0)
+        tl.store(GLA + lugar_k, col, mask=km)
+        tl.store(GB_K + lugar_k, tasa * col, mask=km)
+        tl.store(GLA + cero_k, tl.zeros([2 * C], tl.float32), mask=ultimo)
+        tl.store(GB_K + cero_k, tl.zeros([2 * C], tl.float32), mask=ultimo)
+        tl.store(GB_Q + lugar_q, -tasa * tl.sum(ds, 1), mask=qm)
+        renglon = PARTES + (r.to(tl.int64) * NB + j) * (K + 2)
+        tl.store(renglon, tl.sum(tl.sum(ds * dt, 1), 0))                                # d tasa
+        for c in tl.static_range(K + 1):
+            tl.store(renglon + 1 + c, tl.sum(tl.sum(tl.where(largo == c, ds, 0.0), 1), 0))   # d w_sufijo[c]
+
 
 class _FlashTriton(torch.autograd.Function):
     """Ida y vuelta de Flash-ASRN. Mismas salidas que _CasillerosTriton: la salida sumada sobre las tablas (B, L, d)
@@ -805,21 +868,31 @@ class _FlashTriton(torch.autograd.Function):
         BT, dv = B * T, V.device
         f32 = dict(dtype=torch.float32, device=dv)
         DO = dsalida.contiguous()
-        GX = torch.empty((BT, L, DA), dtype=XQ.dtype, device=dv)
-        GY = torch.empty((BT, L, DA), dtype=YK.dtype, device=dv)
-        GV = torch.empty((BT, L, D), dtype=V.dtype, device=dv)
-        GB_Q, GB_K, GLA, DELTA = (torch.empty((BT, L), **f32) for _ in range(4))
-        PARTES = torch.empty((BT, NB, K + 2), **f32)
         comunes = (XQ, YK, V, Pf, Bt, bajo, la, orden, ids_o, w, gamma, DO)
-        _flash_vuelta_q[(BT, NB)](*comunes, GX, GB_Q, DELTA, PARTES, L, T, DA, D, NB, **cfg)
-        _flash_vuelta_k[(BT, NB)](*comunes, SEN, LSE, DELTA, GY, GV, GLA, GB_K, L, T, DA, D, **cfg)
+        GX = torch.empty((BT, L, DA), dtype=XQ.dtype, device=dv)
+        GB_Q = torch.empty((BT, L), **f32)
+        PARTES = torch.empty((BT, NB, K + 2), **f32)
+        banda = os.environ.get('ASRN_FLASH_VUELTA', 'unica') == 'banda'
+        lugares = () if banda else (2,)                 # la vuelta unica escribe dos lugares por llave
+        GY = torch.empty((*lugares, BT, L, DA), dtype=YK.dtype, device=dv)
+        GV = torch.empty((*lugares, BT, L, D), dtype=V.dtype, device=dv)
+        GB_K, GLA = (torch.empty((*lugares, BT, L), **f32) for _ in range(2))
+        if banda:
+            DELTA = torch.empty((BT, L), **f32)
+            _flash_vuelta_q[(BT, NB)](*comunes, GX, GB_Q, DELTA, PARTES, L, T, DA, D, NB, **cfg)
+            _flash_vuelta_k[(BT, NB)](*comunes, SEN, LSE, DELTA, GY, GV, GLA, GB_K, L, T, DA, D, **cfg)
+        else:
+            _flash_vuelta_unica[(BT, NB)](*comunes, GX, GB_Q, PARTES, GY, GV, GLA, GB_K, L, T, BT, DA, D, NB, **cfg)
 
         def tablas(g):                  # (B*T, L, ...) -> (B, L, ...): suma sobre las tablas, en 32 bits
             return g.view(B, T, *g.shape[1:]).sum(1, dtype=torch.float32)
+
+        def llaves(g):                  # lo de las llaves: ademas, suma sobre los dos lugares (vuelta unica)
+            return tablas(g) if banda else g.view(2, B, T, *g.shape[2:]).sum((0, 2), dtype=torch.float32)
         partes = PARTES.view(B, T, NB, K + 2).sum((0, 2))   # (T, K+2)
         tx, ty, tv, tb, tl_ = tipos
-        return (tablas(GX).to(tx), tablas(GY).to(ty), tablas(GV).to(tv), (tablas(GB_Q) + tablas(GB_K)).to(tb),
-                tablas(GLA).to(tl_), partes[:, 1:].sum(0), partes[:, 0] / C, None, None, None, None, None, None, None)
+        return (tablas(GX).to(tx), llaves(GY).to(ty), llaves(GV).to(tv), (tablas(GB_Q) + llaves(GB_K)).to(tb),
+                llaves(GLA).to(tl_), partes[:, 1:].sum(0), partes[:, 0] / C, None, None, None, None, None, None, None)
 
 
 def _casilleros_flash(capa, phi, V, Qc, Kc, Bt, log_alfa, sig, orden, ids_o, Bt_bajo=None):

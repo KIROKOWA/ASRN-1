@@ -76,6 +76,7 @@ print(f'Flash: BK={flash["BK"]} BD={flash["BD"]} warps={n._flash_ajuste("WARPS")
 print(f"{'kernel':<22} {'warps':>5} {'mma.sync':>9} {'fma.f32':>8} {'registros':>10} {'pila (B)':>9}")
 filas = [(n._flash_ida, flash, n._flash_ajuste('WARPS'), PUNTEROS), (n._flash_vuelta_q, flash, n._flash_ajuste('WARPS'), PUNTEROS),
          (n._flash_vuelta_k, flash, n._flash_ajuste('WARPS'), PUNTEROS),
+         (n._flash_vuelta_unica, flash, n._flash_ajuste('WARPS'), PUNTEROS),
          (n._casilleros_ida, v89, 4, {**PUNTEROS, **V89}), (n._casilleros_vuelta, v89, 4, {**PUNTEROS, **V89})]
 for fn, cons, nw, punteros in filas:
     mma, fma, reg, pila = compilar(fn, cons, nw, punteros)

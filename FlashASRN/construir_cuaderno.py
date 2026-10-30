@@ -4,7 +4,7 @@ import json
 import os
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-ARCHIVOS = ['asrn_flash/__init__.py', 'asrn_flash/nucleo.py', 'asrn_flash/estable.py', 'paridad.py', 'banco.py', 'diagnostico.py']
+ARCHIVOS = ['asrn_flash/__init__.py', 'asrn_flash/nucleo.py', 'asrn_flash/estable.py', 'paridad.py', 'banco.py', 'diagnostico.py', 'perfil.py']
 
 
 def md(texto):
@@ -25,7 +25,8 @@ La atención por casilleros de ASRN 1.0 con los kernels Flash-ASRN (`FlashASRN/R
 - **un solo `tl.dot`** para hash + confirmación: `X = [φ/temp ‖ Qc/√cf]`, `Y = [φ ‖ Kc]`, `D_AUG = 112 + 16 = 128`,
   calculado en rebanadas de `BK` columnas para que no haya spills de registros;
 - **sufijo exacto empacado** en un `int64` (4 piezas × 16 bits) y comparado con XOR;
-- **vuelta en dos kernels sin atómicas**: preguntas (C × 2C) y llaves (simetría de banda), con el logsumexp de la ida.
+- **vuelta sin atómicas**, de dos formas: `unica` (un kernel, por omisión) o `banda` (dos kernels con simetría de
+  banda y el logsumexp de la ida: 20% menos memoria, un recálculo más). `ASRN_FLASH_VUELTA` elige.
 
 El código va adentro del cuaderno (celdas `%%writefile`): un paquete `asrn_flash`, copia de `asrn/` con esos
 kernels. `ASRN_FLASH=0` vuelve al kernel de v89 y `ASRN_TRITON_CASILLEROS=0` a la versión de PyTorch.
@@ -74,12 +75,21 @@ También Flash contra el kernel de v89 en fp32.
     md("""
 ## 3. Tiempos: ida + vuelta de una capa
 
-`CapaASRNEstable` (d = 256, lote 1), N de 1 024 a 262 144: Flash, el kernel de v89 y PyTorch. Mediana de 10 pasos
-después de calentar, y memoria pico. Un modo sin memoria sale como OOM.
+`CapaASRNEstable` (d = 256, lote 1), N de 1 024 a 262 144: Flash (vuelta única y en banda), el kernel de v89 y
+PyTorch. Mediana de 10 pasos después de calentar, y memoria pico. Un modo sin memoria sale como OOM.
 """),
     code("!python banco.py --json banco_{GPU}.json"),
     md("""
-## 4. Barrido de tiles de Flash (opcional)
+## 4. En qué se va el tiempo (perfil)
+
+En la primera medición en L4, hasta N = 8 192 la capa tardaba ~11 ms sin importar el largo: ese piso no es el kernel
+de casilleros. `perfil.py` separa el reloj del paso, el tiempo que la GPU trabaja de verdad y cuántos kernels se
+lanzan, y lista los kernels y las operaciones de CPU que más pesan. Copia la salida completa de las dos celdas.
+"""),
+    code("!python perfil.py --largo 8192"),
+    code("!python perfil.py --largo 131072 --filas 20"),
+    md("""
+## 5. Barrido de tiles de Flash (opcional)
 
 Las tiles por omisión (`BK=16`, `BD=32`, 8 warps) son las que no hacen spills según el compilador; la más rápida
 puede ser otra. Mide solo Flash en dos largos con cada combinación.
@@ -87,7 +97,7 @@ puede ser otra. Mide solo Flash en dos largos con cada combinación.
     code("""
 for warps in (4, 8):
     for bk, bd in ((16, 32), (32, 32), (32, 64)):
-        !ASRN_FLASH_WARPS={warps} ASRN_FLASH_BK={bk} ASRN_FLASH_BD={bd} python banco.py --modos flash --largos 8192,65536 | tail -2
+        !ASRN_FLASH_WARPS={warps} ASRN_FLASH_BK={bk} ASRN_FLASH_BD={bd} python banco.py --modos flash --largos 65536 | tail -2
 """),
     code("""
 # Guardar los resultados (descarga el JSON)

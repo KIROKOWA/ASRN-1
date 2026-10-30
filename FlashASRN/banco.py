@@ -1,5 +1,5 @@
-"""Tiempos de ida + vuelta de una capa ASRN (CapaASRNEstable, la de omision) con Flash-ASRN, con el kernel de v89
-y con la version de PyTorch, para largos N de 1 024 a 262 144. Solo GPU. Correr desde FlashASRN/:
+"""Tiempos de ida + vuelta de una capa ASRN (CapaASRNEstable, la de omision) con Flash-ASRN (vuelta unica y en
+banda), con el kernel de v89 y con la version de PyTorch, para largos N de 1 024 a 262 144. Solo GPU. Correr desde FlashASRN/:
 
     python banco.py [--d 256] [--lote 1] [--largos 1024,4096,...] [--json banco.json]
 
@@ -20,7 +20,7 @@ a.add_argument('--d', type=int, default=256)
 a.add_argument('--lote', type=int, default=1)
 a.add_argument('--largos', default='1024,2048,4096,8192,16384,32768,65536,131072,262144')
 a.add_argument('--pytorch_hasta', type=int, default=10 ** 9, help='la version de PyTorch solo hasta este largo')
-a.add_argument('--modos', default='flash,v89,pytorch', help='cuales medir, separados por comas')
+a.add_argument('--modos', default='flash,flash_banda,v89,pytorch', help='cuales medir, separados por comas')
 a.add_argument('--repeticiones', type=int, default=10)
 a.add_argument('--json', default=None)
 args = a.parse_args()
@@ -28,12 +28,14 @@ args = a.parse_args()
 assert torch.cuda.is_available(), 'banco.py necesita una GPU'
 torch.backends.cuda.matmul.allow_tf32 = False
 MEDIO = torch.bfloat16 if torch.cuda.get_device_capability() >= (8, 0) else torch.float16
-MODOS = {'flash': ('1', '1'), 'v89': ('1', '0'), 'pytorch': ('0', '0')}     # (ASRN_TRITON_CASILLEROS, ASRN_FLASH)
-MODOS = {m: MODOS[m] for m in args.modos.split(',')}
+# (ASRN_TRITON_CASILLEROS, ASRN_FLASH, ASRN_FLASH_VUELTA)
+TODOS = {'flash': ('1', '1', 'unica'), 'flash_banda': ('1', '1', 'banda'), 'v89': ('1', '0', 'unica'),
+         'pytorch': ('0', '0', 'unica')}
+MODOS = {m: TODOS[m] for m in args.modos.split(',')}
 
 
 def medir(capa, modo, N):
-    os.environ['ASRN_TRITON_CASILLEROS'], os.environ['ASRN_FLASH'] = MODOS[modo]
+    os.environ['ASRN_TRITON_CASILLEROS'], os.environ['ASRN_FLASH'], os.environ['ASRN_FLASH_VUELTA'] = MODOS[modo]
     g = torch.Generator(device='cuda').manual_seed(0)
     x = torch.randint(0, 8000, (args.lote, N), device='cuda', generator=g)
     x[:, N // 2:N // 2 + N // 4] = x[:, :N // 4]                                 # trozo repetido: casilleros llenos
@@ -69,11 +71,12 @@ capa = est.CapaASRNEstable(args.d).cuda()
 import asrn_flash.nucleo as _n                                                  # noqa: E402
 print(f'{torch.cuda.get_device_name()}  {MEDIO}  d={args.d}  lote={args.lote}  (ida + vuelta de una capa, mediana)'
       f"  Flash BK={_n._flash_ajuste('BK')} BD={_n._flash_ajuste('BD')} warps={_n._flash_ajuste('WARPS')}")
-print(f"{'N':>8} | {'flash ms':>9} {'MiB':>7} | {'v89 ms':>9} {'MiB':>7} | {'pytorch ms':>10} {'MiB':>7} | flash/v89")
+print(f"{'N':>8} | {'flash ms':>9} {'MiB':>7} | {'banda ms':>9} {'MiB':>7} | {'v89 ms':>9} {'MiB':>7} | "
+      f"{'pytorch ms':>10} {'MiB':>7} | flash/v89")
 filas = []
 for N in [int(n) for n in args.largos.split(',')]:
     fila = {'N': N}
-    for modo in ('flash', 'v89', 'pytorch'):
+    for modo in TODOS:
         if modo not in MODOS:
             fila[modo] = None
             continue
@@ -95,7 +98,8 @@ for N in [int(n) for n in args.largos.split(',')]:
         return f'{v[0]:>{ancho}.2f} {v[1]:>7.0f}'
     razon = (f"{fila['v89'][0] / fila['flash'][0]:.2f}x" if isinstance(fila['flash'], tuple)
              and isinstance(fila['v89'], tuple) else '-')
-    print(f"{N:>8} | {celda(fila['flash'])} | {celda(fila['v89'])} | {celda(fila['pytorch'], 10)} | {razon}")
+    print(f"{N:>8} | {celda(fila['flash'])} | {celda(fila['flash_banda'])} | {celda(fila['v89'])} | "
+          f"{celda(fila['pytorch'], 10)} | {razon}")
 
 if args.json:
     with open(args.json, 'w') as f:
