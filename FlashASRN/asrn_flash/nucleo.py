@@ -571,6 +571,43 @@ def _flash_ajuste(nombre):
     return int(os.environ.get('ASRN_FLASH_' + nombre, _FLASH_AJUSTES[nombre]))
 
 
+def _flash_auto():
+    """Autotuning de las tiles (como los kernels de FlashAttention): la primera llamada con cada (L, DA, D) prueba las
+    configuraciones de _flash_configs() en la GPU y se queda con la mas rapida. Apagado con ASRN_FLASH_AUTO=0, en el
+    interprete, o si se fija a mano alguna de ASRN_FLASH_BK/BD/WARPS (entonces se usan esas)."""
+    return (os.environ.get('ASRN_FLASH_AUTO', '1') != '0' and os.environ.get('TRITON_INTERPRET') != '1'
+            and not any('ASRN_FLASH_' + n in os.environ for n in _FLASH_AJUSTES))
+
+
+def _flash_configs():
+    """BK (columnas de X/Y por rebanada; 128 = el producto entero, como v89), BD (columnas de V) y warps. Incluye la
+    configuracion del kernel de v89 (producto entero, BD = 64, 4 warps) y la sin spills (16, 32, 8)."""
+    return [triton.Config({'BK': bk, 'BD': bd}, num_warps=nw)
+            for bk in (16, 32, 128) for bd in (32, 64) for nw in (4, 8)]
+
+
+def _podar_configs(configs, nargs, **kw):
+    """Sin rebanadas mas anchas que DAP (con DA chico, BK = 128 seria la misma configuracion que BK = DAP)."""
+    dap = kw.get('DAP', nargs.get('DAP') if isinstance(nargs, dict) else None)
+    if dap is None:
+        return configs
+    vistas, quedan = set(), []
+    for c in configs:
+        bk = min(c.kwargs['BK'], dap)
+        clave = (bk, c.kwargs['BD'], c.num_warps)
+        if clave not in vistas:
+            vistas.add(clave)
+            quedan.append(triton.Config({'BK': bk, 'BD': c.kwargs['BD']}, num_warps=c.num_warps))
+    return quedan
+
+
+def configuraciones_elegidas():
+    """La configuracion que el autotuning eligio para cada kernel Flash (vacio si todavia no corrio)."""
+    if triton is None:
+        return {}
+    return {n: str(k.best_config) for n, k in _FLASH_AUTO.items() if getattr(k, 'best_config', None) is not None}
+
+
 def _usar_flash(V):
     """Flash-ASRN en lugar de _CasillerosTriton. ASRN_FLASH=0 lo apaga (para comparar con el kernel de v89). En GPU
     sin bf16 en los Tensor Cores (T4, sm_75) y entradas en bf16, se queda el kernel de siempre: usar fp16."""
@@ -832,6 +869,24 @@ if triton is not None:
             tl.store(renglon + 1 + c, tl.sum(tl.sum(tl.where(largo == c, ds, 0.0), 1), 0))   # d w_sufijo[c]
 
 
+if triton is not None:
+    # versiones con autotuning de los kernels Flash (ver _flash_auto). La clave incluye L: con otro largo cambia la
+    # cantidad de programas y la mejor configuracion puede ser otra.
+    _FLASH_AUTO = {k.fn.__name__ if hasattr(k, 'fn') else str(k): k for k in (
+        triton.autotune(configs=_flash_configs(), key=['L', 'DA', 'D'],
+                        prune_configs_by={'early_config_prune': _podar_configs})(f)
+        for f in (_flash_ida, _flash_vuelta_q, _flash_vuelta_k, _flash_vuelta_unica))}
+
+
+def _flash_kernel(nombre, cfg):
+    """(kernel, argumentos de configuracion): el de autotuning, o el de siempre con BK, BD y warps de las variables
+    de entorno."""
+    if _flash_auto():
+        return _FLASH_AUTO[nombre], cfg
+    fijo = dict(cfg, BK=min(_flash_ajuste('BK'), cfg['DAP']), BD=_flash_ajuste('BD'), num_warps=_flash_ajuste('WARPS'))
+    return globals()[nombre], fijo
+
+
 class _FlashTriton(torch.autograd.Function):
     """Ida y vuelta de Flash-ASRN. Mismas salidas que _CasillerosTriton: la salida sumada sobre las tablas (B, L, d)
     y las senales (B*T, L, 3), sin gradiente. XQ = [phi/temp || Qc/sqrt(cf)] e YK = [phi || Kc], (B, L, DA); Pf: el
@@ -851,11 +906,12 @@ class _FlashTriton(torch.autograd.Function):
         LSE = torch.empty((B * T, L), dtype=torch.float32, device=V.device)
         NB = triton.cdiv(L, C)
         DAP = max(16, triton.next_power_of_2(DA))
-        cfg = dict(C=C, DAP=DAP, BK=min(_flash_ajuste('BK'), DAP), BD=_flash_ajuste('BD'), K=K, EMPACADO=empacado,
+        cfg = dict(C=C, DAP=DAP, K=K, EMPACADO=empacado,
                    IEEE=V.dtype == torch.float32, A32=os.environ.get('TRITON_INTERPRET') == '1',
-                   ESTABLE=Bt_bajo is not None, num_warps=_flash_ajuste('WARPS'))
-        _flash_ida[(B * T, NB)](ent[0], ent[1], ent[2], ent[3], ent[4], bajo, ent[5], orden, ids_o, w, gamma,
-                                OUT, SEN, LSE, L, T, DA, D, **cfg)
+                   ESTABLE=Bt_bajo is not None)
+        kernel, args_k = _flash_kernel('_flash_ida', cfg)
+        kernel[(B * T, NB)](ent[0], ent[1], ent[2], ent[3], ent[4], bajo, ent[5], orden, ids_o, w, gamma,
+                                OUT, SEN, LSE, L, T, DA, D, **args_k)
         ctx.save_for_backward(*ent, bajo, orden, ids_o, w, gamma, SEN, LSE)
         ctx.datos = (B, L, DA, D, K, T, C, NB, cfg, [x.dtype for x in (XQ, YK, V, Bt, log_alfa)])
         ctx.mark_non_differentiable(SEN)
@@ -879,10 +935,13 @@ class _FlashTriton(torch.autograd.Function):
         GB_K, GLA = (torch.empty((*lugares, BT, L), **f32) for _ in range(2))
         if banda:
             DELTA = torch.empty((BT, L), **f32)
-            _flash_vuelta_q[(BT, NB)](*comunes, GX, GB_Q, DELTA, PARTES, L, T, DA, D, NB, **cfg)
-            _flash_vuelta_k[(BT, NB)](*comunes, SEN, LSE, DELTA, GY, GV, GLA, GB_K, L, T, DA, D, **cfg)
+            kq, aq = _flash_kernel('_flash_vuelta_q', cfg)
+            kq[(BT, NB)](*comunes, GX, GB_Q, DELTA, PARTES, L, T, DA, D, NB, **aq)
+            kk, ak = _flash_kernel('_flash_vuelta_k', cfg)
+            kk[(BT, NB)](*comunes, SEN, LSE, DELTA, GY, GV, GLA, GB_K, L, T, DA, D, **ak)
         else:
-            _flash_vuelta_unica[(BT, NB)](*comunes, GX, GB_Q, PARTES, GY, GV, GLA, GB_K, L, T, BT, DA, D, NB, **cfg)
+            ku, au = _flash_kernel('_flash_vuelta_unica', cfg)
+            ku[(BT, NB)](*comunes, GX, GB_Q, PARTES, GY, GV, GLA, GB_K, L, T, BT, DA, D, NB, **au)
 
         def tablas(g):                  # (B*T, L, ...) -> (B, L, ...): suma sobre las tablas, en 32 bits
             return g.view(B, T, *g.shape[1:]).sum(1, dtype=torch.float32)

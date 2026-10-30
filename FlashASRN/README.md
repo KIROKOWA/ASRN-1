@@ -287,6 +287,13 @@ En `asrn_flash/nucleo.py`: `_fl_puntajes`, `_flash_ida`, `_flash_vuelta_q`, `_fl
   kernel de v89 en 16 bits: Flash no tiene que ser peor que lo que ya se usa.
 - **Escritura, en CPU con el intérprete:** escribir paso a paso da los mismos logits que el texto entero (dif.
   máxima 3e-7), con Flash y con PyTorch, en las dos capas. Los dos modos escriben el mismo texto.
+- **L4, tercera medición** (`resultados/banco_l4_v3.json`): repite la segunda dentro de ±1%; la medición es
+  reproducible.
+- **Autotuning (pendiente de medir en GPU):** los kernels Flash prueban 12 configuraciones de `BK`, `BD` y warps
+  en la primera llamada con cada `(L, DA, D)`, incluida la del kernel de v89, y se quedan con la más rápida.
+  `banco.py` muestra la elegida. `ASRN_FLASH_AUTO=0`, o fijar `ASRN_FLASH_BK`/`BD`/`WARPS`, vuelve a una
+  configuración fija. En el intérprete pasan la paridad y la escritura con la configuración fija; el autotuning
+  en sí no se ha ejecutado todavía.
 - **Paridad de las dos vueltas:** las dos pasan en el intérprete. En 16 bits, los gradientes del MLP del hash
   (`afin_palabra.*`) son caóticos también en PyTorch: quedan entre 60% y 170% lejos de fp32. La prueba los reporta
   como no informativos en vez de juzgar el kernel con ellos.

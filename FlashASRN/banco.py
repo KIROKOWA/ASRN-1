@@ -69,8 +69,9 @@ def medir(capa, modo, N):
 torch.manual_seed(0)
 capa = est.CapaASRNEstable(args.d).cuda()
 import asrn_flash.nucleo as _n                                                  # noqa: E402
-print(f'{torch.cuda.get_device_name()}  {MEDIO}  d={args.d}  lote={args.lote}  (ida + vuelta de una capa, mediana)'
-      f"  Flash BK={_n._flash_ajuste('BK')} BD={_n._flash_ajuste('BD')} warps={_n._flash_ajuste('WARPS')}")
+print(f'{torch.cuda.get_device_name()}  {MEDIO}  d={args.d}  lote={args.lote}  (ida + vuelta de una capa, mediana)  '
+      + ('Flash con autotuning' if _n._flash_auto() else
+         f"Flash BK={_n._flash_ajuste('BK')} BD={_n._flash_ajuste('BD')} warps={_n._flash_ajuste('WARPS')}"))
 print(f"{'N':>8} | {'flash ms':>9} {'MiB':>7} | {'banda ms':>9} {'MiB':>7} | {'v89 ms':>9} {'MiB':>7} | "
       f"{'pytorch ms':>10} {'MiB':>7} | flash/v89")
 filas = []
@@ -101,7 +102,13 @@ for N in [int(n) for n in args.largos.split(',')]:
     print(f"{N:>8} | {celda(fila['flash'])} | {celda(fila['flash_banda'])} | {celda(fila['v89'])} | "
           f"{celda(fila['pytorch'], 10)} | {razon}")
 
+elegidas = _n.configuraciones_elegidas()
+if elegidas:
+    print('\nAutotuning (la configuracion de cada kernel Flash con el ultimo largo):')
+    for k, v in elegidas.items():
+        print(f'  {k}: {v}')
+
 if args.json:
     with open(args.json, 'w') as f:
         json.dump({'gpu': torch.cuda.get_device_name(), 'tipo': str(MEDIO), 'd': args.d, 'lote': args.lote,
-                   'filas': filas}, f, indent=1)
+                   'autotuning': elegidas, 'filas': filas}, f, indent=1)

@@ -83,7 +83,7 @@ def caso(clase, d, kw, B, L, medio=False, piezas_grandes=False):
         # el kernel de v89 en 16 bits es la otra referencia: Flash no tiene que ser peor que lo que ya se usa. (En el
         # interprete no: la vuelta de v89 falla en el interprete de Triton 3.9.)
         k89 = None if INTERPRETE else gradientes(capa, x, E0, h0, 'v89', MEDIO)[1]
-        peor, ruido, notas = 0.0, [], []
+        peor, ruido, notas = float('-inf'), [], []         # peor = max(error - tope): negativo es holgura
         for k in verdad:
             n = verdad[k].abs().max() + 1e-3
             e_fl = ((fl[k] - verdad[k]).abs().max() / n).item()
@@ -102,7 +102,7 @@ def caso(clase, d, kw, B, L, medio=False, piezas_grandes=False):
                 # que suma todas las posiciones y le llega por la puerta, Flash 0.107 contra PyTorch 0.033)
                 notas.append(f'{k} (PyTorch {e_ref:.3f}, v89 {e_89:.3f}, Flash {e_fl:.3f})')
             peor = max(peor, e_fl - tope)
-        print(f'PASA {MEDIO}  {nombre}: margen {peor:.1e}'
+        print(f'PASA {MEDIO}  {nombre}: holgura {-peor:.1e}'
               + (f'\n     mas lejos que PyTorch, dentro de v89: {", ".join(notas)}' if notas else '')
               + (f'\n     no informativos en 16 bits: {", ".join(ruido)}' if ruido else ''))
 
