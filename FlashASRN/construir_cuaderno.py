@@ -4,7 +4,7 @@ import json
 import os
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-ARCHIVOS = ['asrn_flash/__init__.py', 'asrn_flash/nucleo.py', 'asrn_flash/estable.py', 'paridad.py', 'banco.py', 'diagnostico.py', 'perfil.py']
+ARCHIVOS = ['asrn_flash/__init__.py', 'asrn_flash/nucleo.py', 'asrn_flash/estable.py', 'paridad.py', 'banco.py', 'diagnostico.py', 'perfil.py', 'escritura.py']
 
 
 def md(texto):
@@ -72,6 +72,15 @@ sufijo empacado y sin empacar (piezas ≥ 65 535), largos que no son múltiplo d
 También Flash contra el kernel de v89 en fp32.
 """),
     code("!python paridad.py"),
+    md("""
+## 2b. Escritura
+
+Al escribir, el inicio (prompt) pasa por el kernel de casilleros; cada pieza nueva va por la búsqueda O(1) de
+PyTorch. Comprueba que escribir paso a paso da los mismos logits que el texto entero (con Flash, v89 y PyTorch, en
+las dos capas) y que los tres escriben el mismo texto. Después mide el prefill y los ms por pieza nueva, con inicios
+de 1 024 a 32 768 piezas, en 32 bits y en 16.
+"""),
+    code("!python escritura.py"),
     md("""
 ## 3. Tiempos: ida + vuelta de una capa
 

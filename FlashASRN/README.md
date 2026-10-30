@@ -192,6 +192,7 @@ Todo vive en esta carpeta; `asrn/` (ASRN 1.0 estable) no se toca.
 | `asrn_flash/` | Copia del paquete `asrn` (`__init__.py`, `nucleo.py`, `estable.py`) con Flash-ASRN. Se importa como `asrn_flash`. |
 | `paridad.py` | Paridad numérica (ida, vuelta y todos los gradientes) contra PyTorch y contra el kernel de v89. |
 | `banco.py` | Tiempos y memoria pico de ida + vuelta, de N = 1 024 a 262 144 (solo GPU). |
+| `escritura.py` | Escribir paso a paso = texto entero (Flash, v89, PyTorch) y velocidad de prefill y por pieza. |
 | `perfil.py` | `torch.profiler` de una capa: reloj contra tiempo de GPU, kernels lanzados, lo que más pesa. |
 | `diagnostico.py` | Qué genera el compilador por kernel: `mma.sync` (Tensor Cores) o FMA, registros y spills. |
 | `flash_asrn_colab.ipynb` | Cuaderno de Colab (L4 o T4) con todo lo anterior adentro (`%%writefile`). |
@@ -271,6 +272,21 @@ En `asrn_flash/nucleo.py`: `_fl_puntajes`, `_flash_ida`, `_flash_vuelta_q`, `_fl
     la de omisión.
   - Hasta N = 8 192, el paso tarda ~11 ms sin importar el largo. Ese piso no es el kernel de casilleros: es lo que
     mide `perfil.py`.
+- **L4, segunda versión** (`resultados/banco_l4_v2.json`): vuelta única por omisión.
+
+  | N | Flash (única) | Flash (banda) | v89 | PyTorch |
+  |---:|---:|---:|---:|---:|
+  | 8 192 | 11.7 ms | 12.0 ms | 11.3 ms | 16.4 ms |
+  | 65 536 | 47.9 ms | 50.7 ms | 43.3 ms | 129.8 ms |
+  | 262 144 | 206.7 ms | 221.7 ms | 185.9 ms | 539.7 ms |
+
+  La vuelta única mejora 7% sobre la banda, pero v89 sigue ~10% adelante. Faltan el perfil y el barrido de tiles
+  para saber por qué.
+- **Paridad en 16 bits en la L4:** `log_kappa_racha` quedó a 0.107 de fp32 con Flash, contra 0.033 con PyTorch.
+  Es un escalar que suma todas las posiciones y le llega por la puerta. Ahora la referencia también incluye el
+  kernel de v89 en 16 bits: Flash no tiene que ser peor que lo que ya se usa.
+- **Escritura, en CPU con el intérprete:** escribir paso a paso da los mismos logits que el texto entero (dif.
+  máxima 3e-7), con Flash y con PyTorch, en las dos capas. Los dos modos escriben el mismo texto.
 - **Paridad de las dos vueltas:** las dos pasan en el intérprete. En 16 bits, los gradientes del MLP del hash
   (`afin_palabra.*`) son caóticos también en PyTorch: quedan entre 60% y 170% lejos de fp32. La prueba los reporta
   como no informativos en vez de juzgar el kernel con ellos.
