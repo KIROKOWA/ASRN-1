@@ -175,8 +175,60 @@ def flash_asrn_forward(q_hat, k_hat, v_next, bucket_ids, tau, tokens, w_suf, gam
 
 ## 5. Plan de Tareas para el Agente (Checklist de Ejecución)
 
-- [ ] **Paso 1:** Ejecutar `pytest` sobre la suite actual (76 tests CPU / 7 checks GPU) para confirmar línea base.
-- [ ] **Paso 2:** En `asrn/nucleo.py`, empaquetar y alinear con `F.pad` las dimensiones de Hash (14) + Confirmación ($d_k$) a múltiplo de 16 (`D_AUG = 32`).
-- [ ] **Paso 3:** Integrar `flash_asrn_banded_tc_kernel` y `flash_asrn_forward` dentro de `CapaASRNEstable`.
-- [ ] **Paso 4:** Crear test de paridad numérica (`semilla=0`) comparando logits contra la versión original (tolerancia `< 1e-3` en `bf16`, `< 1e-6` en `fp32` con `allow_tf32=False`).
-- [ ] **Paso 5:** Implementar `autograd.Function` con el kernel Backward simétrico y perfilar tiempos Forward+Backward en $N \in [1024, 262144]$.
+- [x] **Paso 1:** Ejecutar `pytest` sobre la suite actual (76 tests CPU / 7 checks GPU) para confirmar línea base.
+- [x] **Paso 2:** En `asrn/nucleo.py`, empaquetar y alinear con `F.pad` las dimensiones de Hash (14) + Confirmación ($d_k$) a múltiplo de 16 (`D_AUG = 32`).
+- [x] **Paso 3:** Integrar `flash_asrn_banded_tc_kernel` y `flash_asrn_forward` dentro de `CapaASRNEstable`.
+- [x] **Paso 4:** Crear test de paridad numérica (`semilla=0`) comparando logits contra la versión original (tolerancia `< 1e-3` en `bf16`, `< 1e-6` en `fp32` con `allow_tf32=False`).
+- [ ] **Paso 5:** (kernel listo; falta el perfil en GPU) Implementar `autograd.Function` con el kernel Backward simétrico y perfilar tiempos Forward+Backward en $N \in [1024, 262144]$.
+
+---
+
+## 6. Implementación (estado)
+
+Todo vive en esta carpeta; `asrn/` (ASRN 1.0 estable) no se toca.
+
+| Archivo | Qué es |
+|---|---|
+| `asrn_flash/` | Copia del paquete `asrn` (`__init__.py`, `nucleo.py`, `estable.py`) con Flash-ASRN. Se importa como `asrn_flash`. |
+| `paridad.py` | Paridad numérica (ida, vuelta y todos los gradientes) contra PyTorch y contra el kernel de v89. |
+| `banco.py` | Tiempos y memoria pico de ida + vuelta, de N = 1 024 a 262 144 (solo GPU). |
+| `flash_asrn_t4.ipynb` | Cuaderno de Colab (T4) con todo lo anterior adentro (`%%writefile`). |
+| `construir_cuaderno.py` | Regenera el cuaderno desde los archivos de la carpeta. |
+
+En `asrn_flash/nucleo.py`: `_fl_puntajes`, `_flash_ida`, `_flash_vuelta_q`, `_flash_vuelta_k`, `_FlashTriton` y
+`_casilleros_flash`. `CapaASRN._acumular_triton` y `CapaASRNEstable._acumular_triton` los usan cuando `_usar_flash()`.
+`ASRN_FLASH=0` vuelve al kernel de v89 (`_CasillerosTriton`) y `ASRN_TRITON_CASILLEROS=0`, a PyTorch. El modo ESTABLE
+(reloj de 64 bits en dos partes y máscara exacta) y el modo v89 están los dos.
+
+### Diferencias con la spec (secciones 1 a 4), por cómo es la capa real
+
+1. **`D_AUG` es 128, no 32.** `φ` no es de 14 dimensiones por tabla: el puntaje de hash es `φ_q · φ_k` sobre las
+   8 × 14 = 112 salidas de *todas* las tablas (dividido por `temperatura = √112`), y la confirmación tiene
+   `confirmar = 16`. `X = [φ/temp ‖ Qc/√16]` e `Y = [φ ‖ Kc]` suman 112 + 16 = 128, múltiplo de 16 sin relleno.
+2. **Sin copias permutadas por tabla.** `X`, `Y` y `V` quedan en orden del texto, `(B, L, ·)`, y el kernel lee filas
+   enteras por `ORDEN`. Cada fila son 256 bytes contiguos, así que la lectura ya es coalescente. Las copias
+   permutadas de la spec costarían T = 8 veces la memoria de `X`, `Y` y `V`.
+3. **El sufijo es el de t-1..t-4, no el de t..t-3.** En la capa, la coincidencia exacta compara las piezas
+   *anteriores* (`_anteriores(sig, sufijo)`), y el peso es `w_sufijo[largo]`. La cadena de `tl.where` de la spec
+   da lo mismo. El empaque en `int64` necesita `sufijo ≤ 4` y piezas en [0, 65535). Si no se cumple (o si la firma
+   sale de `E · r`), el kernel usa el camino de firmas en 32 bits (`EMPACADO=False`). Revisarlo cuesta una
+   sincronización por llamada.
+4. **El núcleo de tiempo es el de la capa:** `log α_k + (γ_τ / C)(B_k − B_q)`, no `−γ · max(Δτ, 0)`.
+5. **La salida no es solo `out`.** El kernel también escribe las señales de la puerta (hay, máximo, pico) y suma
+   las T tablas, igual que `_CasillerosTriton`.
+6. **Vuelta.** `ctx` guarda el LSE `(B·T, L)` y las señales, además de las entradas (`perm` se guarda ya en
+   `int32`). Hay dos kernels: el de preguntas recalcula su fila y escribe `dX`, `delta = Σ P·dP` y las partes de
+   `γ` y `w_sufijo`. El de llaves toma un bloque de C llaves contra las 2C preguntas que lo ven y calcula
+   `P = exp(S − LSE)`, `dV = Pᵀ dO` y `dY = dSᵀ X`. No usa atómicas.
+7. **T4.** sm_75 no tiene bf16 en los Tensor Cores: allí se usa fp16. Con bf16 en una GPU anterior a sm_80,
+   `_usar_flash()` devuelve `False`.
+
+### Lo que está comprobado y lo que no
+
+- **Comprobado en CPU con el intérprete de Triton** (`TRITON_INTERPRET=1 python paridad.py`): `CapaASRN` y
+  `CapaASRNEstable` dan lo mismo que PyTorch. En fp32 la diferencia es ≤ 1e-7 en la salida y ≤ 7e-5 relativo en
+  los gradientes. En bf16 queda dentro del criterio de `tests/test_nucleo.py`. Pasa con sufijo empacado y sin
+  empacar, y con largos de 5, 70, 90 y 100.
+- **Sin comprobar todavía:** la GPU real (compilación para sm_75, fp16 en Tensor Cores) y los tiempos. Eso lo da el
+  cuaderno. La cifra de la spec (12.1 ms → 3.5 ms con 1 k piezas) no está medida. La ganancia esperable es menor:
+  el kernel de v89 ya usaba `tl.dot` en ventanas de 2C llaves.
