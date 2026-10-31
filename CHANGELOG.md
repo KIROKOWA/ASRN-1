@@ -3,6 +3,20 @@
 All notable changes to ASRN are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/).
 The measurements and caveats behind each entry are in the release notes.
 
+## [Unreleased]
+
+### Added
+
+- `examples/train_100m/experimento_100m.ipynb`: the 100 M experiment in one Colab notebook. It trains the 103.5 M
+  ASRN and a Transformer++ rival (9 layers, 102.3 M) on the same FineWeb tokens with the same recipe, then runs the
+  tests: perplexity by context length (FineWeb validation and PG-19 books), a passkey in real text, copying a passage
+  from the context (with a control), LAMBADA, HellaSwag, ARC-Easy, training speed by sequence length and generation
+  speed by context length. It ends with a PDF search demo. Not yet run on a GPU.
+- `examples/train_100m/pruebas.py` (the tests, their `RESUMEN.md` and plots, and the search demo) and
+  `examples/train_100m/modelos.py` (the rival and a loader for both models).
+- `entrenar.py --modelo transformer` trains the rival with the same loop (`asrn.entrenar`), batches and schedule.
+- `preparar_fineweb.py --fuente fineweb2-es`: the Spanish part of FineWeb2, with the GPT-2 tokenizer.
+
 ## [1.0] — 2026-10-24
 
 The first packaged release, relative to the v89 development code. Details:
