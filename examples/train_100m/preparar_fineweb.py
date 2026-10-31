@@ -42,6 +42,10 @@ import numpy as np
 FUENTES = {
     'fineweb': ('HuggingFaceFW/fineweb', 'sample/10BT/'),             # ~10 mil millones de piezas, texto web filtrado
     'fineweb-edu': ('HuggingFaceFW/fineweb-edu', 'sample/10BT/'),     # lo mismo, solo paginas educativas
+    # FineWeb2 (multilingue, sin ingles), la parte en espanol. El tokenizador de GPT-2 se hizo para ingles: en espanol
+    # parte las palabras en mas piezas, asi que el mismo numero de piezas es menos texto. Las pruebas en ingles
+    # (LAMBADA, HellaSwag, ARC) no se corren con esta fuente
+    'fineweb2-es': ('HuggingFaceFW/fineweb-2', 'data/spa_Latn/train/'),
 }
 V_GPT2 = 50257
 
